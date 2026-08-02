@@ -6,8 +6,8 @@ QA_DOMAIN="easybots"
 QA_TOKEN="REDACTED_QA_TOKEN"
 PROJECT="Gl5X"
 TEST_RUN="XGw2M"
-BASE="https://app.pnptv.app"
-API="https://app.pnptv.app"
+BASE="https://pnptv.app"
+API="https://pnptv.app"
 
 PASS=0
 FAIL=0
