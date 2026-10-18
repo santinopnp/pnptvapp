@@ -837,7 +837,10 @@ services:
       DB_PORT: 5432
       DB_NAME: healthchecks
       DB_USER: pnptvbot
-      DB_PASSWORD: "Apelo801050#"
+      # Hardcoded (matches umami/calcom pattern) — ${POSTGRES_PASSWORD}
+      # resolves from .env, not .env.production, so interpolation picked up
+      # the stale value. Rotate here when the real pnptvbot password rotates.
+      DB_PASSWORD: "REDACTED_DB_PASSWORD"
       SECRET_KEY: "REDACTED_HEALTHCHECKS_SECRET_KEY"
       SITE_ROOT: https://checks.pnptv.app
       SITE_NAME: PNPtv Healthchecks
