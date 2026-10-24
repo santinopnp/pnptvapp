@@ -1176,7 +1176,7 @@ export default function Nearby() {
     explorePerformers.forEach((p) => {
       const uid = p.userId || p.id;
       if (!uid) return;
-      getPublicProfile(uid, undefined, 6)
+      getPublicProfile(uid, undefined, undefined, 6)
         .then((res) => {
           if (!res.success) return;
           const videos = res.posts.filter(

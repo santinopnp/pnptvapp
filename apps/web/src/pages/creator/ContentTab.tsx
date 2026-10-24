@@ -565,7 +565,7 @@ export function ContentTab({ t }: ContentTabProps) {
     try {
       const userId = user?.id ? String(user.id) : null;
       if (!userId) { setAssignPosts([]); return; }
-      const res = await getPublicProfile(userId, undefined, 50);
+      const res = await getPublicProfile(userId, undefined, undefined, 50);
       if (res.success) setAssignPosts(res.posts);
     } catch {
       setAssignPosts([]);

@@ -2545,6 +2545,7 @@ export function setCreatorPrice(priceUsd: number): Promise<{ success: boolean; p
 export function getPublicProfile(
   userId: string,
   cursor?: string,
+  options?: { repostsOnly?: boolean },
   limit = 20
 ): Promise<{
   success: boolean;
@@ -2554,6 +2555,7 @@ export function getPublicProfile(
 }> {
   const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set("cursor", cursor);
+  if (options?.repostsOnly) params.set("repostsOnly", "true");
   return request(`/api/webapp/social/profile/${userId}?${params}`);
 }
 

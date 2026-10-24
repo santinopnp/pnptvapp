@@ -37,6 +37,7 @@ import {
   Lock,
   Bell,
   BellOff,
+  Repeat2,
 } from "lucide-react";
 import {
   getPublicCreatorProfile,
@@ -352,12 +353,17 @@ export default function CreatorProfilePage() {
   const [postsError, setPostsError] = useState<string | null>(null);
   // "Posts" (author's own wall) vs "Tagged" (every post that @-mentions
   // this creator). Tagged tab is lazy-loaded on first activation.
-  const [wallTab, setWallTab] = useState<"posts" | "tagged">("posts");
+  const [wallTab, setWallTab] = useState<"posts" | "tagged" | "reposts">("posts");
   const [taggedPosts, setTaggedPosts] = useState<SocialPostItem[]>([]);
   const [taggedCursor, setTaggedCursor] = useState<string | null>(null);
   const [taggedLoading, setTaggedLoading] = useState(false);
   const [taggedError, setTaggedError] = useState<string | null>(null);
   const [taggedLoaded, setTaggedLoaded] = useState(false);
+  const [repostsPosts, setRepostsPosts] = useState<SocialPostItem[]>([]);
+  const [repostsCursor, setRepostsCursor] = useState<string | null>(null);
+  const [repostsLoading, setRepostsLoading] = useState(false);
+  const [repostsError, setRepostsError] = useState<string | null>(null);
+  const [repostsLoaded, setRepostsLoaded] = useState(false);
   const [manualMarkdown, setManualMarkdown] = useState<string>("");
   const [manualLoaded, setManualLoaded] = useState(false);
 
@@ -691,6 +697,10 @@ export default function CreatorProfilePage() {
     setTaggedCursor(null);
     setTaggedLoaded(false);
     setTaggedError(null);
+    setRepostsPosts([]);
+    setRepostsCursor(null);
+    setRepostsLoaded(false);
+    setRepostsError(null);
     setWallTab("posts");
   }, [data?.creator?.id]);
 
@@ -727,6 +737,38 @@ export default function CreatorProfilePage() {
     } catch { /* ignore */ }
     finally { setTaggedLoading(false); }
   }, [data?.creator?.id, taggedCursor, taggedLoading]);
+
+  // Lazy-load Reposts the first time the tab is activated.
+  useEffect(() => {
+    if (wallTab !== "reposts" || repostsLoaded) return;
+    if (!data?.creator?.id) return;
+    const id = data.creator.id;
+    setRepostsLoading(true);
+    setRepostsError(null);
+    getPublicProfile(id, undefined, { repostsOnly: true })
+      .then((res) => {
+        setRepostsPosts(res.posts || []);
+        setRepostsCursor(res.nextCursor);
+      })
+      .catch((err) => {
+        setRepostsError(err instanceof Error ? err.message : "Could not load reposts");
+      })
+      .finally(() => {
+        setRepostsLoaded(true);
+        setRepostsLoading(false);
+      });
+  }, [wallTab, repostsLoaded, data?.creator?.id]);
+
+  const loadMoreReposts = useCallback(async () => {
+    if (!data?.creator?.id || !repostsCursor || repostsLoading) return;
+    setRepostsLoading(true);
+    try {
+      const res = await getPublicProfile(data.creator.id, repostsCursor, { repostsOnly: true });
+      setRepostsPosts((prev) => [...prev, ...(res.posts || [])]);
+      setRepostsCursor(res.nextCursor);
+    } catch { /* ignore */ }
+    finally { setRepostsLoading(false); }
+  }, [data?.creator?.id, repostsCursor, repostsLoading]);
 
   // Actions
   async function handleFollowToggle() {
@@ -2355,6 +2397,23 @@ export default function CreatorProfilePage() {
               </button>
               <button
                 role="tab"
+                aria-selected={wallTab === "reposts"}
+                onClick={() => setWallTab("reposts")}
+                className={`flex-1 py-2.5 text-sm font-semibold text-center transition-colors relative inline-flex items-center justify-center gap-1.5 ${
+                  wallTab === "reposts" ? "text-white" : "text-white/50 hover:text-white/70"
+                }`}
+              >
+                <Repeat2 size={14} aria-hidden="true" />
+                {t.lang === "es" ? "Reposts" : "Reposts"}
+                {wallTab === "reposts" && (
+                  <span
+                    className="absolute left-4 right-4 bottom-0 h-0.5 rounded-full"
+                    style={{ background: "#2DD4BF" }}
+                  />
+                )}
+              </button>
+              <button
+                role="tab"
                 aria-selected={wallTab === "tagged"}
                 onClick={() => setWallTab("tagged")}
                 className={`flex-1 py-2.5 text-sm font-semibold text-center transition-colors relative inline-flex items-center justify-center gap-1.5 ${
@@ -2503,6 +2562,79 @@ export default function CreatorProfilePage() {
                   </button>
                 )}
               </>
+            )}
+
+            {/* ── Reposts tab ── */}
+            {wallTab === "reposts" && (
+              <div role="tabpanel" aria-label={t.lang === "es" ? "Reposts" : "Reposts"}>
+                {repostsLoading && repostsPosts.length === 0 && (
+                  <div className="text-center py-8 text-white/40 text-sm">
+                    {t.lang === "es" ? "Cargando…" : "Loading…"}
+                  </div>
+                )}
+                {!repostsLoading && repostsError && repostsPosts.length === 0 && (
+                  <div
+                    className="text-center py-10 rounded-xl"
+                    style={{ background: "var(--pnp-surface, #181818)", color: "var(--pnp-text-secondary, #8E8E93)" }}
+                  >
+                    <p className="text-sm mb-2">
+                      {t.lang === "es"
+                        ? "No pudimos cargar los reposts."
+                        : "We couldn't load reposts."}
+                    </p>
+                    <button
+                      onClick={() => { setRepostsLoaded(false); setRepostsError(null); }}
+                      className="text-xs px-3 py-1 rounded border border-white/20 hover:border-white/40"
+                    >
+                      {t.lang === "es" ? "Reintentar" : "Retry"}
+                    </button>
+                  </div>
+                )}
+                {!repostsLoading && !repostsError && repostsLoaded && repostsPosts.length === 0 && (
+                  <div
+                    className="text-center py-10 rounded-xl"
+                    style={{ background: "var(--pnp-surface, #181818)", color: "var(--pnp-text-secondary, #8E8E93)" }}
+                  >
+                    <Repeat2 size={22} className="mx-auto mb-2 opacity-60" aria-hidden="true" />
+                    <p className="text-sm">
+                      {t.lang === "es"
+                        ? `@${creator.username ?? ""} aún no ha hecho reposts.`
+                        : `@${creator.username ?? ""} hasn't reposted anything yet.`}
+                    </p>
+                  </div>
+                )}
+                {repostsPosts.map((post) => (
+                  <div key={post.id} className="relative">
+                    <PostCard
+                      post={post}
+                      isOwn={String(user?.dbId || user?.id) === post.author_id}
+                      isAdmin={user?.role === "admin" || user?.role === "superadmin"}
+                      isOwnProfile={String(user?.dbId || user?.id) === post.author_id}
+                      isSubscribed={canSeeExclusives}
+                      creatorPriceUsd={creator.creator_price_usd}
+                      currentUserId={String(user?.dbId || user?.id || "")}
+                      userLang={(user?.language as string) || "en"}
+                      onLike={handleLike}
+                      onDelete={() => { /* delete from Studio, not here */ }}
+                      onAuthorTap={handleAuthorTap}
+                      onSubscribeCta={handleSubscribeCta}
+                      hideCreatorCta
+                    />
+                  </div>
+                ))}
+                {repostsCursor && (
+                  <button
+                    onClick={loadMoreReposts}
+                    disabled={repostsLoading}
+                    className="w-full py-2.5 rounded-xl text-xs font-medium mt-2 transition-opacity disabled:opacity-40"
+                    style={{ background: "rgba(255,255,255,0.06)", color: "#fff" }}
+                  >
+                    {repostsLoading
+                      ? (t.lang === "es" ? "Cargando…" : "Loading…")
+                      : (t.lang === "es" ? "Cargar más" : "Load more")}
+                  </button>
+                )}
+              </div>
             )}
 
             {/* ── Tagged tab ── */}

@@ -1165,7 +1165,7 @@ export default function PostCard({
             />
           )}
           {/* Original post — nested card for pure and quote reposts */}
-          {post.repost_of_id && (post.repost_content || post.repost_author_username || (post as SocialPostItem & { repost_media_url?: string | null }).repost_media_url) && (
+          {post.repost_of_id && (post.repost_content || post.repost_author_username || post.repost_media_url) && (
             <div
               className="mt-2 rounded-xl overflow-hidden"
               style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}
