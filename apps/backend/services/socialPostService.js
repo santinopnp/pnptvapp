@@ -1554,9 +1554,7 @@ class SocialPostService {
     // replies_count is now trigger-maintained (migration 388) — trigger fires
     // on INSERT/UPDATE/DELETE and covers cases the app-side +1 missed (bulk
     // SQL deletes, admin cascades). Do not increment here or count doubles.
-    if (repostOfId && !actorIsSuperGod) {
-      await query('UPDATE social_posts SET reposts_count = reposts_count + 1 WHERE id = $1 AND is_deleted = false', [repostOfId]);
-    }
+    // reposts_count is trigger-maintained (migration 439) — no manual UPDATE needed.
 
     if (isExclusive && mediaUrl && typeof mediaType === 'string' && mediaType.toLowerCase().startsWith('video')) {
       setImmediate(() => { generateBlurredPreviewGif(post.id, mediaUrl).catch(() => {}); });
@@ -1939,9 +1937,8 @@ class SocialPostService {
         const { reply_to_id, repost_of_id, channel_id } = rows[0];
         // replies_count trigger (migration 388) auto-decrements on soft-delete.
         if (reply_to_id) { /* handled by trigger */ }
-        if (repost_of_id) {
-          await query('UPDATE social_posts SET reposts_count = GREATEST(reposts_count - 1, 0) WHERE id = $1', [repost_of_id]);
-        }
+        // reposts_count trigger (migration 439) auto-decrements on soft-delete.
+        if (repost_of_id) { /* handled by trigger */ }
         if (channel_id) {
           await query('UPDATE creator_channels SET post_count = (SELECT COUNT(*) FROM social_posts WHERE channel_id = $1 AND is_deleted = false) WHERE id = $1', [channel_id]);
         }
@@ -1959,9 +1956,8 @@ class SocialPostService {
       if (reply_to_id) {
         await query('UPDATE social_posts SET replies_count = GREATEST(replies_count - 1, 0) WHERE id = $1', [reply_to_id]);
       }
-      if (repost_of_id) {
-        await query('UPDATE social_posts SET reposts_count = GREATEST(reposts_count - 1, 0) WHERE id = $1', [repost_of_id]);
-      }
+      // reposts_count trigger (migration 439) auto-decrements on soft-delete.
+      if (repost_of_id) { /* handled by trigger */ }
       if (channel_id) {
         await query('UPDATE creator_channels SET post_count = (SELECT COUNT(*) FROM social_posts WHERE channel_id = $1 AND is_deleted = false) WHERE id = $1', [channel_id]);
       }
@@ -2523,16 +2519,13 @@ class SocialPostService {
     );
 
     if (existing.rows.length > 0) {
-      // Unrepost: soft-delete and decrement
+      // Unrepost: soft-delete. Trigger (migration 439) auto-decrements reposts_count.
       await query(
         `UPDATE social_posts SET is_deleted = true WHERE id = $1`,
         [existing.rows[0].id]
       );
       const { rows: countRows } = await query(
-        `UPDATE social_posts
-            SET reposts_count = GREATEST(0, reposts_count - 1)
-          WHERE id = $1 AND is_deleted = false
-          RETURNING reposts_count`,
+        `SELECT reposts_count FROM social_posts WHERE id = $1`,
         [postId]
       );
       return { reposted: false, reposts_count: countRows[0]?.reposts_count ?? 0, newPost: null };
@@ -2540,6 +2533,7 @@ class SocialPostService {
 
     // Repost: insert bare row (no content, no quoted_post_id). Use '' instead
     // of NULL — social_posts.content has a NOT NULL constraint.
+    // Trigger (migration 439) auto-increments reposts_count on INSERT.
     const { rows } = await query(
       `INSERT INTO social_posts (user_id, repost_of_id, content, is_shareable)
        VALUES ($1, $2, '', true)
@@ -2547,10 +2541,7 @@ class SocialPostService {
       [userId, postId]
     );
     const { rows: countRows } = await query(
-      `UPDATE social_posts
-          SET reposts_count = reposts_count + 1
-        WHERE id = $1 AND is_deleted = false
-        RETURNING reposts_count`,
+      `SELECT reposts_count FROM social_posts WHERE id = $1`,
       [postId]
     );
     return {
@@ -2587,13 +2578,7 @@ class SocialPostService {
     );
     const post = rows[0];
 
-    // Increment original's reposts_count
-    await query(
-      `UPDATE social_posts
-          SET reposts_count = reposts_count + 1
-        WHERE id = $1 AND is_deleted = false`,
-      [quotedPostId]
-    );
+    // Trigger (migration 439) auto-increments reposts_count on INSERT.
 
     return post;
   }
