@@ -161,7 +161,12 @@ export default function Profile() {
   const [error, setError] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
-  const [activeTab, setActiveTab] = useState<"posts" | "likes" | "exclusive">("posts");
+  const [activeTab, setActiveTab] = useState<"posts" | "likes" | "exclusive" | "reposts">("posts");
+  const [repostsPosts, setRepostsPosts] = useState<SocialPostItem[]>([]);
+  const [repostsCursor, setRepostsCursor] = useState<string | null>(null);
+  const [repostsLoading, setRepostsLoading] = useState(false);
+  const [repostsError, setRepostsError] = useState<string | null>(null);
+  const [repostsLoaded, setRepostsLoaded] = useState(false);
   const [wofConsent, setWofConsent] = useState(false);
   const [wofConsentSaving, setWofConsentSaving] = useState(false);
   const [contentDisclaimer, setContentDisclaimer] = useState(false);
@@ -416,6 +421,10 @@ export default function Profile() {
     setMyEvents([]);
     setError(null);
     setLoading(true);
+    setRepostsPosts([]);
+    setRepostsCursor(null);
+    setRepostsLoaded(false);
+    setRepostsError(null);
   }, [targetUserId]);
 
   const loadProfile = useCallback(async (cursor?: string) => {
@@ -537,6 +546,37 @@ export default function Profile() {
   useEffect(() => {
     loadProfile();
   }, [loadProfile]);
+
+  // Lazy-load Reposts the first time the tab is activated.
+  useEffect(() => {
+    if (activeTab !== "reposts" || repostsLoaded) return;
+    if (!targetUserId) return;
+    setRepostsLoading(true);
+    setRepostsError(null);
+    getPublicProfile(targetUserId, undefined, { repostsOnly: true })
+      .then((res) => {
+        setRepostsPosts(res.posts || []);
+        setRepostsCursor(res.nextCursor);
+      })
+      .catch((err) => {
+        setRepostsError(err instanceof Error ? err.message : "Could not load reposts");
+      })
+      .finally(() => {
+        setRepostsLoaded(true);
+        setRepostsLoading(false);
+      });
+  }, [activeTab, repostsLoaded, targetUserId]);
+
+  const loadMoreReposts = useCallback(async () => {
+    if (!targetUserId || !repostsCursor || repostsLoading) return;
+    setRepostsLoading(true);
+    try {
+      const res = await getPublicProfile(targetUserId, repostsCursor, { repostsOnly: true });
+      setRepostsPosts((prev) => [...prev, ...(res.posts || [])]);
+      setRepostsCursor(res.nextCursor);
+    } catch { /* ignore */ }
+    finally { setRepostsLoading(false); }
+  }, [targetUserId, repostsCursor, repostsLoading]);
 
   useEffect(() => {
     if (!profile || profile.creatorStatus !== "active") return;
@@ -2393,6 +2433,23 @@ export default function Profile() {
             />
           )}
         </button>
+        {/* Reposts tab */}
+        <button
+          role="tab"
+          aria-selected={activeTab === "reposts"}
+          onClick={() => setActiveTab("reposts")}
+          className={`flex-1 py-3 text-sm font-semibold text-center transition-colors relative ${
+            activeTab === "reposts" ? "text-white" : "text-white/50 hover:text-white/70"
+          }`}
+        >
+          Reposts
+          {activeTab === "reposts" && (
+            <span
+              className="absolute left-4 right-4 bottom-0 h-0.5 rounded-full"
+              style={{ background: "#2DD4BF" }}
+            />
+          )}
+        </button>
         {/* Exclusive tab — only shown on active creator profiles */}
         {profile.creatorStatus === "active" && (
           <button
@@ -2508,6 +2565,85 @@ export default function Profile() {
             </div>
           )}
         </>
+      )}
+
+      {/* ── Reposts Tab ── */}
+      {activeTab === "reposts" && (
+        <div role="tabpanel" aria-label="Reposts">
+          {repostsLoading && repostsPosts.length === 0 && (
+            <div className="text-center py-8 text-white/40 text-sm">Loading…</div>
+          )}
+          {!repostsLoading && repostsError && repostsPosts.length === 0 && (
+            <div
+              className="text-center py-10 rounded-xl"
+              style={{ background: "var(--pnp-surface, #181818)", color: "var(--pnp-text-secondary, #8E8E93)" }}
+            >
+              <p className="text-sm mb-2">We couldn't load reposts.</p>
+              <button
+                onClick={() => { setRepostsLoaded(false); setRepostsError(null); }}
+                className="text-xs px-3 py-1 rounded border border-white/20 hover:border-white/40"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {!repostsLoading && !repostsError && repostsLoaded && repostsPosts.length === 0 && (
+            <div className="glass-card-sm p-8 text-center">
+              <svg className="w-12 h-12 mx-auto mb-3" style={{ color: "var(--pnp-text-secondary)" }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 12c0-1.232-.046-2.453-.138-3.662a4.006 4.006 0 00-3.7-3.7 48.678 48.678 0 00-7.324 0 4.006 4.006 0 00-3.7 3.7c-.017.22-.032.441-.046.662M19.5 12l3-3m-3 3l-3-3m-12 3c0 1.232.046 2.453.138 3.662a4.006 4.006 0 003.7 3.7 48.657 48.657 0 007.324 0 4.006 4.006 0 003.7-3.7c.017-.22.032-.441.046-.662M4.5 12l3 3m-3-3l-3 3" />
+              </svg>
+              <p className="text-white font-medium mb-1">No reposts yet</p>
+              <p className="text-sm" style={{ color: "var(--pnp-text-secondary)" }}>
+                {isOwnProfile ? "Posts you repost will appear here." : "This user hasn't reposted anything yet."}
+              </p>
+            </div>
+          )}
+          {repostsPosts.length > 0 && (
+            <div className="space-y-3">
+              {repostsPosts.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  isOwn={String(user?.dbId) === post.author_id}
+                  isAdmin={user?.role === "admin" || user?.role === "superadmin"}
+                  isOwnProfile={isOwnProfile}
+                  isSubscribed={isSubscribed}
+                  creatorPriceUsd={profile.creatorPriceUsd}
+                  currentUserId={String(user?.dbId || "")}
+                  userLang={lang}
+                  onLike={handleLike}
+                  onDelete={handleDelete}
+                  onAuthorTap={handleAuthorTap}
+                  onSubscribeCta={handleSubscribeCta}
+                  onReport={(postId) => {
+                    setReportCategory("");
+                    setReportDescription("");
+                    setReportError(null);
+                    setReportSent(false);
+                    setReportEvidencePostId(postId);
+                    setShowReportModal(true);
+                  }}
+                  contentDisclaimerAccepted={contentDisclaimer}
+                  onAcceptDisclaimer={handleContentDisclaimerToggle}
+                  viewerCity={user?.city}
+                  viewerCountry={user?.country}
+                />
+              ))}
+              {repostsCursor && (
+                <div className="text-center py-4">
+                  <button
+                    onClick={loadMoreReposts}
+                    disabled={repostsLoading}
+                    className="text-sm font-medium hover:text-pnp-accent transition-colors disabled:opacity-50"
+                    style={{ color: "var(--pnp-text-secondary)" }}
+                  >
+                    {repostsLoading ? "Loading…" : "Load more"}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {/* ── Exclusive Tab ── */}

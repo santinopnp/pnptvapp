@@ -1940,16 +1940,17 @@ const getPublicProfile = async (req, res) => {
     const isFreeViewer = false; // all authenticated users get full profile access
     const cursor = req.query.cursor;
     const limit  = req.query.limit;
+    const repostsOnly = req.query.repostsOnly === 'true';
 
     // ── Redis response cache (90 s, tier-aware) ──────────────────────────────
-    // Key encodes: canonical userId + viewer tier + pagination cursor.
+    // Key encodes: canonical userId + viewer tier + pagination cursor + repostsOnly flag.
     // Admins bypass cache so they always see the unblurred, unfiltered view.
     // Per-viewer (viewerId) caching is intentionally NOT done — the per-user
     // block check and region check above already ran; the payload itself only
     // differs by tier (free vs paid) and cursor.  Cache is bust-on-write from
     // createPost / deletePost / updateProfile — see those handlers.
     const PROFILE_CACHE_TTL = 90; // seconds
-    const cacheKey = `profile:public:${userId}:${viewerTier || 'guest'}:${cursor || ''}`;
+    const cacheKey = `profile:public:${userId}:${viewerTier || 'guest'}:${cursor || ''}:${repostsOnly ? 'reposts' : 'all'}`;
     let cachedPayload = null;
     if (!isAdmin) {
       try {
@@ -1963,7 +1964,7 @@ const getPublicProfile = async (req, res) => {
     }
 
     const result = await SocialPostService.getPublicProfile(
-      userId, viewerId, cursor, limit, viewerTier, isAdmin
+      userId, viewerId, cursor, limit, viewerTier, isAdmin, repostsOnly
     );
     if (!result.profile) {
       // Soft-deleted or missing from social service — stamp tombstone so next requests skip DB

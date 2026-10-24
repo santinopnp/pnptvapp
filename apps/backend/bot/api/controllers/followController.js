@@ -346,10 +346,31 @@ const getFollowingFeed = async (req, res) => {
               EXISTS(
                 SELECT 1 FROM social_post_likes pl
                 WHERE pl.post_id = sp.id AND pl.user_id = $1
-              ) AS liked_by_me
+              ) AS liked_by_me,
+              EXISTS(
+                SELECT 1 FROM social_posts rme
+                 WHERE rme.user_id = $1::text
+                   AND rme.repost_of_id = sp.id
+                   AND (rme.content IS NULL OR rme.content = '')
+                   AND rme.quoted_post_id IS NULL
+                   AND rme.is_deleted = false
+              ) AS is_reposted_by_me,
+              rp.content AS repost_content,
+              rp.created_at AS repost_created_at,
+              rp.media_url AS repost_media_url,
+              rp.media_type AS repost_media_type,
+              rp.video_thumbnail_url AS repost_video_thumbnail_url,
+              rp.mux_playback_id AS repost_mux_playback_id,
+              rp.media_urls AS repost_media_urls,
+              rp.is_exclusive AS repost_is_exclusive,
+              COALESCE(rp.content_tier, 'free') AS repost_content_tier,
+              ru.username AS repost_author_username,
+              ru.first_name AS repost_author_first_name
        FROM social_posts sp
        JOIN user_follows uf ON sp.user_id = uf.following_id
        JOIN users u ON sp.user_id = u.id
+       LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
+       LEFT JOIN users ru ON rp.user_id = ru.id
        WHERE uf.follower_id = $1
          AND sp.is_deleted = FALSE
          AND sp.reply_to_id IS NULL
@@ -418,6 +439,18 @@ const getFollowingFeed = async (req, res) => {
         author_creator_verified: r.author_creator_verified,
         author_creator_price: r.author_creator_price,
         liked_by_me: r.liked_by_me,
+        is_reposted_by_me: Boolean(r.is_reposted_by_me),
+        repost_content: contentLocked ? null : r.repost_content,
+        repost_created_at: r.repost_created_at,
+        repost_media_url: contentLocked ? null : r.repost_media_url,
+        repost_media_type: r.repost_media_type,
+        repost_video_thumbnail_url: r.repost_video_thumbnail_url,
+        repost_mux_playback_id: r.repost_mux_playback_id,
+        repost_media_urls: contentLocked ? null : r.repost_media_urls,
+        repost_is_exclusive: r.repost_is_exclusive,
+        repost_content_tier: r.repost_content_tier,
+        repost_author_username: r.repost_author_username,
+        repost_author_first_name: r.repost_author_first_name,
         content_locked: contentLocked,
         blurred: contentLocked,
       };
