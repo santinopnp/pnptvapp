@@ -754,7 +754,7 @@ function PayStep({ label, sublabel, amountUsd, email, receiverAddress, onBack, o
         fiat: {
           environment: "production",
           defaultAmount: gross.toFixed(2),
-          preferredProvider: "meld",
+          preferredProvider: "swapped" as any,
           source: { defaultAsset: "usd" },
         },
       });
