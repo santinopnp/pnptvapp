@@ -430,6 +430,7 @@ class SocialPostService {
                  WHERE rme.user_id = $1::text
                    AND rme.repost_of_id = sp.id
                    AND (rme.content IS NULL OR rme.content = '')
+                   AND rme.quoted_post_id IS NULL
                    AND rme.is_deleted = false
               ) AS is_reposted_by_me,
               rp.content as repost_content, rp.created_at as repost_created_at,
@@ -442,7 +443,7 @@ class SocialPostService {
               (SELECT COALESCE(JSON_AGG(JSON_BUILD_OBJECT('id', u2.id::text, 'username', u2.username, 'avatar_url', u2.photo_file_id) ORDER BY pm2.created_at), '[]'::json) FROM post_mentions pm2 JOIN users u2 ON u2.id = pm2.mentioned_user_id WHERE pm2.post_id = sp.id AND pm2.mention_type = 'tag') AS tagged_performers
        FROM social_posts sp
        JOIN users u ON sp.user_id = u.id
-       LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id
+       LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
        LEFT JOIN users ru ON rp.user_id = ru.id
        LEFT JOIN hangout_groups hg ON sp.hangout_group_id = hg.id
        LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id
@@ -693,7 +694,7 @@ class SocialPostService {
                 (SELECT COALESCE(JSON_AGG(JSON_BUILD_OBJECT('id', u2.id::text, 'username', u2.username, 'avatar_url', u2.photo_file_id) ORDER BY pm2.created_at), '[]'::json) FROM post_mentions pm2 JOIN users u2 ON u2.id = pm2.mentioned_user_id WHERE pm2.post_id = sp.id AND pm2.mention_type = 'tag') AS tagged_performers
          FROM social_posts sp
          JOIN users u ON sp.user_id = u.id
-         LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id
+         LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
          LEFT JOIN users ru ON rp.user_id = ru.id
          LEFT JOIN hangout_groups hg ON sp.hangout_group_id = hg.id
          WHERE sp.is_deleted = false AND sp.reply_to_id IS NULL
@@ -1161,6 +1162,7 @@ class SocialPostService {
                  WHERE rme.user_id = $1::text
                    AND rme.repost_of_id = sp.id
                    AND (rme.content IS NULL OR rme.content = '')
+                   AND rme.quoted_post_id IS NULL
                    AND rme.is_deleted = false
               ) AS is_reposted_by_me,
               rp.content as repost_content, rp.created_at as repost_created_at,
@@ -1174,7 +1176,7 @@ class SocialPostService {
               cc_gate.creator_id  AS channel_creator_id
        FROM social_posts sp
        JOIN users u ON sp.user_id = u.id
-       LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id
+       LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
        LEFT JOIN users ru ON rp.user_id = ru.id
        LEFT JOIN hangout_groups hg ON sp.hangout_group_id = hg.id
        LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id
@@ -1245,6 +1247,7 @@ class SocialPostService {
                  WHERE rme.user_id = $1::text
                    AND rme.repost_of_id = sp.id
                    AND (rme.content IS NULL OR rme.content = '')
+                   AND rme.quoted_post_id IS NULL
                    AND rme.is_deleted = false
               ) AS is_reposted_by_me,
               rp.content as repost_content, rp.created_at as repost_created_at,
@@ -1257,7 +1260,7 @@ class SocialPostService {
               cc_gate.creator_id  AS channel_creator_id
        FROM social_posts sp
        JOIN users u ON sp.user_id = u.id
-       LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id
+       LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
        LEFT JOIN users ru ON rp.user_id = ru.id
        LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id
        WHERE sp.is_deleted = false AND sp.reply_to_id IS NULL
@@ -1320,6 +1323,7 @@ class SocialPostService {
                    WHERE rme.user_id = $1::text
                      AND rme.repost_of_id = sp.id
                      AND (rme.content IS NULL OR rme.content = '')
+                     AND rme.quoted_post_id IS NULL
                      AND rme.is_deleted = false
                 ) AS is_reposted_by_me,
                 cc_gate.access_type AS channel_access_type,
@@ -1333,7 +1337,7 @@ class SocialPostService {
          FROM social_posts sp
          JOIN users u ON sp.user_id = u.id
          LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id
-         LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id
+         LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
          LEFT JOIN users ru ON rp.user_id = ru.id
          WHERE sp.is_deleted = false
            AND (
@@ -2003,22 +2007,33 @@ class SocialPostService {
 
   // ── Public Profile ────────────────────────────────────────────────────────
 
-  static async getPublicProfile(userId, viewerId, cursor, limit = 20, viewerTier, isAdmin = false) {
+  static async getPublicProfile(userId, viewerId, cursor, limit = 20, viewerTier, isAdmin = false, repostsOnly = false) {
     const lim = Math.min(Number(limit) || 20, 50);
     const cursorId = cursor ? parseInt(cursor, 10) : null;
     const params = [userId, lim];
     let likedSubquery = '';
+    let repostedSubquery = '';
     let cursorClause = '';
 
     if (viewerId) {
       params.push(viewerId);
-      likedSubquery = `, EXISTS(SELECT 1 FROM social_post_likes l WHERE l.post_id=sp.id AND l.user_id=$${params.length}) as liked_by_me`
-        + `, EXISTS(SELECT 1 FROM post_hypes ph WHERE ph.post_id=sp.id AND ph.user_id=$${params.length}::text AND ph.expires_at > NOW()) as hyped_by_me`;
+      const viewerParamIdx = params.length;
+      likedSubquery = `, EXISTS(SELECT 1 FROM social_post_likes l WHERE l.post_id=sp.id AND l.user_id=$${viewerParamIdx}) as liked_by_me`
+        + `, EXISTS(SELECT 1 FROM post_hypes ph WHERE ph.post_id=sp.id AND ph.user_id=$${viewerParamIdx}::text AND ph.expires_at > NOW()) as hyped_by_me`;
+      repostedSubquery = `, EXISTS(
+                SELECT 1 FROM social_posts rme
+                 WHERE rme.user_id = $${viewerParamIdx}::text
+                   AND rme.repost_of_id = sp.id
+                   AND (rme.content IS NULL OR rme.content = '')
+                   AND rme.quoted_post_id IS NULL
+                   AND rme.is_deleted = false
+              ) AS is_reposted_by_me`;
     }
     if (cursorId) {
       params.push(cursorId);
       cursorClause = `AND sp.id < $${params.length}`;
     }
+    const repostsOnlyClause = repostsOnly ? `AND sp.repost_of_id IS NOT NULL` : '';
 
     // FIX 1 (audit 2026-09-04): the profile wall is strictly posts authored
     // by the profile owner. The previous OR-branch on channel_id leaked ANY
@@ -2051,14 +2066,29 @@ class SocialPostService {
                 u.first_name as author_first_name, u.photo_file_id as author_photo,
                 COALESCE(sp.hype_score, 0) AS hype_score,
                 cc_gate.access_type AS channel_access_type,
-                cc_gate.creator_id  AS channel_creator_id
+                cc_gate.creator_id  AS channel_creator_id,
+                rp.content          AS repost_content,
+                rp.created_at       AS repost_created_at,
+                rp.media_url        AS repost_media_url,
+                rp.media_type       AS repost_media_type,
+                rp.video_thumbnail_url AS repost_video_thumbnail_url,
+                rp.mux_playback_id  AS repost_mux_playback_id,
+                rp.media_urls       AS repost_media_urls,
+                rp.is_exclusive     AS repost_is_exclusive,
+                COALESCE(rp.content_tier, 'free') AS repost_content_tier,
+                ru.username         AS repost_author_username,
+                ru.first_name       AS repost_author_first_name
                 ${likedSubquery}
+                ${repostedSubquery}
          FROM social_posts sp
          JOIN users u ON sp.user_id = u.id
          LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id
+         LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
+         LEFT JOIN users ru ON rp.user_id = ru.id
          WHERE sp.is_deleted = false
            AND sp.user_id = $1
            AND sp.reply_to_id IS NULL
+           ${repostsOnlyClause}
            ${cursorClause}
            ${blockClause}
          ORDER BY sp.id DESC LIMIT $2`,
@@ -2170,6 +2200,7 @@ class SocialPostService {
       ...p,
       liked_by_me: viewerId ? p.liked_by_me : false,
       hyped_by_me: viewerId ? Boolean(p.hyped_by_me) : false,
+      is_reposted_by_me: viewerId ? Boolean(p.is_reposted_by_me) : false,
     }));
 
     if (viewerTier) {
@@ -2303,6 +2334,7 @@ class SocialPostService {
                  WHERE rme.user_id = $1::text
                    AND rme.repost_of_id = sp.id
                    AND (rme.content IS NULL OR rme.content = '')
+                   AND rme.quoted_post_id IS NULL
                    AND rme.is_deleted = false
               ) AS is_reposted_by_me,
               rp.content as repost_content, rp.created_at as repost_created_at,
@@ -2316,7 +2348,7 @@ class SocialPostService {
 
     const FROM_JOIN = `FROM social_posts sp
        JOIN users u ON sp.user_id = u.id
-       LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id
+       LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
        LEFT JOIN users ru ON rp.user_id = ru.id
        LEFT JOIN hangout_groups hg ON sp.hangout_group_id = hg.id
        LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id`;
@@ -2660,7 +2692,7 @@ class SocialPostService {
          JOIN social_posts sp ON sp.id = b.post_id
          JOIN users u ON u.id = sp.user_id
          LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id
-         LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id
+         LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
          LEFT JOIN users ru ON rp.user_id = ru.id
         WHERE b.user_id = $1
           AND sp.is_deleted = false
