@@ -26,7 +26,6 @@ import { PushNotificationPill } from "@/components/PushNotificationPill";
 import { UpdateAvailableModal } from "@/components/UpdateAvailableModal";
 import { useAuth } from "@/hooks/useAuth";
 import { useTier } from "@/hooks/useTier";
-import { useLocation } from "react-router-dom";
 import { getSocket, connectSocket, disconnectSocket } from "@/lib/socket";
 import { redeemReferralCode, checkAuthStatus, attributePartnerGroup, ApiError, dismissFoundersPopup, dismissYear50Popup } from "@/lib/api";
 import { WalletPayCard } from "@/components/payments/PayInWalletChips";
@@ -566,7 +565,8 @@ const PRIME_UPSELL_HIDE_PATHS = ["/subscribe", "/checkout", "/lifetime100", "/co
 function AppOverlays() {
   const { isAuthenticated, refreshUser } = useAuth();
   const { isFree } = useTier();
-  const location = useLocation();
+  const [pathname, setPathname] = useState(() => router.state.location.pathname);
+  useEffect(() => router.subscribe((s) => setPathname(s.location.pathname)), []);
   const { suspendedMsg, incomingCall, dismissIncomingCall } = useGlobalSocketEvents();
   const { primeGranted, dismissPrime } = useReferralCapture();
   const founders = useFoundersPopup();
@@ -586,7 +586,7 @@ function AppOverlays() {
     setUpsellDismissed(true);
   };
 
-  const upsellHiddenPath = PRIME_UPSELL_HIDE_PATHS.some(p => location.pathname.startsWith(p));
+  const upsellHiddenPath = PRIME_UPSELL_HIDE_PATHS.some(p => pathname.startsWith(p));
   const showUpsell = isAuthenticated && isFree && !upsellDismissed && !upsellHiddenPath;
   useDocumentDir();
   useScreenCaptureGuard();
