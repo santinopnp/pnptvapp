@@ -25,6 +25,8 @@ import { InstallPill } from "@/components/InstallPill";
 import { PushNotificationPill } from "@/components/PushNotificationPill";
 import { UpdateAvailableModal } from "@/components/UpdateAvailableModal";
 import { useAuth } from "@/hooks/useAuth";
+import { useTier } from "@/hooks/useTier";
+import { useLocation } from "react-router-dom";
 import { getSocket, connectSocket, disconnectSocket } from "@/lib/socket";
 import { redeemReferralCode, checkAuthStatus, attributePartnerGroup, ApiError, dismissFoundersPopup, dismissYear50Popup } from "@/lib/api";
 import { WalletPayCard } from "@/components/payments/PayInWalletChips";
@@ -557,14 +559,35 @@ function useYear50Popup() {
   return { visible, dismiss };
 }
 
+const PRIME_UPSELL_DISMISSED_KEY = "pnptv:prime-upsell-dismissed-at";
+const PRIME_UPSELL_TTL_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
+const PRIME_UPSELL_HIDE_PATHS = ["/subscribe", "/checkout", "/lifetime100", "/confirm-payment"];
+
 function AppOverlays() {
   const { isAuthenticated, refreshUser } = useAuth();
+  const { isFree } = useTier();
+  const location = useLocation();
   const { suspendedMsg, incomingCall, dismissIncomingCall } = useGlobalSocketEvents();
   const { primeGranted, dismissPrime } = useReferralCapture();
   const founders = useFoundersPopup();
   const year50 = useYear50Popup();
   const [widgetExpanded, setWidgetExpanded] = useState(false);
   const [widgetSessionDismissed, setWidgetSessionDismissed] = useState(false);
+
+  const [upsellDismissed, setUpsellDismissed] = useState(() => {
+    try {
+      const ts = localStorage.getItem(PRIME_UPSELL_DISMISSED_KEY);
+      return ts ? Date.now() - Number(ts) < PRIME_UPSELL_TTL_MS : false;
+    } catch { return false; }
+  });
+
+  const dismissUpsell = () => {
+    try { localStorage.setItem(PRIME_UPSELL_DISMISSED_KEY, String(Date.now())); } catch { /* */ }
+    setUpsellDismissed(true);
+  };
+
+  const upsellHiddenPath = PRIME_UPSELL_HIDE_PATHS.some(p => location.pathname.startsWith(p));
+  const showUpsell = isAuthenticated && isFree && !upsellDismissed && !upsellHiddenPath;
   useDocumentDir();
   useScreenCaptureGuard();
   usePartnerGroupAttribution();
@@ -577,6 +600,29 @@ function AppOverlays() {
       <PushNotificationPill />
       <UpdateAvailableModal />
       <FloatingCallOverlay />
+      {showUpsell && (
+        <div className="fixed top-0 left-0 right-0 z-[250] flex items-center justify-between gap-2 px-4 py-2" style={{ background: "linear-gradient(90deg, #9B00B0, #D4007A)" }}>
+          <p className="flex-1 text-xs font-semibold text-white text-center leading-snug truncate">
+            ✨ Live rooms · Exclusive videos · Private calls — all in PRIME.
+          </p>
+          <a
+            href="/subscribe?ref=free-upsell-strip"
+            className="flex-shrink-0 bg-white/20 hover:bg-white/30 active:bg-white/10 text-white text-xs font-black px-3 py-1 rounded-full transition-colors whitespace-nowrap"
+          >
+            Get PRIME →
+          </a>
+          <button
+            type="button"
+            onClick={dismissUpsell}
+            className="flex-shrink-0 text-white/60 hover:text-white transition-colors"
+            aria-label="Dismiss"
+          >
+            <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+            </svg>
+          </button>
+        </div>
+      )}
       {primeGranted && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[9997] w-[calc(100%-2rem)] max-w-sm animate-slide-in-top">
           <div
