@@ -12,9 +12,9 @@ const crypto = require('crypto');
 async function getCreatorPayoutBalance(userId) {
   const { rows } = await query(
     `SELECT
-       COALESCE(SUM(CASE WHEN status IN ('available','approved') THEN amount_usd ELSE 0 END), 0)::numeric AS available_usd,
-       COALESCE(SUM(CASE WHEN status = 'paid' THEN amount_usd ELSE 0 END), 0)::numeric AS total_paid_usd,
-       COALESCE(SUM(amount_usd), 0)::numeric AS total_earned_usd
+       COALESCE(SUM(CASE WHEN status = 'available' THEN amount_creator ELSE 0 END), 0)::numeric AS available_usd,
+       COALESCE(SUM(CASE WHEN status = 'paid_out' THEN amount_creator ELSE 0 END), 0)::numeric AS total_paid_usd,
+       COALESCE(SUM(CASE WHEN status != 'void' THEN amount_creator ELSE 0 END), 0)::numeric AS total_earned_usd
      FROM creator_earnings
      WHERE creator_id = $1`,
     [userId]

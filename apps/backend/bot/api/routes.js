@@ -7396,7 +7396,7 @@ app.get('/api/webapp/admin/users/:id/payments-unified', adminGuard, asyncHandler
     ),
     getPool().query(
       `SELECT id::text, 'creator_tips_sent' AS source, NULL AS plan_id, 'Tip to creator ' || creator_id AS plan_name,
-              amount_usd AS amount, 'USD' AS currency, COALESCE(provider, 'legacy_crypto') AS provider, status,
+              amount_usd AS amount, 'USD' AS currency, 'legacy_crypto' AS provider, status,
               completed_at, created_at, NULL AS metadata
        FROM creator_tips WHERE payer_id = $1 ORDER BY created_at DESC LIMIT 100`, [userId]
     ),

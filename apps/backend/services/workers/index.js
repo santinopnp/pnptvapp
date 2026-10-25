@@ -50,11 +50,13 @@ async function paymentProcessor(job) {
     try {
       const PaymentNotificationService = _safeRequire('../paymentNotificationService');
       if (PaymentNotificationService && typeof PaymentNotificationService.sendPaymentConfirmation === 'function') {
+        const VALID_TOKEN_PROVIDERS = ['epayco', 'nowpayments', 'btcpay', 'stripe', 'daimo', 'paypal', 'manual', 'dash', 'rush_wallet', 'wallet_usdc'];
+        const rawProvider = source || 'wallet_usdc';
         await PaymentNotificationService.sendPaymentConfirmation({
           userId,
           planId,
           paymentId: sourcePaymentId,
-          provider: source || 'wallet_usdc',
+          provider: VALID_TOKEN_PROVIDERS.includes(rawProvider) ? rawProvider : 'manual',
         });
       }
     } catch (err) {
