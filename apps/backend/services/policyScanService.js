@@ -17,7 +17,7 @@
  */
 
 const crypto = require('crypto');
-const { query } = require('../config/postgres');
+const { query, getClient } = require('../config/postgres');
 const { scanText } = require('./contentModerationFilter');
 const logger = require('../utils/logger');
 
@@ -213,21 +213,30 @@ async function _scanTsSource(source, cfg) {
  * the last 24 hours: classic scam / spam / funnel-off-platform behaviour.
  */
 async function scanBlasts() {
-  const { rows } = await query(
-    `SELECT m.sender_id AS user_id,
-            md5(lower(regexp_replace(m.content, '\\s+', ' ', 'g'))) AS text_hash,
-            min(m.content) AS text,
-            count(DISTINCT m.recipient_id)::int AS recipients,
-            bool_or(u.creator_status = 'active') AS is_creator
-       FROM direct_messages m JOIN users u ON u.id = m.sender_id
-      WHERE m.created_at > NOW() - INTERVAL '24 hours'
-        AND m.content IS NOT NULL AND length(m.content) >= $1
-        AND ${NOT_ADMIN}
-      GROUP BY m.sender_id, text_hash
-     HAVING count(DISTINCT m.recipient_id) >= $2`,
-    [BLAST_MIN_LENGTH, BLAST_MIN_RECIPIENTS],
-    { cache: false }
-  );
+  // Aggregate over 24h of DMs spills to disk at the default 4MB work_mem.
+  // Use a dedicated client and raise it for this query only.
+  let rows;
+  const client = await getClient();
+  try {
+    await client.query('SET LOCAL work_mem = \'32MB\'');
+    const result = await client.query(
+      `SELECT m.sender_id AS user_id,
+              md5(lower(regexp_replace(m.content, '\\s+', ' ', 'g'))) AS text_hash,
+              min(m.content) AS text,
+              count(DISTINCT m.recipient_id)::int AS recipients,
+              bool_or(u.creator_status = 'active') AS is_creator
+         FROM direct_messages m JOIN users u ON u.id = m.sender_id
+        WHERE m.created_at > NOW() - INTERVAL '24 hours'
+          AND m.content IS NOT NULL AND length(m.content) >= $1
+          AND ${NOT_ADMIN}
+        GROUP BY m.sender_id, text_hash
+       HAVING count(DISTINCT m.recipient_id) >= $2`,
+      [BLAST_MIN_LENGTH, BLAST_MIN_RECIPIENTS]
+    );
+    rows = result.rows;
+  } finally {
+    client.release();
+  }
   let flagged = 0;
   const day = new Date().toISOString().slice(0, 10);
   for (const r of rows) {
