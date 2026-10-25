@@ -1165,6 +1165,17 @@ export default function PostCard({
             />
           )}
           {/* Original post — nested card for pure and quote reposts */}
+          {post.repost_of_id && !(post.repost_content || post.repost_author_username || post.repost_media_url) && (
+            <div
+              className="mt-2 rounded-xl p-3 flex items-center gap-2"
+              style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}
+            >
+              <svg className="w-3.5 h-3.5 shrink-0" style={{ color: "#8E8E93" }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8} aria-hidden>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+              </svg>
+              <span className="text-[11px]" style={{ color: "#8E8E93" }}>Post no longer available</span>
+            </div>
+          )}
           {post.repost_of_id && (post.repost_content || post.repost_author_username || post.repost_media_url) && (
             <div
               className="mt-2 rounded-xl overflow-hidden"
