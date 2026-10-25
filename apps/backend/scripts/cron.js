@@ -166,19 +166,8 @@ const startCronJobs = async (bot = null) => {
     // Dash/BTCPay reconciliation — RETIRED 2026-07-31 (BTCPay removed)
     // cron.schedule kept as comment so schedule slot is not accidentally reused.
 
-    // NOWPayments reconciler — polls NP API for stuck pending/confirming orders
-    // Extracts payment_id from the notes column (written on confirming/sending transitions)
-    // and calls the NP API directly to check if the payment reached 'finished'.
-    cron.schedule(process.env.NOWPAYMENTS_RECONCILE_CRON || '*/15 * * * *', async () => {
-      try {
-        const results = await PaymentRecoveryService.processStuckNowpaymentsOrders();
-        if (results.settled > 0 || results.errors > 0) {
-          logger.info('NOWPayments reconciler completed', results);
-        }
-      } catch (err) {
-        logger.error('NOWPayments reconciler cron failed', { error: err.message });
-      }
-    });
+    // NOWPayments reconciler — RETIRED 2026-10-20 (NowPayments removed)
+    // cron.schedule kept as comment so schedule slot is not accidentally reused.
 
     // Lifetime100 abandoned-cart rescue dispatcher — scheduled via BullMQ
     // (services/queueService.js:'lifetime100-rescue', workers/index.js case).
