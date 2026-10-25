@@ -41,7 +41,6 @@ const roleGuard = require('./middleware/roleGuard');
 const { asyncHandler } = require('./middleware/errorHandler');
 const { normalizeImageUrl, isWhitelistedCdn } = require('../../services/imageUrlHelper');
 const { authenticateUser } = require('./middleware/auth');
-const { requireFaceMatchConsent, requireFaceMatchConsentForVisualMedia } = require('./middleware/requireFaceMatchConsent');
 const ipTracker = require('./middleware/ipTracker');
 const PermissionService = require('../../services/permissionService');
 const referralService = require('../../services/referralService');
@@ -4839,13 +4838,13 @@ app.post('/api/webapp/settings/change-email', requireSessionAuth, changeEmailLim
 // Web App Profile
 app.get('/api/webapp/profile', requireSessionAuth, asyncHandler(webAppController.getProfile));
 app.put('/api/webapp/profile', requireSessionAuth, asyncHandler(webAppController.updateProfile));
-app.post('/api/webapp/profile/avatar', requireSessionAuth, requireFaceMatchConsent, uploadLimiter, avatarUpload.single('avatar'), verifyMagicBytes(IMAGE_MIMES), asyncHandler(webAppController.uploadAvatar));
-app.post('/api/webapp/profile/cover', requireSessionAuth, requireFaceMatchConsent, uploadLimiter, coverUpload.single('cover'), verifyMagicBytes(IMAGE_MIMES), asyncHandler(webAppController.uploadCover));
+app.post('/api/webapp/profile/avatar', requireSessionAuth, uploadLimiter, avatarUpload.single('avatar'), verifyMagicBytes(IMAGE_MIMES), asyncHandler(webAppController.uploadAvatar));
+app.post('/api/webapp/profile/cover', requireSessionAuth, uploadLimiter, coverUpload.single('cover'), verifyMagicBytes(IMAGE_MIMES), asyncHandler(webAppController.uploadCover));
 app.delete('/api/webapp/profile/avatar', requireSessionAuth, asyncHandler(webAppController.deleteAvatar));
 app.delete('/api/webapp/profile/cover', requireSessionAuth, asyncHandler(webAppController.deleteCover));
 app.post('/api/webapp/profile/telegram/link', telegramWidgetLimiter, requireSessionAuth, asyncHandler(webAppController.linkTelegram));
 app.post('/api/webapp/profile/telegram/unlink', requireSessionAuth, asyncHandler(webAppController.unlinkTelegram));
-app.post('/api/webapp/upload/event-cover', requireSessionAuth, requireFaceMatchConsent, uploadLimiter, eventCoverUpload.single('media'), verifyMagicBytes(IMAGE_MIMES), asyncHandler(webAppController.uploadEventCover));
+app.post('/api/webapp/upload/event-cover', requireSessionAuth, uploadLimiter, eventCoverUpload.single('media'), verifyMagicBytes(IMAGE_MIMES), asyncHandler(webAppController.uploadEventCover));
 
 // Web App Privacy Settings
 app.patch('/api/webapp/privacy', asyncHandler(async (req, res) => {
@@ -4892,7 +4891,7 @@ app.patch('/api/webapp/privacy', asyncHandler(async (req, res) => {
 
 // Model Application File Uploads
 const applyController = require('./controllers/applyController');
-app.post('/api/apply/profile-photo', authenticateUser, requireFaceMatchConsent, uploadLimiter, uploadModelProfilePhoto, asyncHandler(applyController.uploadProfilePhoto));
+app.post('/api/apply/profile-photo', authenticateUser, uploadLimiter, uploadModelProfilePhoto, asyncHandler(applyController.uploadProfilePhoto));
 app.post('/api/apply/id-documents', authenticateUser, uploadLimiter, uploadModelIdDocuments, asyncHandler(applyController.uploadIdDocuments));
 
 // Web App User Location
@@ -5560,10 +5559,10 @@ const tipMenuLimiter = rateLimit({ windowMs: 10 * 1000, max: 5, keyGenerator: (r
 // Web App Live Streaming Routes
 const webappLiveController = require('./controllers/webappLiveController');
 app.get('/api/webapp/live/streams', requireSessionAuth, asyncHandler(webappLiveController.listStreams));
-app.get('/api/webapp/live/rtmp-key', requireSessionAuth, requireFaceMatchConsent, credentialLimiter, asyncHandler(webappLiveController.getRtmpKey));
+app.get('/api/webapp/live/rtmp-key', requireSessionAuth, credentialLimiter, asyncHandler(webappLiveController.getRtmpKey));
 app.get('/api/webapp/me/creator-eligibility', requireSessionAuth, asyncHandler(webappLiveController.getCreatorEligibility));
 // Self-serve channel provisioning: creator gets a Restreamer channel on first "Go Live"
-app.post('/api/webapp/live/provision-channel', requireSessionAuth, requireFaceMatchConsent, credentialLimiter, asyncHandler(webappLiveController.provisionChannel));
+app.post('/api/webapp/live/provision-channel', requireSessionAuth, credentialLimiter, asyncHandler(webappLiveController.provisionChannel));
 
 // ── Cal.com: creator availability slots ──
 const calcomSlotsLimiter = rateLimit({
@@ -6015,7 +6014,7 @@ const broadcastLiveLimiter = rateLimit({
 });
 
 // Manual going-live broadcast to followers
-app.post('/api/webapp/live/broadcast-live-now', requireSessionAuth, roleGuard('model', 'creator', 'admin', 'superadmin'), requireFaceMatchConsent, broadcastLiveLimiter, asyncHandler(webappLiveController.broadcastLiveNow));
+app.post('/api/webapp/live/broadcast-live-now', requireSessionAuth, roleGuard('model', 'creator', 'admin', 'superadmin'), broadcastLiveLimiter, asyncHandler(webappLiveController.broadcastLiveNow));
 
 // VOD replay recordings
 app.get('/api/webapp/creators/:creatorId/recordings', softAuth, asyncHandler(webappLiveController.listCreatorRecordings));
@@ -6046,13 +6045,13 @@ app.put('/api/webapp/live/settings', requireSessionAuth, asyncHandler(streamerSe
 // Gap 2: Persistent thumbnail upload
 app.post('/api/webapp/live/thumbnail', requireSessionAuth, roleGuard('model', 'creator', 'admin', 'superadmin'), express.json({ limit: '4mb' }), asyncHandler(streamerSettingsController.uploadThumbnail));
 // MED-02: 6 MB body limit for snapshot uploads (base64-encoded frame); role guard restricts to creators only
-app.post('/api/webapp/live/snapshot', requireSessionAuth, roleGuard('model', 'creator', 'admin', 'superadmin'), requireFaceMatchConsent, express.json({ limit: '6mb' }), asyncHandler(webappLiveController.uploadSnapshot));
+app.post('/api/webapp/live/snapshot', requireSessionAuth, roleGuard('model', 'creator', 'admin', 'superadmin'), express.json({ limit: '6mb' }), asyncHandler(webappLiveController.uploadSnapshot));
 
 // Gap 1: Past-session earnings history for studio panel
 app.get('/api/webapp/live/earnings', requireSessionAuth, roleGuard('model', 'creator', 'admin', 'superadmin'), asyncHandler(webappLiveController.getEarningsHistory));
 
 // Gap 4: User-uploaded local recording blob (CR-02: roleGuard prevents non-creator 3 GB uploads)
-app.post('/api/webapp/live/recording', requireSessionAuth, roleGuard('model', 'creator', 'admin', 'superadmin'), requireFaceMatchConsent, webappLiveController.uploadLocalRecording);
+app.post('/api/webapp/live/recording', requireSessionAuth, roleGuard('model', 'creator', 'admin', 'superadmin'), webappLiveController.uploadLocalRecording);
 
 // Gap 5: Scene presets
 app.get('/api/webapp/live/scene-presets', requireSessionAuth, asyncHandler(webappLiveController.getScenePresets));
@@ -9080,7 +9079,6 @@ app.post(
   requireSessionAuth,
   uploadLimiter,
   uploadChatMedia,
-  requireFaceMatchConsentForVisualMedia,
   asyncHandler(chatController.sendMediaMessage)
 );
 
@@ -9191,7 +9189,7 @@ app.post('/api/webapp/hangouts/groups/:id/join', requireSessionAuth, requireHang
 app.post('/api/webapp/hangouts/groups/:id/leave', requireSessionAuth, asyncHandler(hangoutGroupController.leaveGroup));
 app.delete('/api/webapp/hangouts/groups/:id', requireSessionAuth, asyncHandler(hangoutGroupController.deleteGroup));
 app.patch('/api/webapp/hangouts/groups/:id', requireSessionAuth, asyncHandler(hangoutGroupController.updateGroup));
-app.post('/api/webapp/hangouts/groups/:id/avatar', requireSessionAuth, requireFaceMatchConsent, uploadLimiter, hangoutAvatarUpload.single('avatar'), verifyMagicBytes(IMAGE_MIMES), asyncHandler(hangoutGroupController.updateGroupAvatar));
+app.post('/api/webapp/hangouts/groups/:id/avatar', requireSessionAuth, uploadLimiter, hangoutAvatarUpload.single('avatar'), verifyMagicBytes(IMAGE_MIMES), asyncHandler(hangoutGroupController.updateGroupAvatar));
 app.post('/api/webapp/hangouts/groups/:id/kick', requireSessionAuth, requireHangoutAccess, asyncHandler(hangoutGroupController.kickMember));
 app.post('/api/webapp/hangouts/groups/:id/members/:userId/role', requireSessionAuth, requireHangoutAccess, asyncHandler(hangoutGroupController.updateMemberRole));
 // Join requests for private groups
@@ -9223,7 +9221,6 @@ app.post(
   requireHangoutAccess,
   uploadLimiter,
   uploadHangoutMedia,
-  requireFaceMatchConsentForVisualMedia,
   verifyMagicBytes(HANGOUT_MEDIA_MIMES),
   asyncHandler(hangoutMediaController.uploadHangoutMedia)
 );
@@ -9283,7 +9280,6 @@ app.post(
   requireSessionAuth,
   uploadLimiter,
   uploadChatMedia,
-  requireFaceMatchConsentForVisualMedia,
   asyncHandler(chatMediaController.sendDmMediaMessage)
 );
 
@@ -10006,8 +10002,8 @@ app.post('/api/webapp/creator/posts/x-embed', requireSessionAuth, roleGuard('mod
   return res.json({ success: true, post: rows[0] });
 }));
 
-app.post('/api/webapp/social/posts/with-media', requireSessionAuth, requireFaceMatchConsent, uploadLimiter, attachCreatorStatus, postMediaUploadMiddleware, verifyDiskFileType, require2257ForCreators, asyncHandler(socialController.createPostWithMedia));
-app.post('/api/webapp/social/posts/with-multi-media', requireSessionAuth, requireFaceMatchConsent, uploadLimiter, attachCreatorStatus, postMultiMediaUploadMiddleware, verifyDiskFileType, require2257ForCreators, asyncHandler(socialController.createPostWithMultiMedia));
+app.post('/api/webapp/social/posts/with-media', requireSessionAuth, uploadLimiter, attachCreatorStatus, postMediaUploadMiddleware, verifyDiskFileType, require2257ForCreators, asyncHandler(socialController.createPostWithMedia));
+app.post('/api/webapp/social/posts/with-multi-media', requireSessionAuth, uploadLimiter, attachCreatorStatus, postMultiMediaUploadMiddleware, verifyDiskFileType, require2257ForCreators, asyncHandler(socialController.createPostWithMultiMedia));
 
 // ── TUS resumable upload server for social post media ────────────────────────
 // Frontend composer uploads directly via tus protocol; on completion the file
@@ -10038,8 +10034,8 @@ app.post('/api/webapp/social/posts/with-multi-media', requireSessionAuth, requir
     datastore: new TusFileStore({ directory: TUS_SOCIAL_DIR }),
     respectForwardedHeaders: true,
     maxSize: 500 * 1024 * 1024, // 500 MB per file
-    async onUploadCreate(req, res, upload) {
-      // Validate MIME type declared in metadata before accepting the upload
+    async onUploadCreate(req, upload) {
+      // @tus/server v2: signature is (req, upload) — no res argument
       const rawMeta = upload.metadata || {};
       const declaredMime = rawMeta.filetype || rawMeta.type || '';
       if (!TUS_SOCIAL_ALLOWED_MIMES.has(declaredMime)) {
@@ -10047,11 +10043,12 @@ app.post('/api/webapp/social/posts/with-multi-media', requireSessionAuth, requir
         err.status_code = 400;
         throw err;
       }
-      return { res };
+      return {};
     },
-    async onUploadFinish(req, res, upload) {
-      // req here is the srvx NodeRequest wrapper — access Express req via req.node?.req
-      const expressReq = req.node?.req || req.runtime?.node?.req;
+    async onUploadFinish(req, upload) {
+      // @tus/server v2: signature is (req, upload) — no res argument
+      // Access Express req via srvx wrapper: req.runtime?.node?.req
+      const expressReq = req.runtime?.node?.req || req.node?.req;
       const userId = expressReq?.session?.user?.id || 'anon';
       const rawMeta = upload.metadata || {};
       const declaredMime = rawMeta.filetype || rawMeta.type || 'application/octet-stream';
@@ -10074,7 +10071,7 @@ app.post('/api/webapp/social/posts/with-multi-media', requireSessionAuth, requir
         throw err;
       }
       const publicUrl = `/uploads/posts/${finalName}`;
-      return { res, status_code: 200, headers: { 'Upload-Location': publicUrl } };
+      return { status_code: 200, headers: { 'Upload-Location': publicUrl } };
     },
   });
 
@@ -10367,7 +10364,7 @@ app.post('/api/webapp/social/posts/bulk-videos', requireSessionAuth, bulkVideoLi
 // ── Creator Mux upload path for social feed videos ──────────────────────────
 // Direct browser→Mux upload — offloads storage/transcoding/CDN from the VPS
 // and lets creators post video posts up to 50 GB. Active creators only.
-app.post('/api/webapp/social/mux-upload-url', requireSessionAuth, requireFaceMatchConsent, muxUrlLimiter, require2257ForCreators, asyncHandler(async (req, res) => {
+app.post('/api/webapp/social/mux-upload-url', requireSessionAuth, muxUrlLimiter, require2257ForCreators, asyncHandler(async (req, res) => {
   const socialPostMuxService = require('../../services/socialPostMuxService');
   const userId = req.session?.user?.id;
   if (!userId) return res.status(401).json({ success: false, error: 'unauthorized' });
@@ -12925,13 +12922,7 @@ app.post('/api/webapp/onboarding/step', requireSessionAuthNoConsent, asyncHandle
 app.post('/api/webapp/onboarding/complete', requireSessionAuthNoConsent, asyncHandler(onboardingController.completeOnboarding));
 
 // ── Safety scanning consent ────────────────────────────────────────────────
-// Face matching consent is optional (biometric data, Ley 1581 / GDPR) and only
-// gates photo/video uploads and going live. Consent routes skip the age/terms
-// gate so the onboarding wizard can offer the opt-in on its privacy step.
 const safetyConsentController = require('./controllers/safetyConsentController');
-app.get('/api/webapp/me/face-match-consent', requireSessionAuthNoConsent, asyncHandler(safetyConsentController.getFaceMatchConsent));
-app.post('/api/webapp/me/face-match-consent', requireSessionAuthNoConsent, socialActionLimiter, asyncHandler(safetyConsentController.grantFaceMatchConsent));
-app.delete('/api/webapp/me/face-match-consent', requireSessionAuthNoConsent, socialActionLimiter, asyncHandler(safetyConsentController.withdrawFaceMatchConsent));
 // Existing members re-accept the updated Terms + Privacy Policy (safety scanning).
 app.get('/api/webapp/me/policy-update', requireSessionAuth, asyncHandler(safetyConsentController.getPolicyUpdate));
 app.post('/api/webapp/me/policy-update/accept', requireSessionAuth, socialActionLimiter, asyncHandler(safetyConsentController.acceptPolicyUpdate));
@@ -18573,7 +18564,7 @@ app.post('/api/creators/:id/crystal/gift/checkout', crystalGiftCheckoutLimiter, 
 }));
 
 // Channel cover image upload — separate from creatorRoutes because it needs its own multer middleware
-app.post('/api/webapp/creator/channels/:id/cover', requireSessionAuth, requireFaceMatchConsent, uploadLimiter, channelCoverUpload.single('cover'), verifyMagicBytes(IMAGE_MIMES), asyncHandler(async (req, res) => {
+app.post('/api/webapp/creator/channels/:id/cover', requireSessionAuth, uploadLimiter, channelCoverUpload.single('cover'), verifyMagicBytes(IMAGE_MIMES), asyncHandler(async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
   const channelId = parseInt(req.params.id, 10);
   if (!Number.isFinite(channelId)) return res.status(400).json({ error: 'Invalid channel ID' });
@@ -18763,44 +18754,6 @@ app.post('/api/pnp-fam/benefits-dismiss', requireSessionAuth, asyncHandler(async
 // ── PNP Fam feed layout (read + write) ──────────────────────────────────────
 // Layout shape: { mode: 'fam' | 'standard', shortcuts: [{type, ref, label}] }
 // where type ∈ hangout|creator|wellness|channel|main_stage|dm and max 3.
-app.get('/api/pnp-fam/layout', requireSessionAuth, asyncHandler(async (req, res) => {
-  const userId = String(req.session?.user?.id || '');
-  if (!userId) return res.status(401).json({ error: 'unauthenticated' });
-  const { rows } = await getPool().query(
-    `SELECT pnptv_fam_feed_layout FROM users WHERE id = $1 LIMIT 1`,
-    [userId]
-  );
-  const layout = rows[0]?.pnptv_fam_feed_layout || { mode: 'fam', shortcuts: [] };
-  return res.json({ layout });
-}));
-
-app.put('/api/pnp-fam/layout', requireSessionAuth, asyncHandler(async (req, res) => {
-  const userId = String(req.session?.user?.id || '');
-  if (!userId) return res.status(401).json({ error: 'unauthenticated' });
-  const body = req.body || {};
-  const mode = body.mode === 'standard' ? 'standard' : 'fam';
-  const rawShortcuts = Array.isArray(body.shortcuts) ? body.shortcuts.slice(0, 3) : [];
-  const ALLOWED_TYPES = new Set(['hangout', 'creator', 'wellness', 'channel', 'main_stage', 'dm']);
-  const shortcuts = rawShortcuts
-    .filter(s => s && ALLOWED_TYPES.has(String(s.type)))
-    .map(s => ({
-      type: String(s.type),
-      ref: s.ref != null ? String(s.ref).slice(0, 128) : null,
-      label: s.label != null ? String(s.label).slice(0, 64) : null,
-    }));
-  const layout = { mode, shortcuts };
-  await getPool().query(
-    `UPDATE users SET pnptv_fam_feed_layout = $2::jsonb, updated_at = NOW()
-      WHERE id = $1`,
-    [userId, JSON.stringify(layout)]
-  );
-  try {
-    const crm = require('../../services/pnpFamCrmService');
-    crm.logEvent(userId, 'customizer_saved', { mode, shortcut_count: shortcuts.length });
-  } catch (_) {}
-  return res.json({ ok: true, layout });
-}));
-
 // ── Client-side CRM event beacon ────────────────────────────────────────────
 // Fam-only. Non-fam POSTs no-op silently at the service layer.
 app.post('/api/pnp-fam/event', requireSessionAuth, asyncHandler(async (req, res) => {
@@ -18809,21 +18762,6 @@ app.post('/api/pnp-fam/event', requireSessionAuth, asyncHandler(async (req, res)
   const { type, payload } = req.body || {};
   const crm = require('../../services/pnpFamCrmService');
   const result = await crm.logEvent(userId, String(type || ''), payload || {});
-  return res.json(result);
-}));
-
-// ── Content-credit beacon (called when Fam accesses exclusive content) ──────
-// Idempotent per (fam, creator, type, ref, day) via service dedup.
-app.post('/api/pnp-fam/credit', requireSessionAuth, asyncHandler(async (req, res) => {
-  const userId = String(req.session?.user?.id || '');
-  if (!userId) return res.status(401).json({ error: 'unauthenticated' });
-  const { creatorId, contentType, contentRef, minutes } = req.body || {};
-  const crm = require('../../services/pnpFamCrmService');
-  const result = await crm.logContentCredit(
-    userId, String(creatorId || ''), String(contentType || ''),
-    contentRef ? String(contentRef) : null,
-    minutes ? { minutes: Number(minutes) } : {}
-  );
   return res.json(result);
 }));
 
@@ -19396,7 +19334,6 @@ app.post('/api/creators/:id/services/:serviceId/book',
   // POST /api/webapp/channels/:channelId/videos/init
   app.post('/api/webapp/channels/:channelId/videos/init',
     requireSessionAuth,
-    requireFaceMatchConsent,
     channelVideoLimiter,
     asyncHandler(async (req, res) => {
       const channelId = parseInt(req.params.channelId, 10);
@@ -19596,7 +19533,6 @@ app.post('/api/creators/:id/services/:serviceId/book',
   app.post(
     '/api/webapp/channels/:channelId/videos',
     requireSessionAuth,
-    requireFaceMatchConsent,
     channelVideoLimiter,
     channelVideoUpload.single('file'),
     asyncHandler(async (req, res) => {
@@ -21490,7 +21426,7 @@ app.get('/api/webapp/creators/:creatorId/media',
 // Creator-only: file upload for album photos — registered before /reorder and plain POST
 // to avoid Express matching /upload as a /:id param on PATCH/DELETE routes.
 app.post('/api/webapp/creators/media/upload',
-  requireSessionAuth, creatorGuard, requireFaceMatchConsent,
+  requireSessionAuth, creatorGuard,
   uploadLimiter,
   creatorMediaUploadSingle,
   verifyMagicBytes(IMAGE_MIMES),
@@ -21527,7 +21463,7 @@ app.post('/api/webapp/creators/media/upload',
   }));
 
 app.post('/api/webapp/creators/media/upload-video/init',
-  requireSessionAuth, creatorGuard, requireFaceMatchConsent,
+  requireSessionAuth, creatorGuard,
   asyncHandler(async (req, res) => {
     const { fileName, fileSize, totalChunks } = req.body;
     if (!fileName || !fileSize || !totalChunks) {
@@ -21672,7 +21608,7 @@ app.post('/api/webapp/creators/media/upload-video/complete',
   }));
 
 app.post('/api/webapp/creators/media/upload-video',
-  requireSessionAuth, creatorGuard, requireFaceMatchConsent,
+  requireSessionAuth, creatorGuard,
   uploadLimiter,
   creatorVideoUpload.single('file'),
   verifyDiskFileType,
@@ -22138,7 +22074,7 @@ app.delete('/api/webapp/creators/media/:id',
 
   // POST /api/webapp/creator/media — upload file to Directus + insert row
   app.post('/api/webapp/creator/media',
-    requireSessionAuth, creatorGuard, requireFaceMatchConsent,
+    requireSessionAuth, creatorGuard,
     creatorProfileMediaLimiter,
     creatorProfileMediaUpload.single('file'),
     asyncHandler(async (req, res) => {
@@ -24241,7 +24177,6 @@ app.post('/api/webapp/creators/me/replay/bunny-upload', authenticateUser, asyncH
 
 app.post('/api/webapp/creators/me/replay/upload-chunk',
   authenticateUser,
-  requireFaceMatchConsent,
   replayChunkUpload.single('chunk'),
   asyncHandler(async (req, res) => {
     const creatorId = getActorId(req);

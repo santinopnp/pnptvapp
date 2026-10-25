@@ -373,6 +373,7 @@ const getFollowingFeed = async (req, res) => {
        LEFT JOIN users ru ON rp.user_id = ru.id
        WHERE uf.follower_id = $1
          AND sp.is_deleted = FALSE
+         AND (sp.repost_of_id IS NULL OR rp.id IS NOT NULL)
          AND sp.reply_to_id IS NULL
          ${cursorClause}
          AND sp.user_id != ALL($${blockedParamIdx}::text[])

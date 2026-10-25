@@ -11,25 +11,16 @@ import {
 import { useI18n } from "@/lib/i18n";
 import { PnpFamWelcomeModal } from "./PnpFamWelcomeModal";
 import { PnpFamBenefitsModal } from "./PnpFamBenefitsModal";
-import { PnpFamFeedCustomizer, type Shortcut } from "./PnpFamFeedCustomizer";
 
 /**
- * Sequences the PNP Fam onboarding "one breathtaking moment":
- *
+ * Sequences the PNP Fam onboarding:
  *   1. Welcome modal  (auto when pnptvFamWelcomePending===true)
- *   2. Benefits modal (auto when pnptvFamBenefitsPending===true, right after
- *      welcome dismisses in the same session for maximum impact)
- *   3. Feed customizer (only if the user tapped "Set up my feed" in the
- *      benefits modal; skipping the benefits modal also skips this step)
+ *   2. Benefits modal (auto when pnptvFamBenefitsPending===true)
  *
- * Preview mode — `?preview=pnp-fam-welcome` — walks Santino through the
- * entire sequence with no persistence. Used for canary approval.
- *
- * After each real dismissal the DB flag is set; the modal never fires again
- * for that user. Feed customizer is optional at any time later via the
- * feed header's "Customize" button.
+ * Preview mode — `?preview=pnp-fam-welcome` — walks through the sequence
+ * without persistence. Used for canary approval.
  */
-type Stage = "idle" | "welcome" | "benefits" | "customizer";
+type Stage = "idle" | "welcome" | "benefits";
 
 export function PnpFamWelcomeGate() {
   const { isAuthenticated, isLoading } = useAuth();
@@ -37,7 +28,6 @@ export function PnpFamWelcomeGate() {
   const previewParam = searchParams.get("preview") === "pnp-fam-welcome";
 
   const [stage, setStage] = useState<Stage>("idle");
-  const [initialShortcuts, setInitialShortcuts] = useState<Shortcut[]>([]);
 
   const clearPreviewParam = useCallback(() => {
     if (!previewParam) return;
@@ -71,48 +61,10 @@ export function PnpFamWelcomeGate() {
   }, [previewParam, isAuthenticated, isLoading]);
 
   const handleWelcomeClose = useCallback(() => {
-    // Move straight into benefits — same session, one moment.
     setStage("benefits");
   }, []);
 
-  const handleBenefitsEnter = useCallback(async () => {
-    // Fetch existing layout so customizer can hydrate before opening.
-    if (!previewParam) {
-      try {
-        const res = await fetch("/api/pnp-fam/layout", { credentials: "include" });
-        if (res.ok) {
-          const json = await res.json();
-          if (Array.isArray(json?.layout?.shortcuts)) setInitialShortcuts(json.layout.shortcuts);
-        }
-      } catch (_) {}
-    }
-    setStage("customizer");
-  }, [previewParam]);
-
-  const handleBenefitsSkip = useCallback(() => {
-    setStage("idle");
-    clearPreviewParam();
-  }, [clearPreviewParam]);
-
-  const handleCustomizerSave = useCallback(
-    async (shortcuts: Shortcut[]) => {
-      if (!previewParam) {
-        try {
-          await fetch("/api/pnp-fam/layout", {
-            method: "PUT",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ mode: "fam", shortcuts }),
-          });
-        } catch (_) {}
-      }
-      setStage("idle");
-      clearPreviewParam();
-    },
-    [previewParam, clearPreviewParam]
-  );
-
-  const handleCustomizerSkip = useCallback(() => {
+  const handleBenefitsClose = useCallback(() => {
     setStage("idle");
     clearPreviewParam();
   }, [clearPreviewParam]);
@@ -126,15 +78,7 @@ export function PnpFamWelcomeGate() {
       />
       <PnpFamBenefitsModal
         open={stage === "benefits"}
-        onEnter={handleBenefitsEnter}
-        onSkip={handleBenefitsSkip}
-        previewOnly={previewParam}
-      />
-      <PnpFamFeedCustomizer
-        open={stage === "customizer"}
-        initialShortcuts={initialShortcuts}
-        onSave={handleCustomizerSave}
-        onSkip={handleCustomizerSkip}
+        onClose={handleBenefitsClose}
         previewOnly={previewParam}
       />
     </>

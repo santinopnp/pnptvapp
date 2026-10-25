@@ -448,6 +448,7 @@ class SocialPostService {
        LEFT JOIN hangout_groups hg ON sp.hangout_group_id = hg.id
        LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id
        WHERE sp.is_deleted = false AND sp.reply_to_id IS NULL
+         AND (sp.repost_of_id IS NULL OR rp.id IS NOT NULL)
          AND (sp.hangout_group_id IS NULL OR hg.feed_visibility = 'public')
          ${cursorClause}
          AND sp.user_id != ALL($${blockedParamIdx}::text[])
@@ -698,6 +699,7 @@ class SocialPostService {
          LEFT JOIN users ru ON rp.user_id = ru.id
          LEFT JOIN hangout_groups hg ON sp.hangout_group_id = hg.id
          WHERE sp.is_deleted = false AND sp.reply_to_id IS NULL
+           AND (sp.repost_of_id IS NULL OR rp.id IS NOT NULL)
            AND sp.user_id = ANY($2::text[])
            AND sp.created_at > NOW() - INTERVAL '7 days'
            AND (sp.hangout_group_id IS NULL OR hg.feed_visibility = 'public')
@@ -1072,10 +1074,11 @@ class SocialPostService {
               COALESCE(rp.content_tier, 'free') as repost_content_tier
        FROM social_posts sp
        JOIN users u ON sp.user_id = u.id
-       LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id
+       LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
        LEFT JOIN users ru ON rp.user_id = ru.id
        WHERE sp.is_deleted = false
          AND sp.reply_to_id IS NULL
+         AND (sp.repost_of_id IS NULL OR rp.id IS NOT NULL)
        ORDER BY
          CASE WHEN sp.pinned_at IS NOT NULL THEN 0 ELSE 1 END,
          sp.pinned_at DESC NULLS LAST,
@@ -1181,6 +1184,7 @@ class SocialPostService {
        LEFT JOIN hangout_groups hg ON sp.hangout_group_id = hg.id
        LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id
        WHERE sp.is_deleted = false AND sp.reply_to_id IS NULL
+         AND (sp.repost_of_id IS NULL OR rp.id IS NOT NULL)
          AND sp.content ILIKE '%' || $2 || '%'
          AND (sp.hangout_group_id IS NULL OR hg.feed_visibility = 'public')
          ${cursorClause}
@@ -1264,6 +1268,7 @@ class SocialPostService {
        LEFT JOIN users ru ON rp.user_id = ru.id
        LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id
        WHERE sp.is_deleted = false AND sp.reply_to_id IS NULL
+         AND (sp.repost_of_id IS NULL OR rp.id IS NOT NULL)
          AND sp.hangout_group_id = $2
          ${cursorClause}
          AND sp.user_id != ALL($${blockedParamIdx}::text[])
@@ -1340,6 +1345,7 @@ class SocialPostService {
          LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
          LEFT JOIN users ru ON rp.user_id = ru.id
          WHERE sp.is_deleted = false
+           AND (sp.repost_of_id IS NULL OR rp.id IS NOT NULL)
            AND (
              sp.user_id = $2
              OR (sp.channel_id IS NOT NULL AND sp.channel_id IN (SELECT id FROM creator_channels WHERE creator_id = $2::varchar))
@@ -2082,6 +2088,7 @@ class SocialPostService {
          LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
          LEFT JOIN users ru ON rp.user_id = ru.id
          WHERE sp.is_deleted = false
+           AND (sp.repost_of_id IS NULL OR rp.id IS NOT NULL)
            AND sp.user_id = $1
            AND sp.reply_to_id IS NULL
            ${repostsOnlyClause}
@@ -2350,6 +2357,7 @@ class SocialPostService {
        LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id`;
 
     const BASE_WHERE = `sp.is_deleted = false AND sp.reply_to_id IS NULL
+         AND (sp.repost_of_id IS NULL OR rp.id IS NOT NULL)
          AND (sp.hangout_group_id IS NULL OR hg.feed_visibility = 'public')
          AND (
            u.role NOT IN ('model', 'creator')
@@ -2681,6 +2689,7 @@ class SocialPostService {
          LEFT JOIN users ru ON rp.user_id = ru.id
         WHERE b.user_id = $1
           AND sp.is_deleted = false
+          AND (sp.repost_of_id IS NULL OR rp.id IS NOT NULL)
           ${cursorClause}
         ORDER BY b.created_at DESC
         LIMIT $2`,

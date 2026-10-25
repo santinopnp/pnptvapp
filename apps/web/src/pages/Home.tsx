@@ -11,7 +11,6 @@ import { UpcomingEvents } from "@/components/events/UpcomingEvents";
 import { NearbyWidget } from "@/components/NearbyWidget";
 import { useI18n } from "@/lib/i18n";
 import { AppShell, RightRail, SuggestedCreatorRow, SuggestedFollowRow, ContextHintCard, useForYou } from "@/components/Layout";
-import { PnpFamHomeStrip } from "@/components/badges/PnpFamHomeStrip";
 import { CrystalCreatorsRow } from "@/components/crystal/CrystalCreatorsRow";
 import { AdSlot } from "@/components/AdSlot";
 import { PrimeRewardCard } from "@/components/PrimeRewardCard";
@@ -564,7 +563,7 @@ export default function Home() {
 
       {/* PNP Fam home strip — shortcuts + feed toggle + Crystal Creator upsell.
           Renders nothing for non-fam users. */}
-      {viewMode === "feed" && <PnpFamHomeStrip />}
+
 
       {/* View content */}
       {viewMode === "feed" ? (

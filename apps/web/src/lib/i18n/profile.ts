@@ -85,46 +85,7 @@ const strings = {
       benefit5Title: "You're part of the studio",
       benefit5Body: "Early features, direct input, and a permanent seat at the table.",
       consentClause: "No creator on PNPtv is ever used for free content without their consent. Fam access runs through the same compensation pipeline.",
-      setupFeed: "Set up my feed",
-      later: "Later",
-    },
-
-    // ── PNP Fam feed customizer ──────────────────────────────────────────────
-    pnpFamCustomizer: {
-      title: "Pin what you love",
-      subtitle: "Pick up to 3 shortcuts. They'll live at the top of your feed.",
-      shortcutTypes: {
-        hangout: "Hangout",
-        creator: "Creator",
-        wellness: "Wellness",
-        channel: "Channel",
-        main_stage: "Main Stage",
-        dm: "Direct chat",
-      },
-      addShortcut: "Add a shortcut",
-      remove: "Remove",
-      save: "Save my feed",
-      skip: "Skip",
-      searchPlaceholder: "Search…",
-      pickTypeFirst: "Pick a type first",
-      maxReached: "You've pinned 3 — remove one to add another.",
-    },
-
-    // ── PNP Fam feed toggle ──────────────────────────────────────────────────
-    pnpFamFeedToggle: {
-      famMode: "Fam feed",
-      standardMode: "Standard feed",
-      shortcutsHeader: "Your pins",
-      customize: "Customize",
-    },
-
-    // ── PNP Fam upsell (gift Crystal) ────────────────────────────────────────
-    pnpFamUpsell: {
-      supportTitle: "Support a Crystal Creator this month",
-      supportBody: "Your Fam access is on us — but every stream a creator makes for you deserves more. Gift them a Crystal pass and keep the studio warm.",
-      giftCrystal: "Gift Crystal",
-      giftCrystalTo: "Gift Crystal to {name}",
-      dismiss: "Not now",
+      continue: "Got it",
     },
 
     // ── Crystal Creators row + services panel ────────────────────────────────
@@ -715,46 +676,7 @@ const strings = {
       benefit5Title: "Eres parte del estudio",
       benefit5Body: "Funciones anticipadas, aporte directo, y un lugar permanente en la mesa.",
       consentClause: "Ningún creador de PNPtv se usa para contenido gratuito sin su consentimiento. El acceso Fam pasa por el mismo pipeline de compensación.",
-      setupFeed: "Configurar mi feed",
-      later: "Después",
-    },
-
-    // ── PNP Fam feed customizer ──────────────────────────────────────────────
-    pnpFamCustomizer: {
-      title: "Ancla lo que amas",
-      subtitle: "Elige hasta 3 accesos rápidos. Vivirán en la parte superior de tu feed.",
-      shortcutTypes: {
-        hangout: "Hangout",
-        creator: "Creador",
-        wellness: "Wellness",
-        channel: "Canal",
-        main_stage: "Main Stage",
-        dm: "Chat directo",
-      },
-      addShortcut: "Añadir acceso",
-      remove: "Quitar",
-      save: "Guardar mi feed",
-      skip: "Omitir",
-      searchPlaceholder: "Buscar…",
-      pickTypeFirst: "Elige un tipo primero",
-      maxReached: "Ya ancladiste 3 — quita uno para añadir otro.",
-    },
-
-    // ── PNP Fam feed toggle ──────────────────────────────────────────────────
-    pnpFamFeedToggle: {
-      famMode: "Feed Fam",
-      standardMode: "Feed estándar",
-      shortcutsHeader: "Tus anclados",
-      customize: "Personalizar",
-    },
-
-    // ── PNP Fam upsell (gift Crystal) ────────────────────────────────────────
-    pnpFamUpsell: {
-      supportTitle: "Apoya a un Crystal Creator este mes",
-      supportBody: "Tu acceso Fam va por la casa — pero cada stream que un creador hace por ti merece más. Regálale un pase Crystal y mantén el estudio encendido.",
-      giftCrystal: "Regalar Crystal",
-      giftCrystalTo: "Regalar Crystal a {name}",
-      dismiss: "Ahora no",
+      continue: "Entendido",
     },
 
     // ── Crystal Creators row + services panel ────────────────────────────────

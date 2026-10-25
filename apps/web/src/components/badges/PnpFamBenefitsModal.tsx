@@ -5,8 +5,7 @@ import { useI18n } from "@/lib/i18n";
 
 interface Props {
   open: boolean;
-  onEnter: () => void;   // "Set up my feed" → opens customizer next
-  onSkip: () => void;    // "Later" → dismisses without customizer
+  onClose: () => void;
   previewOnly?: boolean;
 }
 
@@ -16,7 +15,7 @@ interface Props {
  * Same visual language as PnpFamWelcomeModal (rose-gold shimmer + embers)
  * so the two land as chapters of one moment.
  */
-export function PnpFamBenefitsModal({ open, onEnter, onSkip, previewOnly = false }: Props) {
+export function PnpFamBenefitsModal({ open, onClose, previewOnly = false }: Props) {
   const t = useI18n();
   const [busy, setBusy] = useState(false);
 
@@ -42,7 +41,7 @@ export function PnpFamBenefitsModal({ open, onEnter, onSkip, previewOnly = false
     []
   );
 
-  const dismiss = async (setup: boolean) => {
+  const dismiss = async () => {
     if (busy) return;
     setBusy(true);
     try {
@@ -53,8 +52,7 @@ export function PnpFamBenefitsModal({ open, onEnter, onSkip, previewOnly = false
       // non-fatal
     } finally {
       setBusy(false);
-      if (setup) onEnter();
-      else onSkip();
+      onClose();
     }
   };
 
@@ -157,7 +155,7 @@ export function PnpFamBenefitsModal({ open, onEnter, onSkip, previewOnly = false
         <div className="pnptv-fam-welcome-fade-up mt-6 flex flex-col sm:flex-row gap-3" style={{ animationDelay: "1.05s" }}>
           <button
             type="button"
-            onClick={() => dismiss(true)}
+            onClick={dismiss}
             disabled={busy}
             className="px-8 py-3 rounded-full text-sm font-bold transition-transform hover:scale-105 active:scale-95 disabled:opacity-70 outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             style={{
@@ -166,20 +164,7 @@ export function PnpFamBenefitsModal({ open, onEnter, onSkip, previewOnly = false
               boxShadow: "0 8px 24px rgba(180,110,80,0.45), inset 0 0 0 1px rgba(255,255,255,0.5)",
             }}
           >
-            {t.profile.pnpFamBenefits.setupFeed}
-          </button>
-          <button
-            type="button"
-            onClick={() => dismiss(false)}
-            disabled={busy}
-            className="px-6 py-3 rounded-full text-sm font-semibold transition-transform hover:scale-105 active:scale-95 disabled:opacity-70 outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-            style={{
-              background: "transparent",
-              color: "rgba(255,240,225,0.85)",
-              border: "1px solid rgba(255,180,120,0.35)",
-            }}
-          >
-            {t.profile.pnpFamBenefits.later}
+            {t.profile.pnpFamBenefits.continue}
           </button>
         </div>
       </div>

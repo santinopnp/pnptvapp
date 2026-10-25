@@ -21,7 +21,6 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { UserAvatar } from "@/components/UserAvatar";
 import { FeaturedModelInterstitial, PnpFamWelcomeGate } from "@/components/badges/PnpFamWelcomeGate";
 import { Toast } from "@/components/Toast";
-import { FaceMatchConsentHost } from "@/components/safety/FaceMatchConsentHost";
 import { PolicyUpdateModal } from "@/components/safety/PolicyUpdateModal";
 import { ContentReviewNotice } from "@/components/safety/ContentReviewNotice";
 import { useNearbyToggle } from "@/components/NearbyBadge";
@@ -1212,7 +1211,7 @@ export function Layout() {
     setInlineDmUserId(null);
   }, [location.pathname]);
 
-  // Close menu on outside click
+  // Close menu on outside click or Escape key
   useEffect(() => {
     if (!mobileMenuOpen) return;
     function handleClick(e: MouseEvent) {
@@ -1221,8 +1220,15 @@ export function Layout() {
         setInlineDmUserId(null);
       }
     }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === "Escape") { setMobileMenuOpen(false); setInlineDmUserId(null); }
+    }
     document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleClick);
+      document.removeEventListener("keydown", handleKey);
+    };
   }, [mobileMenuOpen]);
 
   useEffect(() => {
@@ -1788,11 +1794,12 @@ export function Layout() {
             <LanguageSelector position="topbar" variant="chip" />
           </div>
 
-          {/* Avatar — navigates to profile ("Tú") screen */}
+          {/* Avatar — opens the slide-out right-side menu */}
           <button
-            onClick={() => navigate("/profile")}
+            onClick={() => setMobileMenuOpen(true)}
             className="relative ml-1 rounded-full transition-transform active:scale-95"
-            aria-label="View your profile"
+            aria-label="Open profile menu"
+            aria-expanded={mobileMenuOpen}
           >
             {user?.photoUrl && (user.photoUrl.startsWith("/") || user.photoUrl.startsWith("http")) ? (
               <img
@@ -1834,8 +1841,7 @@ export function Layout() {
           {/* Panel — slides in from right */}
           <div
             ref={mobileMenuRef}
-            className="relative w-[min(288px,85vw)] h-full flex flex-col glass-nav border-l border-pnp-border animate-fade-in-up"
-            style={{ animationDuration: "0.18s" }}
+            className="relative w-[min(288px,85vw)] h-full flex flex-col glass-nav border-l border-pnp-border animate-slide-in-right"
           >
             {/* Header */}
             <div className="flex items-center justify-between px-3 h-11 border-b border-pnp-border flex-shrink-0">
@@ -2130,13 +2136,10 @@ export function Layout() {
       {/* Wallet login tip — one-time popup explaining how to access PNP Wallet */}
       <WalletLoginTip />
 
-      {/* Safety scanning: re-acceptance of updated Terms/Privacy for existing
-          members, and the optional face matching prompt shown when the backend
-          blocks a photo/video upload or go-live (FACE_MATCH_CONSENT_REQUIRED). */}
+      {/* Safety modals for authenticated members */}
       {isAuthenticated && user?.ageVerified && user?.termsAccepted && (
         <>
           <PolicyUpdateModal />
-          <FaceMatchConsentHost />
           <ContentReviewNotice />
         </>
       )}

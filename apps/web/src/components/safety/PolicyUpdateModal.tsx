@@ -3,9 +3,7 @@ import { useI18n } from "@/lib/i18n";
 import { acceptPolicyUpdate, getPolicyUpdateStatus } from "@/lib/api";
 
 /**
- * Asks existing members to accept the updated Terms + Privacy Policy (safety
- * scanning). Face matching is deliberately NOT bundled here — it is a
- * separate, optional consent asked at upload time.
+ * Asks existing members to accept the updated Terms + Privacy Policy (safety scanning).
  */
 export function PolicyUpdateModal() {
   const t = useI18n().safety;
@@ -51,7 +49,6 @@ export function PolicyUpdateModal() {
       >
         <p id="policy-update-title" className="text-sm font-bold text-white">{t.policyUpdateTitle}</p>
         <p className="text-xs" style={{ color: "#8E8E93" }}>{t.policyUpdateBody}</p>
-        <p className="text-xs" style={{ color: "#8E8E93" }}>{t.policyUpdateFaceMatch}</p>
         <div className="flex gap-4 text-xs">
           <a href="/terms" target="_blank" rel="noopener noreferrer" className="underline" style={{ color: "#E69138" }}>{t.policyUpdateTerms}</a>
           <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline" style={{ color: "#E69138" }}>{t.policyUpdatePrivacy}</a>

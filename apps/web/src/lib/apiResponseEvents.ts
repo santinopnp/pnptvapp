@@ -2,7 +2,6 @@
  * Observes API responses on ANY request — JSON calls, multipart fetch uploads
  * and XHR uploads with progress — and raises app-wide events:
  *
- *   - FACE_MATCH_CONSENT_REQUIRED (403) → FaceMatchConsentHost shows the opt-in
  *   - content held for pre-publication review (2xx on an upload/publish
  *     endpoint) → ContentReviewNotice tells the creator it's in review
  *
@@ -10,9 +9,6 @@
  * each caller's own handling keeps working unchanged.
  */
 
-import { FACE_MATCH_CONSENT_REQUIRED } from "@/lib/api";
-
-const CONSENT_EVENT = "pnptv:face-match-consent-required";
 const REVIEW_EVENT = "pnptv:content-pending-review";
 
 // Endpoints whose success response can say the content is waiting for review.
@@ -46,12 +42,10 @@ function isPendingReview(body: unknown): boolean {
 }
 
 function inspect(status: number, url: string, body: unknown) {
-  if (status === 403 && (body as { code?: unknown })?.code === FACE_MATCH_CONSENT_REQUIRED) emit(CONSENT_EVENT);
   if (status >= 200 && status < 300 && isPendingReview(body)) emit(REVIEW_EVENT);
 }
 
 function shouldInspect(status: number, url: string): boolean {
-  if (status === 403) return true;
   return status >= 200 && status < 300 && REVIEW_PATHS.some((rx) => rx.test(pathOf(url)));
 }
 
@@ -89,11 +83,6 @@ export function installApiResponseEvents() {
     });
     return originalSend.apply(this, args);
   };
-}
-
-export function onFaceMatchConsentRequired(cb: () => void): () => void {
-  window.addEventListener(CONSENT_EVENT, cb);
-  return () => window.removeEventListener(CONSENT_EVENT, cb);
 }
 
 export function onContentPendingReview(cb: () => void): () => void {

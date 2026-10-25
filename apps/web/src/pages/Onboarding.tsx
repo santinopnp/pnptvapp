@@ -10,7 +10,6 @@ import {
   followUser,
   getSuggestedFollows,
   dismissFoundersPopup,
-  grantFaceMatchConsent,
   type OnboardingStepKey,
   type SuggestedFollow,
 } from "@/lib/api";
@@ -353,14 +352,8 @@ function StepPrivacy({
   const o = i18n.onboarding;
   const sf = i18n.safety;
   const [scrolled, setScrolled] = useState(false);
-  // Optional, unchecked by default, and never required to continue.
-  const [faceMatch, setFaceMatch] = useState(false);
 
   const handleAgree = async () => {
-    if (faceMatch) {
-      // Non-blocking: the member can still opt in later from the upload prompt or settings.
-      await grantFaceMatchConsent().catch(() => {});
-    }
     await onNext();
   };
 
@@ -387,19 +380,6 @@ function StepPrivacy({
           </a>
         </p>
       </ScrollAgreementCard>
-
-      <label className="flex items-start gap-2 text-xs text-pnp-textSecondary cursor-pointer">
-        <input
-          type="checkbox"
-          checked={faceMatch}
-          onChange={(e) => setFaceMatch(e.target.checked)}
-          className="mt-0.5"
-        />
-        <span>
-          <span className="font-semibold text-pnp-textPrimary">{sf.faceMatchOptionalTag}: </span>
-          {sf.faceMatchCheckbox}
-        </span>
-      </label>
 
       {state.error && (
         <p role="alert" className="text-sm text-pnp-error">{state.error}</p>
