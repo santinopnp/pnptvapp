@@ -333,6 +333,11 @@ async function cronProcessor(job) {
       return;
     }
 
+    case 'nowpayments-reconcile': {
+      // NowPayments retired 2026-10-20. No-op so ghost repeatable drains without noise.
+      return;
+    }
+
     case 'wallet-reconcile': {
       const svc = _safeRequire('../walletReconcilerService');
       if (!svc || typeof svc.reconcile !== 'function') { logger.warn('[BullMQ] wallet-reconcile: service not found'); return; }
