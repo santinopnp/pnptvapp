@@ -493,7 +493,8 @@ class IdentityVerificationService {
          u.username,
          u.first_name,
          u.last_name,
-         u.creator_status
+         u.creator_status,
+         (u.email IS NOT NULL AND u.email <> '') AS has_email
        FROM creator_2257_records r
        JOIN users u ON u.id = r.user_id
        ${whereClause}

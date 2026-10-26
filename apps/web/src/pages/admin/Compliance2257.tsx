@@ -211,18 +211,20 @@ export default function Compliance2257() {
 
       {/* Compliance status notices */}
       <div className="mt-4 space-y-2">
-        <div
-          className="flex items-start gap-2 px-3 py-2.5 rounded-lg text-xs"
-          style={{ background: "rgba(255,180,84,0.1)", border: "1px solid rgba(255,180,84,0.25)", color: "#FFB454" }}
-        >
-          <svg className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
-          <span>
-            <span className="font-semibold">CUSTODIAN_EMAIL env var not yet set.</span>{" "}
-            The compliance custodian contact address required by 2257 recordkeeping rules has not been configured on the server. Set <span className="font-mono">CUSTODIAN_EMAIL</span> in the backend environment before the platform goes fully public with adult content.
-          </span>
-        </div>
+        {!import.meta.env.VITE_CUSTODIAN_EMAIL && (
+          <div
+            className="flex items-start gap-2 px-3 py-2.5 rounded-lg text-xs"
+            style={{ background: "rgba(255,180,84,0.1)", border: "1px solid rgba(255,180,84,0.25)", color: "#FFB454" }}
+          >
+            <svg className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+            </svg>
+            <span>
+              <span className="font-semibold">CUSTODIAN_EMAIL env var not yet set.</span>{" "}
+              The compliance custodian contact address required by 2257 recordkeeping rules has not been configured on the server. Set <span className="font-mono">CUSTODIAN_EMAIL</span> in the backend environment before the platform goes fully public with adult content.
+            </span>
+          </div>
+        )}
         <div
           className="flex items-start gap-2 px-3 py-2.5 rounded-lg text-xs"
           style={{ background: "rgba(94,209,196,0.08)", border: "1px solid rgba(94,209,196,0.2)", color: "#5ED1C4" }}
@@ -293,6 +295,7 @@ export default function Compliance2257() {
             const selfieUrl = selfieFilename ? `/api/admin/creator-2257/doc/${selfieFilename}` : null;
             const displayName = [rec.first_name, rec.last_name].filter(Boolean).join(" ") || rec.username || rec.user_id;
             const isProcessing = processing === rec.user_id;
+            const missingEmail = !rec.has_email;
             const isRejectOpen = rejectingId === rec.user_id;
 
             return (
@@ -318,6 +321,15 @@ export default function Compliance2257() {
                       >
                         {rec.verification_status}
                       </span>
+                      {missingEmail && (
+                        <span
+                          className="text-xs px-2 py-0.5 rounded-full font-medium"
+                          style={{ background: "rgba(239,68,68,0.15)", color: "#f87171", border: "1px solid rgba(239,68,68,0.3)" }}
+                          title="No email on file — approval blocked until creator adds one"
+                        >
+                          ⚠ No email
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs mt-1" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
                       Legal name:{" "}
@@ -541,15 +553,16 @@ export default function Compliance2257() {
                     <div className="flex gap-2">
                       <button
                         onClick={() => handleApprove(rec.user_id)}
-                        disabled={isProcessing}
-                        className="flex-1 py-2 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50"
+                        disabled={isProcessing || missingEmail}
+                        title={missingEmail ? "Cannot approve: creator has no email on file. Ask them to add one in Settings." : undefined}
+                        className="flex-1 py-2 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         style={{
                           background: "rgba(94,209,196,0.15)",
                           color: "#5ED1C4",
                           border: "1px solid rgba(94,209,196,0.3)",
                         }}
                       >
-                        {isProcessing && !isRejectOpen ? "Processing…" : "Approve"}
+                        {isProcessing && !isRejectOpen ? "Processing…" : missingEmail ? "Needs email" : "Approve"}
                       </button>
                       <button
                         onClick={() => setRejectingId(isRejectOpen ? null : rec.user_id)}

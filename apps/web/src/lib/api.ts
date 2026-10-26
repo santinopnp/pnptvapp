@@ -5296,6 +5296,7 @@ export interface Record2257 {
   ai_flags: string[] | null;
   ai_analyzed_at: string | null;
   ai_error: string | null;
+  has_email: boolean;
 }
 
 export function get2257Records(status?: "pending" | "approved" | "rejected"): Promise<{
