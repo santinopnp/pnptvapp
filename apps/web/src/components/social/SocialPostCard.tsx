@@ -728,11 +728,15 @@ export default function SocialPostCard({
     }
   }, [replyLikes]);
 
+  const isPureRepost = !!(post.repost_of_id && (!post.content || post.content === ''));
+
   const handleSendReply = useCallback(async () => {
     const text = replyText.trim();
     if (!text || sendingReply) return;
     setSendingReply(true);
     setReplyError(null);
+
+    const replyTargetId = isPureRepost && post.repost_of_id ? (post.repost_of_id as number) : post.id;
 
     const tempId = optimisticIdRef.current--;
     const optimistic: SocialPostItem = {
@@ -755,7 +759,7 @@ export default function SocialPostCard({
     setLocalReplyCount((c) => c + 1);
 
     try {
-      const res = await createReply(post.id, text);
+      const res = await createReply(replyTargetId, text);
       if (res.success && res.post) {
         setReplies((prev) => prev.map((r) => (r.id === tempId ? res.post : r)));
       } else {
@@ -768,7 +772,7 @@ export default function SocialPostCard({
       setReplyError(err instanceof Error && err.message ? err.message : t.replyFailed);
     }
     setSendingReply(false);
-  }, [replyText, sendingReply, post, currentUserId, t.replyFailed]);
+  }, [replyText, sendingReply, post, currentUserId, t.replyFailed, isPureRepost]);
 
   const handleShare = useCallback(() => {
     setShowShareModal(true);
@@ -905,10 +909,11 @@ export default function SocialPostCard({
     setReporting(false);
   }, [post.author_id, post.id, reporting, reportSent]);
 
-  // handleLike delegates upward so parent can sync all feed slices
+  // handleLike delegates upward so parent can sync all feed slices.
+  // For pure reposts the interaction targets the original post.
   const handleLike = useCallback(() => {
-    onLike(post.id);
-  }, [post.id, onLike]);
+    onLike(isPureRepost && post.repost_of_id ? (post.repost_of_id as number) : post.id);
+  }, [post.id, post.repost_of_id, isPureRepost, onLike]);
 
   const handleDelete = useCallback(async () => {
     if (deleting) return;
@@ -1666,67 +1671,103 @@ export default function SocialPostCard({
               )}
 
               {/* Original post — nested card for pure and quote reposts */}
-              {post.repost_of_id && (post.repost_content || post.repost_author_username || post.repost_media_url) && (
+              {post.repost_of_id && (
                 <div
-                  className="mt-2 rounded-xl overflow-hidden"
+                  className="mt-2 rounded-xl overflow-hidden cursor-pointer"
                   style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}
-                  onClick={(e) => e.stopPropagation()}
+                  onClick={(e) => { e.stopPropagation(); onNavigate(`/social/post/${post.repost_of_id}`); }}
                 >
-                  {/* Media preview — image */}
-                  {post.repost_media_url && (post.repost_media_type === 'image' || post.repost_media_type === 'photo' || (!post.repost_media_type && post.repost_media_url)) && !post.repost_mux_playback_id && (
-                    <img
-                      src={post.repost_media_url}
-                      alt=""
-                      className="w-full max-h-52 object-cover"
-                      loading="lazy"
-                      onError={(e) => { (e.target as HTMLImageElement).parentElement!.style.display = 'none'; }}
-                    />
-                  )}
-                  {/* Media preview — video thumbnail */}
-                  {(post.repost_video_thumbnail_url || (post.repost_media_type === 'video' && post.repost_media_url)) && (
-                    <div className="relative">
-                      <img
-                        src={post.repost_video_thumbnail_url || post.repost_media_url || undefined}
-                        alt=""
-                        className="w-full max-h-52 object-cover"
-                        loading="lazy"
-                        onError={(e) => { (e.target as HTMLImageElement).parentElement!.style.display = 'none'; }}
-                      />
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                        <div className="w-10 h-10 rounded-full bg-black/60 flex items-center justify-center">
-                          <svg className="w-5 h-5 text-white ml-0.5" fill="currentColor" viewBox="0 0 20 20">
-                            <path d="M6.3 4.7l8 5.3-8 5.3z" />
-                          </svg>
-                        </div>
-                      </div>
-                      {post.repost_is_exclusive && (
-                        <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-semibold" style={{ background: "rgba(212,0,122,0.85)", color: "#fff" }}>PRIME</div>
-                      )}
+                  {!post.repost_author_username && !post.repost_content && !post.repost_media_url ? (
+                    <div className="p-3">
+                      <p className="text-xs text-white/30 italic">Post no longer available</p>
                     </div>
-                  )}
-                  {/* Author + text */}
-                  <div className="p-3">
-                    {post.repost_author_username && (
-                      <div className="flex items-center gap-1.5 mb-1.5">
-                        <div
-                          className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white flex-shrink-0"
-                          style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}
-                          aria-hidden
-                        >
-                          {(post.repost_author_first_name || post.repost_author_username).charAt(0).toUpperCase()}
+                  ) : (
+                    <>
+                      {/* Media preview — image */}
+                      {post.repost_media_url && (post.repost_media_type === 'image' || post.repost_media_type === 'photo' || (!post.repost_media_type && post.repost_media_url)) && !post.repost_mux_playback_id && (
+                        <img
+                          src={post.repost_media_url}
+                          alt=""
+                          className="w-full max-h-52 object-cover"
+                          loading="lazy"
+                          onError={(e) => { (e.target as HTMLImageElement).parentElement!.style.display = 'none'; }}
+                        />
+                      )}
+                      {/* Media preview — video thumbnail */}
+                      {(post.repost_video_thumbnail_url || (post.repost_media_type === 'video' && post.repost_media_url)) && (
+                        <div className="relative">
+                          <img
+                            src={post.repost_video_thumbnail_url || post.repost_media_url || undefined}
+                            alt=""
+                            className="w-full max-h-52 object-cover"
+                            loading="lazy"
+                            onError={(e) => { (e.target as HTMLImageElement).parentElement!.style.display = 'none'; }}
+                          />
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+                            <div className="w-10 h-10 rounded-full bg-black/60 flex items-center justify-center">
+                              <svg className="w-5 h-5 text-white ml-0.5" fill="currentColor" viewBox="0 0 20 20">
+                                <path d="M6.3 4.7l8 5.3-8 5.3z" />
+                              </svg>
+                            </div>
+                          </div>
+                          {post.repost_is_exclusive && (
+                            <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-semibold" style={{ background: "rgba(212,0,122,0.85)", color: "#fff" }}>PRIME</div>
+                          )}
                         </div>
-                        {post.repost_author_first_name && (
-                          <span className="text-xs font-semibold text-white/80">{post.repost_author_first_name}</span>
+                      )}
+                      {/* Author + text */}
+                      <div className="p-3">
+                        {post.repost_author_username && (
+                          <div className="flex items-center gap-1.5 mb-1.5">
+                            <div
+                              className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white flex-shrink-0"
+                              style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}
+                              aria-hidden
+                            >
+                              {(post.repost_author_first_name || post.repost_author_username).charAt(0).toUpperCase()}
+                            </div>
+                            {post.repost_author_first_name && (
+                              <span className="text-xs font-semibold text-white/80">{post.repost_author_first_name}</span>
+                            )}
+                            <span className="text-[11px]" style={{ color: "#8E8E93" }}>@{post.repost_author_username}</span>
+                          </div>
                         )}
-                        <span className="text-[11px]" style={{ color: "#8E8E93" }}>@{post.repost_author_username}</span>
+                        {post.repost_content && (
+                          <p className="text-sm text-white/75 whitespace-pre-wrap leading-relaxed line-clamp-6">
+                            {post.repost_content}
+                          </p>
+                        )}
+                        {((post.repost_likes_count ?? 0) > 0 || (post.repost_replies_count ?? 0) > 0 || (post.repost_reposts_count ?? 0) > 0) && (
+                          <div className="mt-2 flex items-center gap-3 text-xs" style={{ color: "#8E8E93" }}>
+                            {(post.repost_likes_count ?? 0) > 0 && (
+                              <span className="flex items-center gap-1">
+                                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z" />
+                                </svg>
+                                {post.repost_likes_count}
+                              </span>
+                            )}
+                            {(post.repost_replies_count ?? 0) > 0 && (
+                              <span className="flex items-center gap-1">
+                                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 20.25c4.97 0 9-3.694 9-8.25s-4.03-8.25-9-8.25S3 7.444 3 12c0 2.104.859 4.023 2.273 5.48.432.447.74 1.04.586 1.641a4.483 4.483 0 01-.923 1.785A5.969 5.969 0 006 21c1.282 0 2.47-.402 3.445-1.087.81.22 1.668.337 2.555.337z" />
+                                </svg>
+                                {post.repost_replies_count}
+                              </span>
+                            )}
+                            {(post.repost_reposts_count ?? 0) > 0 && (
+                              <span className="flex items-center gap-1">
+                                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 12c0-1.232-.046-2.453-.138-3.662a4.006 4.006 0 00-3.7-3.7 48.678 48.678 0 00-7.324 0 4.006 4.006 0 00-3.7 3.7c-.017.22-.032.441-.046.662M19.5 12l3-3m-3 3l-3-3m-12 3c0 1.232.046 2.453.138 3.662a4.006 4.006 0 003.7 3.7 48.656 48.656 0 007.324 0 4.006 4.006 0 003.7-3.7c.017-.22.032-.441.046-.662M4.5 12l3 3m-3-3l-3 3" />
+                                </svg>
+                                {post.repost_reposts_count}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    )}
-                    {post.repost_content && (
-                      <p className="text-sm text-white/75 whitespace-pre-wrap leading-relaxed line-clamp-6">
-                        {post.repost_content}
-                      </p>
-                    )}
-                  </div>
+                    </>
+                  )}
                 </div>
               )}
 

@@ -439,6 +439,12 @@ class SocialPostService {
               rp.video_thumbnail_url as repost_video_thumbnail_url, rp.mux_playback_id as repost_mux_playback_id,
               rp.media_urls as repost_media_urls, rp.is_exclusive as repost_is_exclusive,
               COALESCE(rp.content_tier, 'free') as repost_content_tier,
+              rp.id as repost_original_post_id,
+              rp.user_id as repost_author_user_id,
+              rp.likes_count as repost_likes_count,
+              rp.replies_count as repost_replies_count,
+              rp.reposts_count as repost_reposts_count,
+              ru.id as repost_author_id,
               hg.name as hangout_group_name, hg.avatar_url as hangout_group_avatar,
               (SELECT COALESCE(JSON_AGG(JSON_BUILD_OBJECT('id', u2.id::text, 'username', u2.username, 'avatar_url', u2.photo_file_id) ORDER BY pm2.created_at), '[]'::json) FROM post_mentions pm2 JOIN users u2 ON u2.id = pm2.mentioned_user_id WHERE pm2.post_id = sp.id AND pm2.mention_type = 'tag') AS tagged_performers
        FROM social_posts sp
@@ -691,6 +697,12 @@ class SocialPostService {
                 rp.video_thumbnail_url as repost_video_thumbnail_url, rp.mux_playback_id as repost_mux_playback_id,
                 rp.media_urls as repost_media_urls, rp.is_exclusive as repost_is_exclusive,
                 COALESCE(rp.content_tier, 'free') as repost_content_tier,
+                rp.id as repost_original_post_id,
+                rp.user_id as repost_author_user_id,
+                rp.likes_count as repost_likes_count,
+                rp.replies_count as repost_replies_count,
+                rp.reposts_count as repost_reposts_count,
+                ru.id as repost_author_id,
                 hg.name as hangout_group_name, hg.avatar_url as hangout_group_avatar,
                 (SELECT COALESCE(JSON_AGG(JSON_BUILD_OBJECT('id', u2.id::text, 'username', u2.username, 'avatar_url', u2.photo_file_id) ORDER BY pm2.created_at), '[]'::json) FROM post_mentions pm2 JOIN users u2 ON u2.id = pm2.mentioned_user_id WHERE pm2.post_id = sp.id AND pm2.mention_type = 'tag') AS tagged_performers
          FROM social_posts sp
@@ -1071,7 +1083,13 @@ class SocialPostService {
               rp.media_url as repost_media_url, rp.media_type as repost_media_type,
               rp.video_thumbnail_url as repost_video_thumbnail_url, rp.mux_playback_id as repost_mux_playback_id,
               rp.media_urls as repost_media_urls, rp.is_exclusive as repost_is_exclusive,
-              COALESCE(rp.content_tier, 'free') as repost_content_tier
+              COALESCE(rp.content_tier, 'free') as repost_content_tier,
+              rp.id as repost_original_post_id,
+              rp.user_id as repost_author_user_id,
+              rp.likes_count as repost_likes_count,
+              rp.replies_count as repost_replies_count,
+              rp.reposts_count as repost_reposts_count,
+              ru.id as repost_author_id
        FROM social_posts sp
        JOIN users u ON sp.user_id = u.id
        LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
@@ -1174,6 +1192,12 @@ class SocialPostService {
               rp.video_thumbnail_url as repost_video_thumbnail_url, rp.mux_playback_id as repost_mux_playback_id,
               rp.media_urls as repost_media_urls, rp.is_exclusive as repost_is_exclusive,
               COALESCE(rp.content_tier, 'free') as repost_content_tier,
+              rp.id as repost_original_post_id,
+              rp.user_id as repost_author_user_id,
+              rp.likes_count as repost_likes_count,
+              rp.replies_count as repost_replies_count,
+              rp.reposts_count as repost_reposts_count,
+              ru.id as repost_author_id,
               hg.name as hangout_group_name, hg.avatar_url as hangout_group_avatar,
               cc_gate.access_type AS channel_access_type,
               cc_gate.creator_id  AS channel_creator_id
@@ -1260,6 +1284,12 @@ class SocialPostService {
               rp.video_thumbnail_url as repost_video_thumbnail_url, rp.mux_playback_id as repost_mux_playback_id,
               rp.media_urls as repost_media_urls, rp.is_exclusive as repost_is_exclusive,
               COALESCE(rp.content_tier, 'free') as repost_content_tier,
+              rp.id as repost_original_post_id,
+              rp.user_id as repost_author_user_id,
+              rp.likes_count as repost_likes_count,
+              rp.replies_count as repost_replies_count,
+              rp.reposts_count as repost_reposts_count,
+              ru.id as repost_author_id,
               cc_gate.access_type AS channel_access_type,
               cc_gate.creator_id  AS channel_creator_id
        FROM social_posts sp
@@ -1338,7 +1368,13 @@ class SocialPostService {
                 rp.media_url as repost_media_url, rp.media_type as repost_media_type,
                 rp.video_thumbnail_url as repost_video_thumbnail_url, rp.mux_playback_id as repost_mux_playback_id,
                 rp.media_urls as repost_media_urls, rp.is_exclusive as repost_is_exclusive,
-                COALESCE(rp.content_tier, 'free') as repost_content_tier
+                COALESCE(rp.content_tier, 'free') as repost_content_tier,
+                rp.id as repost_original_post_id,
+                rp.user_id as repost_author_user_id,
+                rp.likes_count as repost_likes_count,
+                rp.replies_count as repost_replies_count,
+                rp.reposts_count as repost_reposts_count,
+                ru.id as repost_author_id
          FROM social_posts sp
          JOIN users u ON sp.user_id = u.id
          LEFT JOIN creator_channels cc_gate ON cc_gate.id = sp.channel_id
@@ -2079,7 +2115,13 @@ class SocialPostService {
                 rp.is_exclusive     AS repost_is_exclusive,
                 COALESCE(rp.content_tier, 'free') AS repost_content_tier,
                 ru.username         AS repost_author_username,
-                ru.first_name       AS repost_author_first_name
+                ru.first_name       AS repost_author_first_name,
+                rp.id               AS repost_original_post_id,
+                rp.user_id          AS repost_author_user_id,
+                rp.likes_count      AS repost_likes_count,
+                rp.replies_count    AS repost_replies_count,
+                rp.reposts_count    AS repost_reposts_count,
+                ru.id               AS repost_author_id
                 ${likedSubquery}
                 ${repostedSubquery}
          FROM social_posts sp
@@ -2346,6 +2388,12 @@ class SocialPostService {
               rp.video_thumbnail_url as repost_video_thumbnail_url, rp.mux_playback_id as repost_mux_playback_id,
               rp.media_urls as repost_media_urls, rp.is_exclusive as repost_is_exclusive,
               COALESCE(rp.content_tier, 'free') as repost_content_tier,
+              rp.id as repost_original_post_id,
+              rp.user_id as repost_author_user_id,
+              rp.likes_count as repost_likes_count,
+              rp.replies_count as repost_replies_count,
+              rp.reposts_count as repost_reposts_count,
+              ru.id as repost_author_id,
               hg.name as hangout_group_name, hg.avatar_url as hangout_group_avatar,
               (SELECT COALESCE(JSON_AGG(JSON_BUILD_OBJECT('id', u2.id::text, 'username', u2.username, 'avatar_url', u2.photo_file_id) ORDER BY pm2.created_at), '[]'::json) FROM post_mentions pm2 JOIN users u2 ON u2.id = pm2.mentioned_user_id WHERE pm2.post_id = sp.id AND pm2.mention_type = 'tag') AS tagged_performers`;
 
@@ -2680,7 +2728,13 @@ class SocialPostService {
               rp.media_url as repost_media_url, rp.media_type as repost_media_type,
               rp.video_thumbnail_url as repost_video_thumbnail_url, rp.mux_playback_id as repost_mux_playback_id,
               rp.media_urls as repost_media_urls, rp.is_exclusive as repost_is_exclusive,
-              COALESCE(rp.content_tier, 'free') as repost_content_tier
+              COALESCE(rp.content_tier, 'free') as repost_content_tier,
+              rp.id as repost_original_post_id,
+              rp.user_id as repost_author_user_id,
+              rp.likes_count as repost_likes_count,
+              rp.replies_count as repost_replies_count,
+              rp.reposts_count as repost_reposts_count,
+              ru.id as repost_author_id
          FROM social_post_bookmarks b
          JOIN social_posts sp ON sp.id = b.post_id
          JOIN users u ON u.id = sp.user_id
