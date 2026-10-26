@@ -58,8 +58,8 @@ const SKIP_DM    = process.argv.includes('--skip-dm');
 const SKIP_EMAIL = process.argv.includes('--skip-email');
 const SKIP_FEED  = process.argv.includes('--skip-feed');
 
-const CAMPAIGN_SLUG = 'mondays_spundays_2026_09_29';
-const DEDUP_KEY      = `pnpapp:broadcast:dedup:mondays_spundays:v1`;
+const CAMPAIGN_SLUG = 'mondays_spundays_2026_10_26_w2';
+const DEDUP_KEY      = `pnpapp:broadcast:dedup:mondays_spundays:v3`;
 const SYSTEM_SENDER  = '8552451957';
 const SANTINO_ID     = '8599671840';
 
