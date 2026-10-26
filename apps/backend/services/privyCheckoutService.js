@@ -557,6 +557,9 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId 
   // Privy's spending policy handles the split server-side.
   if (isOnramp) {
     setImmediate(async () => {
+      if (process.env.PRIME_SPLIT_DISABLED === 'true') {
+        logger.info('[privyCheckout] split skipped — PRIME_SPLIT_DISABLED', { checkoutPaymentId, amountUsd: receivedUsd });
+      } else {
       try {
         const result = await executeSplit(receivedUsd);
         logger.info('[privyCheckout] split executed', {
@@ -566,6 +569,7 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId 
         logger.error('[privyCheckout] split failed — manual settle required', {
           checkoutPaymentId, amountUsd: receivedUsd, err: err.message,
         });
+      }
       }
 
       // Earn deposits: wait 15 s for Base txs to confirm, then deposit
