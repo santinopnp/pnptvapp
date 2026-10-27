@@ -383,10 +383,10 @@ class DmService {
 
     const updateSql = hideReceipts
       ? `UPDATE direct_messages SET is_read = true
-           WHERE recipient_id = $1 AND sender_id = $2 AND is_read = false
+           WHERE recipient_id = $1 AND sender_id = $2 AND is_read = false AND is_deleted = false
          RETURNING id`
       : `UPDATE direct_messages SET is_read = true, read_at = now()
-           WHERE recipient_id = $1 AND sender_id = $2 AND is_read = false
+           WHERE recipient_id = $1 AND sender_id = $2 AND is_read = false AND is_deleted = false
          RETURNING id`;
 
     const { rows } = await query(updateSql, [userId, resolvedOtherId]);

@@ -291,7 +291,8 @@ const getConversation = async (req, res) => {
         FROM direct_messages rdm
         WHERE rdm.id = dm.reply_to_id
        ) rpv ON dm.reply_to_id IS NOT NULL
-       WHERE ((dm.sender_id=$1 AND dm.recipient_id=$2) OR (dm.sender_id=$2 AND dm.recipient_id=$1))
+       WHERE LEAST(dm.sender_id::text, dm.recipient_id::text) = LEAST($1::text, $2::text)
+         AND GREATEST(dm.sender_id::text, dm.recipient_id::text) = GREATEST($1::text, $2::text)
          ${cursor ? 'AND dm.created_at < $3' : ''}
        ORDER BY dm.created_at DESC LIMIT 30`,
       cursor ? [user.id, partnerId, cursor] : [user.id, partnerId]
