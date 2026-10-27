@@ -24638,6 +24638,16 @@ app.get('/api/checkout/config', checkoutConfigLimiter, asyncHandler(async (_req,
   try {
     const PlanModel = require('../../models/planModel');
     plans = await PlanModel.getPublicPlans();
+    // If a specific planId is requested (e.g. ?planId=yearly50) and it's not
+    // in the public list (hidden landing-page-only plans), fetch it explicitly
+    // and append so the checkout PlanStep can pre-select it.
+    const requestedPlanId = _req.query.planId;
+    if (requestedPlanId && !plans.some(p => p.id === requestedPlanId)) {
+      try {
+        const extra = await PlanModel.getById(requestedPlanId);
+        if (extra) plans.push(extra);
+      } catch { /* non-fatal — plan stays missing, UI falls back */ }
+    }
   } catch (err) {
     logger.warn('[checkout/config] plan fetch failed', { err: err.message });
     // Return config without plans rather than 500 — the UI can fall back to

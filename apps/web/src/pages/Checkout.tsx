@@ -253,7 +253,10 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
   const load = useCallback(() => {
     setLoading(true);
     setError(null);
-    fetch("/api/checkout/config")
+    const configUrl = initialPlanId
+      ? `/api/checkout/config?planId=${encodeURIComponent(initialPlanId)}`
+      : "/api/checkout/config";
+    fetch(configUrl)
       .then((r) => r.json())
       .then((data) => {
         if (!data.ok || !data.plans?.length) throw new Error("No plans available");
