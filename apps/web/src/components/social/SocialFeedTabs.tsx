@@ -582,13 +582,17 @@ export default function SocialFeedTabs({
 
   const handleLike = useCallback(async (postId: number) => {
     // Optimistic flip — keep the UI responsive; reconcile or roll back on response.
+    // postId may be post.id (direct) or post.repost_of_id (pure repost targeting original).
     let prevLiked: boolean | undefined;
     let prevCount: number | undefined;
     setPosts((prev) =>
       prev.map((p) => {
-        if (p.id !== postId) return p;
-        prevLiked = !!p.liked_by_me;
-        prevCount = p.likes_count;
+        const matches = p.id === postId || p.repost_of_id === postId;
+        if (!matches) return p;
+        if (prevLiked === undefined) {
+          prevLiked = !!p.liked_by_me;
+          prevCount = p.likes_count;
+        }
         const nowLiked = !p.liked_by_me;
         return { ...p, liked_by_me: nowLiked, likes_count: Math.max(0, p.likes_count + (nowLiked ? 1 : -1)) };
       })
@@ -596,20 +600,23 @@ export default function SocialFeedTabs({
     try {
       const res = await togglePostLike(postId);
       setPosts((prev) =>
-        prev.map((p) =>
-          p.id === postId
-            ? { ...p, liked_by_me: res.liked, likes_count: res.likes_count ?? p.likes_count }
-            : p
-        )
+        prev.map((p) => {
+          if (p.id === postId || p.repost_of_id === postId) {
+            return { ...p, liked_by_me: res.liked, likes_count: res.likes_count ?? p.likes_count };
+          }
+          return p;
+        })
       );
     } catch {
       // Roll back the optimistic update so the user can retry.
       setPosts((prev) =>
-        prev.map((p) =>
-          p.id === postId && prevLiked !== undefined && prevCount !== undefined
-            ? { ...p, liked_by_me: prevLiked, likes_count: prevCount }
-            : p
-        )
+        prev.map((p) => {
+          const matches = p.id === postId || p.repost_of_id === postId;
+          if (matches && prevLiked !== undefined && prevCount !== undefined) {
+            return { ...p, liked_by_me: prevLiked, likes_count: prevCount };
+          }
+          return p;
+        })
       );
     }
   }, []);

@@ -747,7 +747,19 @@ class SocialPostService {
       const blockedStr = blockedIds.map(String);
       const { rows } = await query(
         `SELECT DISTINCT ON (sp.user_id)
-                sp.*, u.username AS author_username, u.first_name AS author_first_name,
+                sp.id, sp.content, sp.media_url, sp.media_type, sp.media_urls,
+                sp.video_thumbnail_url, sp.video_title, sp.video_description,
+                sp.metadata, sp.mux_playback_id, sp.mux_status,
+                sp.content_type, sp.x_embed_url, sp.channel_id, sp.source_channel,
+                sp.hangout_group_id, sp.category, sp.is_ai_generated,
+                sp.reply_to_id, sp.repost_of_id,
+                sp.likes_count, sp.reposts_count, sp.replies_count,
+                sp.is_exclusive, sp.is_shareable, sp.is_wof, sp.created_at, sp.pinned_at,
+                sp.is_promoted, sp.promoted_link, sp.promoted_link_label, sp.promoted_thumbnail,
+                sp.promoted_link2, sp.promoted_link2_label,
+                COALESCE(sp.content_tier, 'free') AS content_tier,
+                sp.user_id,
+                u.username AS author_username, u.first_name AS author_first_name,
                 u.photo_file_id AS author_photo, u.id AS author_id,
                 u.city AS author_city, u.country AS author_country,
                 u.tier AS author_tier, u.creator_status AS author_creator_status,
@@ -756,9 +768,23 @@ class SocialPostService {
                 u.creator_price_usd AS author_creator_price,
                 EXISTS(SELECT 1 FROM social_post_likes l WHERE l.post_id=sp.id AND l.user_id=$1) AS liked_by_me,
                 COALESCE(sp.hype_score, 0) AS hype_score,
-                EXISTS(SELECT 1 FROM post_hypes ph WHERE ph.post_id=sp.id AND ph.user_id=$1::text AND ph.expires_at > NOW()) AS hyped_by_me
+                EXISTS(SELECT 1 FROM post_hypes ph WHERE ph.post_id=sp.id AND ph.user_id=$1::text AND ph.expires_at > NOW()) AS hyped_by_me,
+                rp.content AS repost_content, rp.created_at AS repost_created_at,
+                ru.username AS repost_author_username, ru.first_name AS repost_author_first_name,
+                rp.media_url AS repost_media_url, rp.media_type AS repost_media_type,
+                rp.video_thumbnail_url AS repost_video_thumbnail_url, rp.mux_playback_id AS repost_mux_playback_id,
+                rp.media_urls AS repost_media_urls, rp.is_exclusive AS repost_is_exclusive,
+                COALESCE(rp.content_tier, 'free') AS repost_content_tier,
+                rp.id AS repost_original_post_id,
+                rp.user_id AS repost_author_user_id,
+                rp.likes_count AS repost_likes_count,
+                rp.replies_count AS repost_replies_count,
+                rp.reposts_count AS repost_reposts_count,
+                ru.id AS repost_author_id
            FROM social_posts sp
            JOIN users u ON u.id = sp.user_id
+           LEFT JOIN social_posts rp ON sp.repost_of_id = rp.id AND rp.is_deleted = false
+           LEFT JOIN users ru ON rp.user_id = ru.id
           WHERE sp.user_id = ANY($2::text[])
             AND sp.is_deleted = false
             AND sp.reply_to_id IS NULL
