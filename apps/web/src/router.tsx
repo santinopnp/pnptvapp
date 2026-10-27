@@ -251,7 +251,7 @@ function HangoutInviteRedirect() {
 }
 
 // ── Feature flag — set to false to re-enable live streaming ──────────────────
-const STREAMS_DEPRECATED = false;
+const STREAMS_DEPRECATED = true;
 
 import { Layout } from "@/components/Layout";
 import { AdminLayout } from "@/components/admin/AdminLayout";

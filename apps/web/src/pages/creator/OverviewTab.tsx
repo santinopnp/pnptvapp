@@ -641,22 +641,6 @@ export function OverviewTab({ dashboard, user, withdrawable, t, onTabChange }: O
       <div className="glass-card-sm mb-4 p-4">
         <p className="text-[10px] font-bold uppercase tracking-wider mb-3" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>{t.overviewRevenueStreamsTitle}</p>
         <div className="space-y-2">
-          {isPerformer && (
-            <div
-              className="flex items-center gap-3 p-3 rounded-xl cursor-pointer"
-              style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}
-              onClick={() => navigate("/creators/live")}
-            >
-              <span className="text-xl flex-shrink-0">📡</span>
-              <div className="flex-1 min-w-0">
-                <p className="text-xs font-semibold text-white">PNP Live</p>
-                <p className="text-[11px] mt-0.5 leading-relaxed" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
-                  {t.overviewPnpLiveDesc}
-                </p>
-              </div>
-              <span className="text-[11px] font-semibold flex-shrink-0" style={{ color: "#D4007A" }}>→</span>
-            </div>
-          )}
           {isContentCreator && (
             <div
               className="flex items-center gap-3 p-3 rounded-xl cursor-pointer"

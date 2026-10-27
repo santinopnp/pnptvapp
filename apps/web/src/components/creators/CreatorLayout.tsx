@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 
 // ── Feature flag — set to false to re-enable live streaming ──────────────────
-const STREAMS_DEPRECATED = false;
+const STREAMS_DEPRECATED = true;
 import { Outlet, NavLink, Navigate, useNavigate, useLocation } from "react-router-dom";
 import {
   TIER_UPGRADE_THRESHOLDS,
