@@ -68,10 +68,29 @@ export function smsVerifLikelyBlocked(): boolean {
   return false;
 }
 
-// Contexts where we should route the card onramp through MoonPay (useFundWallet)
-// instead of Stripe (useAddFunds). MoonPay handles Telegram WebApp (both OS),
-// and iOS/Android social in-app browsers without SMS verification. Returns false
-// when VITE_MOONPAY_ONRAMP_ENABLED=false so the kill switch suppresses both paths.
+// True for Safari on desktop and ALL iOS browsers (Chrome/Firefox on iOS still
+// use WebKit under the hood). WebKit's ITP blocks third-party iframes which
+// breaks Stripe's onramp modal — route these straight to Swapped.
+export function isWebKitBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  if (isIOS()) return true; // every iOS browser is WebKit
+  const ua = navigator.userAgent || "";
+  return /Safari/i.test(ua) && !/Chrome|CriOS|FxiOS|EdgA|OPR/i.test(ua);
+}
+
+// Returns true when Stripe onramp should be skipped and Swapped used directly.
+// Covers: Safari/WebKit (iframe blocked by ITP), prior rate-limits, embedded
+// webviews, Telegram WebApp, and LATAM where Stripe failure rates are high.
+export function shouldUseSwapped(): boolean {
+  if (typeof window === "undefined") return false;
+  if (isWebKitBrowser()) return true;
+  if (isStripeRateLimited()) return true;
+  if (isInAppBrowser()) return true;
+  if (isTelegramWebApp()) return true;
+  if (isLatamUserCached()) return true;
+  return false;
+}
+
 // Stripe Link rate-limit cache. When Privy's addFunds returns
 // "rate_limited" (Stripe SMS OTP throttled on the user's phone), we persist
 // a flag with 4h TTL so subsequent visits skip Stripe entirely and go

@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Zap,
 } from "lucide-react";
+import { shouldUseSwapped, markStripeRateLimited } from "@/lib/browserEnv";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -720,6 +721,7 @@ interface PayStepProps {
   label: string;
   sublabel: string;
   amountUsd: number;
+  durationDays?: number;
   email: string;
   receiverAddress: string;
   onBack: () => void;
@@ -727,7 +729,7 @@ interface PayStepProps {
   verifyFn: (args: { privyUserId: string; email?: string }, token?: string | null) => Promise<unknown>;
 }
 
-function PayStep({ label, sublabel, amountUsd, email, receiverAddress, onBack, onSuccess, verifyFn }: PayStepProps) {
+function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddress, onBack, onSuccess, verifyFn }: PayStepProps) {
   const { user, getAccessToken } = usePrivy();
   const { depositFunds } = useDepositFunds();
   const [paying, setPaying] = useState(false);
@@ -735,6 +737,27 @@ function PayStep({ label, sublabel, amountUsd, email, receiverAddress, onBack, o
 
   const gross = grossPrice(amountUsd);
   const fee = +(gross - amountUsd).toFixed(2);
+  const monthlyEq = durationDays && durationDays >= 365
+    ? (amountUsd / 12).toFixed(2)
+    : null;
+
+  const isUserCancel = (err: unknown): boolean => {
+    const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+    return msg.includes("cancel") || msg.includes("exit") || msg.includes("closed") ||
+      msg.includes("user_exited") || msg.includes("user closed");
+  };
+
+  const tryPay = async (provider: "stripe" | "swapped") => {
+    return await depositFunds({
+      destination: { wallet: receiverAddress, asset: "usdc", chain: "base" },
+      fiat: {
+        environment: "production",
+        defaultAmount: gross.toFixed(2),
+        preferredProvider: provider as any,
+        source: { defaultAsset: "usd" },
+      },
+    });
+  };
 
   const handlePay = async () => {
     if (paying) return;
@@ -742,44 +765,34 @@ function PayStep({ label, sublabel, amountUsd, email, receiverAddress, onBack, o
     setError(null);
 
     try {
-      // depositFunds opens the Meld/Swapped on-ramp modal.
-      // We gross-up the amount so platform receives the full plan price after Meld's fee.
-      // destination.wallet is our split wallet — USDC lands directly there.
-      const result = await depositFunds({
-        destination: {
-          wallet: receiverAddress,
-          asset: "usdc",
-          chain: "base",
-        },
-        fiat: {
-          environment: "production",
-          defaultAmount: gross.toFixed(2),
-          preferredProvider: "swapped" as any,
-          source: { defaultAsset: "usd" },
-        },
-      });
+      // Safari/iOS WebKit blocks Stripe's iframe via ITP — go straight to Swapped.
+      // Also skip Stripe when rate-limited, in a webview, or LATAM (high failure rate).
+      const useSwapped = shouldUseSwapped();
+      let result;
+
+      if (useSwapped) {
+        result = await tryPay("swapped");
+      } else {
+        try {
+          result = await tryPay("stripe");
+        } catch (stripeErr) {
+          if (isUserCancel(stripeErr)) throw stripeErr;
+          // Persist rate-limit flag so we skip Stripe for 4h on this device
+          const msg = (stripeErr instanceof Error ? stripeErr.message : String(stripeErr)).toLowerCase();
+          if (msg.includes("rate") || msg.includes("too many")) markStripeRateLimited();
+          // Silent automatic fallback — user never sees the error
+          result = await tryPay("swapped");
+        }
+      }
 
       if (result.method === "fiat" && result.status === "confirmed") {
-        // Get a fresh JWT token after on-ramp completes to authenticate the verify call.
         const token = await getAccessToken();
         await verifyFn({ privyUserId: user!.id, email: email || undefined }, token);
         onSuccess();
       }
     } catch (err: unknown) {
-      const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-      // User closed the modal — not an error worth showing
-      if (
-        msg.includes("cancel") ||
-        msg.includes("exit") ||
-        msg.includes("closed") ||
-        msg.includes("user_exited") ||
-        msg.includes("user closed")
-      ) {
-        setError(null);
-      } else {
-        setError(
-          err instanceof Error ? err.message : "Payment could not be completed. Please try again.",
-        );
+      if (!isUserCancel(err)) {
+        setError(err instanceof Error ? err.message : "Payment could not be completed. Please try again.");
       }
     } finally {
       setPaying(false);
@@ -811,14 +824,19 @@ function PayStep({ label, sublabel, amountUsd, email, receiverAddress, onBack, o
           <span className="text-xs text-pnp-textPrimary">{fmt(amountUsd)}</span>
         </div>
         <div className="px-4 pb-3 flex items-center justify-between">
-          <span className="text-xs text-pnp-textSecondary">Processing fee (3.9%)</span>
+          <span className="text-xs text-pnp-textSecondary">Includes card processing</span>
           <span className="text-xs text-pnp-textSecondary">{fmt(fee)}</span>
         </div>
         <div
           className="px-4 py-3 flex items-center justify-between border-t"
           style={{ borderColor: "rgba(255,255,255,0.06)", background: "rgba(212,0,122,0.04)" }}
         >
-          <span className="text-sm font-semibold text-pnp-textPrimary">Total due today</span>
+          <div>
+            <span className="text-sm font-semibold text-pnp-textPrimary">Total due today</span>
+            {monthlyEq && (
+              <p className="text-[11px] text-pnp-textSecondary/60 mt-0.5">= ${monthlyEq}/mo</p>
+            )}
+          </div>
           <span className="text-xl font-black text-pnp-textPrimary">{fmt(gross)}</span>
         </div>
       </div>
@@ -874,7 +892,7 @@ function PayStep({ label, sublabel, amountUsd, email, receiverAddress, onBack, o
 
       <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-pnp-textSecondary/50 leading-relaxed">
         <Lock className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
-        Secured by Meld · Privy
+        Secured by Privy
       </p>
     </div>
   );
@@ -1225,6 +1243,7 @@ function CheckoutInner() {
               label={payStepProps.label}
               sublabel={payStepProps.sublabel}
               amountUsd={payStepProps.amountUsd}
+              durationDays={selectedPlan?.duration_days || selectedPlan?.duration || 0}
               email={email}
               receiverAddress={receiverAddress}
               onBack={() => {
