@@ -29,10 +29,12 @@ const logger = require('../../../utils/logger');
 
 const CRAWLER_UA = /Twitterbot|facebookexternalhit|LinkedInBot|Slackbot|Discordbot|WhatsApp|TelegramBot|Pinterest|Googlebot|bingbot/i;
 const BASE_URL = process.env.APP_PUBLIC_URL || 'https://pnptv.app';
-const DEFAULT_IMAGE = `${BASE_URL}/og-image.png`;
+const DEFAULT_IMAGE = `${BASE_URL}/uploads/covers/8f5f4dd1-7bdb-4571-b026-e09d91113c91-1789977372434.webp`;
+const DEFAULT_IMAGE_WIDTH = 1200;
+const DEFAULT_IMAGE_HEIGHT = 420;
 const MAIN_STAGE_IMAGE = `${BASE_URL}/og-main-stage.png`;
-const DEFAULT_TITLE = 'PNPtv!';
-const DEFAULT_DESC = 'PNPtv! is a private social platform for gay men into the party and play lifestyle.';
+const DEFAULT_TITLE = 'PNPtv! — Gay PNP Live Video & Community';
+const DEFAULT_DESC = 'The private app for gay men into the party and play lifestyle. Live video rooms, creator channels, private sessions, and exclusive content.';
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -50,8 +52,8 @@ function renderOgHtml({
   const safeImage = escapeHtml(image || DEFAULT_IMAGE);
   const safeUrl = escapeHtml(url || BASE_URL);
   const safeImageAlt = escapeHtml(title || DEFAULT_TITLE);
-  const w = imageWidth || 1200;
-  const h = imageHeight || 630;
+  const w = imageWidth || DEFAULT_IMAGE_WIDTH;
+  const h = imageHeight || DEFAULT_IMAGE_HEIGHT;
   const card = twitterCard || 'summary_large_image';
 
   // og:video block — rendered when a video URL is provided. Facebook, WhatsApp,
