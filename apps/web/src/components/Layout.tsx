@@ -949,6 +949,63 @@ function PromoBanner() {
   );
 }
 
+// ── PrimeUpsellBanner ─────────────────────────────────────────────────────────
+// Non-dismissible strip shown to every authenticated non-PRIME user on all pages.
+
+function PrimeUpsellBanner() {
+  const { isAuthenticated } = useAuth();
+  const { isPrime } = useTier();
+  const navigate = useNavigate();
+
+  if (!isAuthenticated || isPrime) return null;
+
+  return (
+    <div
+      className="w-full px-3 py-2.5 flex items-center gap-3 cursor-pointer select-none"
+      style={{
+        background: "linear-gradient(90deg, #7B1FA2 0%, #D4007A 55%, #E69138 100%)",
+        borderBottom: "1px solid rgba(255,255,255,0.08)",
+      }}
+      onClick={() => navigate("/subscribe")}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") navigate("/subscribe"); }}
+      aria-label="Get PRIME access — tap to subscribe"
+    >
+      {/* Icon */}
+      <span className="text-xl flex-shrink-0" aria-hidden>🔥</span>
+
+      {/* Copy */}
+      <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center sm:gap-3">
+        <p className="text-white font-bold text-xs leading-tight">
+          40+ full-length exclusive videos · all features unlocked
+        </p>
+        <div className="flex items-center gap-2 mt-0.5 sm:mt-0 flex-shrink-0">
+          <span className="text-white/90 text-[11px] font-semibold">
+            From&nbsp;<span className="text-white font-extrabold">$14.99</span>/week
+          </span>
+          <span className="text-white/40 text-[10px]">·</span>
+          <span className="text-white/80 text-[11px]">
+            <span className="font-bold text-white">$24.99</span>/mo
+          </span>
+          <span className="text-white/40 text-[10px]">·</span>
+          <span className="text-white/80 text-[11px]">
+            <span className="font-bold text-white">$50</span>/yr
+          </span>
+        </div>
+      </div>
+
+      {/* CTA */}
+      <div
+        className="flex-shrink-0 px-3 py-1.5 rounded-full text-[11px] font-extrabold tracking-wide text-[#D4007A] bg-white hover:bg-white/90 transition-colors whitespace-nowrap"
+        aria-hidden
+      >
+        GET PRIME
+      </div>
+    </div>
+  );
+}
+
 // ── Layout ────────────────────────────────────────────────────────────────────
 
 export function Layout() {
@@ -2121,6 +2178,7 @@ export function Layout() {
           ? "pb-[calc(5rem+env(safe-area-inset-bottom,0px))]"
           : "pb-[calc(4rem+max(0.75rem,env(safe-area-inset-bottom,0px)))]"
       }`}>
+        <PrimeUpsellBanner />
         <PromoBanner />
         <Outlet />
       </main>

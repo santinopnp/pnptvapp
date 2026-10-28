@@ -551,6 +551,8 @@ class SocialPostService {
    */
   static async _applyDiscoveryBoost(posts) {
     if (!Array.isArray(posts) || posts.length <= 1) return posts;
+    // Founder accounts always surface near the top of every feed window
+    const FOUNDER_IDS = new Set(['8599671840', '8f5f4dd1-7bdb-4571-b026-e09d91113c91']);
     try {
       // Pinned posts are immune to score-based reordering
       const pinned = posts.filter(p => p.pinned_at);
@@ -586,7 +588,9 @@ class SocialPostService {
           : 24;
         const popularity = (engage / Math.pow(ageHours + 2, 0.6)) * 3;
         const hypeBoost = hypes > 0 ? Math.min(4, Math.log1p(hypes) * 1.5) : 0;
+        const isFounder = FOUNDER_IDS.has(String(p.author_id));
         const score =
+          (isFounder ? 12 : 0) +
           (isCreator ? 3 : 0) +
           (isOnline ? 2 : 0) +
           (isPrime ? 1 : 0) +

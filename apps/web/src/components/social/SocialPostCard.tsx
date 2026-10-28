@@ -2172,11 +2172,11 @@ export default function SocialPostCard({
                     <button
                       type="button"
                       onClick={() => { setPromoModalPlanId(null); setShowPromoModal(true); }}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-[11px] font-bold transition-all active:scale-95"
-                      style={{ background: "rgba(212,0,122,0.15)", border: "1px solid rgba(212,0,122,0.5)", color: "#FF6BB0" }}
+                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-[11px] font-extrabold tracking-wide transition-all active:scale-95 shadow-lg"
+                      style={{ background: "linear-gradient(135deg, #D4007A 0%, #7B2FBE 60%, #E69138 100%)", color: "#fff", boxShadow: "0 2px 12px rgba(212,0,122,0.45)" }}
                     >
-                      <span>💎</span>
-                      <span>{lang === "es" ? "Suscríbete a PRIME" : "Subscribe to PRIME"}</span>
+                      <span>🔥</span>
+                      <span>{lang === "es" ? "PRIME desde $14.99" : "GET PRIME — from $14.99"}</span>
                     </button>
                   )}
                   {showBookCallCta && hasCallPackages && (
