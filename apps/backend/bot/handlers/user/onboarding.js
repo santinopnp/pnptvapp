@@ -185,6 +185,7 @@ const registerOnboardingHandlers = (bot) => {
   // Age confirmation — persist to DB + invalidate Redis cache
   bot.action('age_confirm_yes', async (ctx) => {
     try {
+      await ctx.answerCbQuery().catch(() => {});
       const lang = getLanguage(ctx);
       ctx.session.temp.ageConfirmed = true;
 
@@ -203,6 +204,7 @@ const registerOnboardingHandlers = (bot) => {
 
   bot.action('age_confirm_no', async (ctx) => {
     try {
+      await ctx.answerCbQuery().catch(() => {});
       const lang = getLanguage(ctx);
       await ctx.editMessageText(t('underAge', lang));
     } catch (error) {
@@ -338,51 +340,6 @@ const registerOnboardingHandlers = (bot) => {
     }
   });
 
-  // ═══════════════════════════════════════════════════════════════
-  // PASO 2️⃣: USUARIO INICIA ACTIVACIÓN
-  // ═══════════════════════════════════════════════════════════════
-  /**
-   * PASO 2.3️⃣: Activar flag de espera de código de Meru
-   * Usuario presiona botón "Enviar mi código de confirmación"
-   * Bot activa waitingForLifetimeCode = true
-   * Espera a que usuario envíe el código en un mensaje de texto
-   */
-  bot.action('activate_lifetime_send_code', async (ctx) => {
-    try {
-      logger.info('🔵 PASO 2️⃣: Usuario iniciando activación de Lifetime Pass', {
-        userId: ctx.from.id,
-        username: ctx.from.username
-      });
-
-      await ctx.answerCbQuery();
-      const lang = getLanguage(ctx);
-
-      // Validar que session.temp existe
-      if (!ctx.session.temp) {
-        ctx.session.temp = {};
-      }
-
-      // PASO 2.3️⃣: Activar flag
-      logger.info('🔵 PASO 2.3️⃣: Activando flag waitingForLifetimeCode = true', {
-        userId: ctx.from.id
-      });
-
-      ctx.session.temp.waitingForLifetimeCode = true;
-      await ctx.saveSession();
-
-      const message = lang === 'es'
-        ? 'Por favor, envía tu código de confirmación de pago:'
-        : 'Please send your payment confirmation code:';
-
-      await ctx.reply(message);
-    } catch (error) {
-      logger.error('❌ Error en activate_lifetime_send_code:', error);
-      const lang = getLanguage(ctx);
-      await ctx.reply(lang === 'es'
-        ? '❌ Ocurrió un error. Por favor, inténtalo de nuevo.'
-        : '❌ An error occurred. Please try again.');
-    }
-  });
 
   // Listen for email input and Meru lifetime code
   bot.on('text', async (ctx, next) => {

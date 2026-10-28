@@ -85,38 +85,8 @@ const registerAgeVerificationHandlers = (bot) => {
     return next();
   });
 
-  // Handle manual age confirmation - Yes
-  bot.action('age_confirm_yes', async (ctx) => {
-    try {
-      await ctx.answerCbQuery();
-      const { updateAgeVerificationStatus } = require('../../core/middleware/ageVerificationRequired');
-
-      // Update verification status with correct method
-      await updateAgeVerificationStatus(ctx, true, 'manual');
-
-      // Continue with onboarding
-      const { showTermsAndPrivacy } = require('./onboarding');
-      await showTermsAndPrivacy(ctx);
-    } catch (error) {
-      logger.error('Error handling manual age confirmation:', error);
-      const lang = getLanguage(ctx);
-      await ctx.reply(t('error', lang));
-    }
-  });
-
-  // Handle manual age confirmation - No
-  bot.action('age_confirm_no', async (ctx) => {
-    try {
-      await ctx.answerCbQuery();
-      const lang = getLanguage(ctx);
-
-      const message = lang === 'es'
-        ? `❌ **No Puedes Continuar**\n\nDebes ser mayor de 18 años para usar PNPtv.\n\nSi crees que esto es un error, contacta a soporte.`
-        : `❌ **You Cannot Continue**\n\nYou must be at least 18 years old to use PNPtv.\n\nIf you believe this is an error, contact support.`;
-
-      await ctx.reply(message, { parse_mode: 'Markdown' });
-    } catch (error) {
-      logger.error('Error handling age confirmation rejection:', error);
+  // age_confirm_yes and age_confirm_no are handled by onboarding.js which is
+  // registered first — handlers here would be unreachable dead code.
       const lang = getLanguage(ctx);
       await ctx.reply(t('error', lang));
     }
