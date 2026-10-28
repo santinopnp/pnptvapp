@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import { Helmet } from "react-helmet-async";
 import { useNavigate, useLocation, Outlet } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
@@ -80,6 +80,15 @@ function SettingsIndex() {
   const t = useI18n();
   const p = t.profile;
   const { showTutorial, dismissTutorial, dismissForever } = useTutorial("settings");
+  const { logout } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleSignOut = useCallback(async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try { await logout(); } catch { /* ignore */ }
+    navigate("/login", { replace: true });
+  }, [signingOut, logout, navigate]);
 
   // Handle legacy hash deep-links: /settings#privacy → /settings/privacy
   useEffect(() => {
@@ -196,6 +205,27 @@ function SettingsIndex() {
           ))}
         </ul>
       </nav>
+      {/* ── Sign out ── */}
+      <button
+        type="button"
+        onClick={handleSignOut}
+        disabled={signingOut}
+        className="w-full mt-6 glass-card-sm px-4 py-3.5 flex items-center gap-3 transition-all hover:scale-[1.005] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30 rounded-2xl disabled:opacity-50"
+      >
+        <div
+          className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 text-lg"
+          style={{ background: "rgba(255,59,48,0.12)" }}
+          aria-hidden
+        >
+          🚪
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold" style={{ color: "rgb(255,99,88)" }}>
+            {signingOut ? "Signing out…" : "Sign out"}
+          </p>
+        </div>
+      </button>
+
       {showTutorial && <TutorialOverlay section="settings" onDismiss={dismissTutorial} onDismissForever={dismissForever} />}
     </div>
   );
