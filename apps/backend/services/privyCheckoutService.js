@@ -512,6 +512,62 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
 
     await _invalidateUserCache(pnptvUserId);
 
+    // Fire-and-forget purchase confirmation email — never blocks fulfillment.
+    setImmediate(async () => {
+      try {
+        let recipientEmail = email || null;
+        let customerName = 'Member';
+        let userLanguage = 'en';
+        if (!recipientEmail) {
+          const { rows: uRows } = await query(
+            'SELECT email, username, language FROM users WHERE id = $1 LIMIT 1',
+            [String(pnptvUserId)]
+          );
+          const uRow = uRows[0];
+          if (uRow) {
+            recipientEmail = uRow.email || null;
+            customerName = uRow.username || 'Member';
+            userLanguage = uRow.language || 'en';
+          }
+        } else {
+          const { rows: uRows2 } = await query(
+            'SELECT username, language FROM users WHERE id = $1 LIMIT 1',
+            [String(pnptvUserId)]
+          );
+          const uRow2 = uRows2[0];
+          if (uRow2) {
+            customerName = uRow2.username || 'Member';
+            userLanguage = uRow2.language || 'en';
+          }
+        }
+        if (!recipientEmail) return;
+        const emailSvc = require('./emailservice');
+        if (await emailSvc.isSuppressed(recipientEmail)) return;
+        const addOns = Array.isArray(plan.addOns) ? plan.addOns : [];
+        const isLifetime = addOns.some(a => a.is_lifetime === true);
+        const durationDays = isLifetime
+          ? null
+          : (addOns[0]?.duration_days || plan.duration_days || plan.duration || 30);
+        const expiryDate = (!isLifetime && durationDays)
+          ? new Date(Date.now() + Number(durationDays) * 86400 * 1000)
+          : null;
+        await emailSvc.sendPurchaseConfirmationEmail({
+          to: recipientEmail,
+          customerName,
+          planName: plan.name,
+          amount: receivedUsd,
+          currency: 'USD',
+          transactionId: txHashForRecord,
+          provider: isOnramp ? 'privy_checkout_onramp' : 'privy_checkout_usdc',
+          language: userLanguage,
+          expiryDate,
+          isLifetime,
+        });
+      } catch (err) {
+        logger.warn('[privyCheckout] purchase email failed', { err: err.message });
+      }
+    });
+
     logger.info('[privyCheckout] entitlements granted', {
       txHash: txHashForRecord, planId, pnptvUserId, privyUserId, entitlementIds,
       mode: isOnramp ? 'onramp' : 'onchain',
