@@ -54,21 +54,8 @@ function computeExpiry(durationDays, purchaseDate) {
   return new Date(base.getTime() + Number(durationDays) * 86400 * 1000);
 }
 
-/**
- * Determine isLifetime from plan add_ons JSON field.
- * add_ons may be a JSONB array or a JSON string.
- * @param {any} addOns
- * @returns {boolean}
- */
-function resolveIsLifetime(addOns) {
-  try {
-    const arr = Array.isArray(addOns)
-      ? addOns
-      : (typeof addOns === 'string' ? JSON.parse(addOns) : []);
-    return Array.isArray(arr) && arr.some(a => a && a.is_lifetime === true);
-  } catch {
-    return false;
-  }
+function resolveIsLifetime(isLifetime) {
+  return isLifetime === true || isLifetime === 'true';
 }
 
 async function main() {
@@ -88,7 +75,7 @@ async function main() {
            COALESCE(u.language, 'en')         AS language,
            p.name        AS plan_name,
            p.duration_days,
-           p.add_ons
+           p.is_lifetime
     FROM checkout_payments cp
     LEFT JOIN users  u ON u.id = cp.pnptv_user_id
     LEFT JOIN plans  p ON p.id = cp.plan_id
@@ -111,7 +98,7 @@ async function main() {
         continue;
       }
 
-      const isLifetime = resolveIsLifetime(row.add_ons);
+      const isLifetime = resolveIsLifetime(row.is_lifetime);
       const expiryDate = isLifetime
         ? null
         : computeExpiry(row.duration_days, row.created_at);
@@ -151,7 +138,7 @@ async function main() {
            COALESCE(u.language, 'en') AS language,
            p.name        AS plan_name,
            p.duration_days,
-           p.add_ons
+           p.is_lifetime
     FROM checkout_intents ci
     JOIN  users u ON u.id = ci.user_id
     LEFT JOIN plans p ON p.id = ci.plan_id
@@ -174,7 +161,7 @@ async function main() {
         continue;
       }
 
-      const isLifetime = resolveIsLifetime(row.add_ons);
+      const isLifetime = resolveIsLifetime(row.is_lifetime);
       const expiryDate = isLifetime
         ? null
         : computeExpiry(row.duration_days, row.created_at);
