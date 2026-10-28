@@ -8943,7 +8943,7 @@ app.get('/api/livestream/active', asyncHandler(async (req, res) => {
       const hostIds = streams.map(s => String(s?.hostId || s?.host_id || s?.userId || s?.user_id || '')).filter(Boolean);
       if (hostIds.length) {
         const { rows: hidden } = await getPool().query(
-          `SELECT id::text FROM users WHERE id = ANY($1::text[]) AND (COALESCE(hide_from_regions, '{}') && $2::text[])`,
+          `SELECT id::text FROM users WHERE id = ANY($1::text[]) AND (hide_from_regions && $2::text[])`,
           [hostIds, gTags]
         );
         const hiddenSet = new Set(hidden.map(h => h.id));
@@ -10080,7 +10080,17 @@ app.post('/api/webapp/social/posts/with-multi-media', requireSessionAuth, upload
     ['/api/webapp/social/uploads/tus', '/api/webapp/social/uploads/tus/*'],
     requireSessionAuth,
     socialActionLimiter,
-    (req, res) => socialTusServer.handle(req, res)
+    (req, res) => {
+      // @tus/server v2 uses srvx which calls res.end(resolveCallback) — passing a
+      // Promise resolve fn as the first arg. express-session's writetop and Node 24
+      // both reject a function as the chunk. Convert to the proper callback signature.
+      const _origEnd = res.end.bind(res);
+      res.end = function tusEnd(chunk, encoding, cb) {
+        if (typeof chunk === 'function') return _origEnd(undefined, undefined, chunk);
+        return _origEnd(chunk, encoding, cb);
+      };
+      socialTusServer.handle(req, res);
+    }
   );
 })();
 
@@ -11078,7 +11088,7 @@ app.get('/api/webapp/search', requireSessionAuth, asyncHandler(async (req, res) 
          FROM users
         WHERE id::text != $1
           AND is_deleted = false
-          AND NOT (COALESCE(hide_from_regions, '{}') && $4::text[])
+          AND NOT (hide_from_regions && $4::text[])
           AND (username ILIKE $2 ESCAPE '\\' OR first_name ILIKE $2 ESCAPE '\\' OR last_name ILIKE $2 ESCAPE '\\')
         ORDER BY first_name ASC
         LIMIT $3`,
@@ -11091,7 +11101,7 @@ app.get('/api/webapp/search', requireSessionAuth, asyncHandler(async (req, res) 
          FROM users
         WHERE is_deleted = false
           AND creator_status = 'active'
-          AND NOT (COALESCE(hide_from_regions, '{}') && $3::text[])
+          AND NOT (hide_from_regions && $3::text[])
           AND (username ILIKE $1 ESCAPE '\\' OR first_name ILIKE $1 ESCAPE '\\' OR last_name ILIKE $1 ESCAPE '\\')
         ORDER BY first_name ASC
         LIMIT $2`,
@@ -11787,7 +11797,7 @@ app.get('/api/performers/featured', softAuth, asyncHandler(async (req, res) => {
                identity_verified = TRUE
                OR (identity_verification_required_by IS NOT NULL AND identity_verification_required_by > NOW())
              )
-             AND NOT (COALESCE(hide_from_regions, '{}') && $1::text[])
+             AND NOT (hide_from_regions && $1::text[])
            ORDER BY creator_subscriber_count DESC NULLS LAST
            LIMIT 50`,
           [gTags]
@@ -11815,7 +11825,7 @@ app.get('/api/performers/featured', softAuth, asyncHandler(async (req, res) => {
         const gTags = bypass ? [] : (Array.isArray(req.viewerGeoTags) ? req.viewerGeoTags : []);
         const { rows: filterRows } = await getPool().query(
           `SELECT id::text, is_deleted,
-                  (COALESCE(hide_from_regions, '{}') && $2::text[]) AS geo_hidden
+                  (hide_from_regions && $2::text[]) AS geo_hidden
              FROM users WHERE id = ANY($1::text[])`,
           [directusLinkedIds, gTags]
         );
@@ -12523,7 +12533,7 @@ app.get('/api/webapp/channels/:channelId/videos/:videoId/stream', softAuth, asyn
       if (gTags.length) {
         try {
           const { rows: hr } = await getPool().query(
-            `SELECT 1 FROM users WHERE id = $1 AND (COALESCE(hide_from_regions, '{}') && $2::text[]) LIMIT 1`,
+            `SELECT 1 FROM users WHERE id = $1 AND (hide_from_regions && $2::text[]) LIMIT 1`,
             [video.creator_id, gTags]
           );
           if (hr.length) {
@@ -12758,7 +12768,7 @@ app.get('/api/performers', softAuth, asyncHandler(async (req, res) => {
                identity_verified = TRUE
                OR (identity_verification_required_by IS NOT NULL AND identity_verification_required_by > NOW())
              )
-             AND NOT (COALESCE(hide_from_regions, '{}') && $1::text[])
+             AND NOT (hide_from_regions && $1::text[])
            ORDER BY first_name ASC
            LIMIT 100`,
           [gTags]
@@ -12791,7 +12801,7 @@ app.get('/api/performers', softAuth, asyncHandler(async (req, res) => {
             `SELECT id::text AS canonical_id, lower(username) AS slug_lower
              FROM users
              WHERE is_deleted = FALSE
-               AND NOT (COALESCE(hide_from_regions, '{}') && $3::text[])
+               AND NOT (hide_from_regions && $3::text[])
                AND (id = ANY($1::text[]) OR lower(username) = ANY($2::text[]))`,
             [rawIds, rawSlugs, _gTags]
           )).rows
@@ -22333,7 +22343,7 @@ app.get('/api/public/creator/:username',
               partner_badge_color
        FROM users
        WHERE LOWER(username) = LOWER($1) AND creator_status = 'active'
-         AND (id::text = $3 OR NOT (COALESCE(hide_from_regions, '{}') && $2::text[]))
+         AND (id::text = $3 OR NOT (hide_from_regions && $2::text[]))
        LIMIT 1`,
       [username, geoTags, selfId]
     );

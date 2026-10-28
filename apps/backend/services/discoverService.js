@@ -115,7 +115,7 @@ function queryMembers(hasTags, tags, hasText, likePattern, limit, offset, geoTag
 
   // Region privacy — hide users who opted out of being seen from viewer's region.
   params.push(geoTags);
-  conditions.push(`NOT (COALESCE(u.hide_from_regions, '{}') && $${idx++}::text[])`);
+  conditions.push(`NOT (u.hide_from_regions && $${idx++}::text[])`);
 
   params.push(limit, offset);
 
@@ -148,7 +148,7 @@ function queryCreators(hasTags, tags, hasText, likePattern, limit, offset, geoTa
   }
 
   params.push(geoTags);
-  conditions.push(`NOT (COALESCE(u.hide_from_regions, '{}') && $${idx++}::text[])`);
+  conditions.push(`NOT (u.hide_from_regions && $${idx++}::text[])`);
 
   params.push(limit, offset);
 
@@ -213,7 +213,7 @@ function queryChannels(hasTags, tags, hasText, likePattern, limit, offset, viewe
   params.push(geoTags);
   conditions.push(`NOT EXISTS (
     SELECT 1 FROM users uch WHERE uch.id::text = cc.creator_id
-      AND COALESCE(uch.hide_from_regions, '{}') && $${idx++}::text[]
+      AND uch.hide_from_regions && $${idx++}::text[]
   )`);
 
   params.push(limit, offset);
@@ -354,7 +354,7 @@ function queryHangouts(hasTags, tags, hasText, likePattern, limit, offset, viewe
     hg.creator_id IS NULL OR hg.creator_id = ''
     OR NOT EXISTS (
       SELECT 1 FROM users uhg WHERE uhg.id::text = hg.creator_id
-        AND COALESCE(uhg.hide_from_regions, '{}') && $${idx++}::text[]
+        AND uhg.hide_from_regions && $${idx++}::text[]
     )
   )`);
 
