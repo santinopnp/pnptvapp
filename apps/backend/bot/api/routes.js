@@ -24760,6 +24760,7 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
     planId,
     privyUserId,
     pnptvUserId,
+    email: email || null,
   });
 
   if (!result.ok && !result.alreadyConfirmed) {
@@ -24793,6 +24794,29 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
     entitlementIds:    result.entitlementIds || [],
     pnptvUserId:       pnptvUserId || null,
   });
+}));
+
+/**
+ * POST /api/checkout/claim
+ *
+ * Allows a logged-in PNPtv user to claim any checkout_payments that were
+ * recorded against their email but couldn't be linked at payment time
+ * (user was not logged in during checkout). Grants 14 days of pnp-member
+ * per unclaimed payment and links the payment row to the user.
+ *
+ * Auth: requires active PNPtv session.
+ */
+app.post('/api/checkout/claim', requireSessionAuth, asyncHandler(async (req, res) => {
+  const { claimPendingCheckoutPayments } = require('../../services/privyCheckoutService');
+  const userId = req.session.user.id;
+  const email  = req.session.user.email || null;
+
+  if (!email) {
+    return res.json({ ok: true, claimed: 0, message: 'no_email_on_account' });
+  }
+
+  await claimPendingCheckoutPayments(userId, email);
+  return res.json({ ok: true });
 }));
 
 /**

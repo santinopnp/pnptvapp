@@ -360,6 +360,15 @@ function provisionAllServices(user) {
     } catch (err) {
       logger.warn(`[Provision] pnp-fam resolve failed for user ${userId}: ${err.message}`);
     }
+
+    // 3. Claim any Privy checkout payments that were recorded against this
+    //    user's email but not linked (user wasn't logged in during checkout).
+    try {
+      const { claimPendingCheckoutPayments } = require('../../../services/privyCheckoutService');
+      await claimPendingCheckoutPayments(userId, user.email || null);
+    } catch (err) {
+      logger.warn(`[Provision] checkout claim failed for user ${userId}: ${err.message}`);
+    }
   });
 }
 

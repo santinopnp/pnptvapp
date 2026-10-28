@@ -188,12 +188,13 @@ async function _fetchUsdcTransfer(txHash) {
  * If the table doesn't exist yet, creation is guarded by a migration — this
  * function will throw and let the caller surface a 500, which is appropriate.
  */
-async function _recordPayment({ txHash, planId, pnptvUserId, privyUserId, amountUsd, recipientAddress }) {
+async function _recordPayment({ txHash, planId, pnptvUserId, privyUserId, amountUsd, recipientAddress, buyerEmail }) {
+  const email = buyerEmail && /.+@.+\..+/.test(buyerEmail) ? buyerEmail.toLowerCase().trim() : null;
   await query(
     `INSERT INTO checkout_payments
        (tx_hash, plan_id, pnptv_user_id, privy_user_id, amount_usd,
-        recipient_address, chain, token, status, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, 'base', 'USDC', 'confirmed', NOW())`,
+        recipient_address, chain, token, status, created_at, buyer_email)
+     VALUES ($1, $2, $3, $4, $5, $6, 'base', 'USDC', 'confirmed', NOW(), $7)`,
     [
       txHash,
       planId,
@@ -201,6 +202,7 @@ async function _recordPayment({ txHash, planId, pnptvUserId, privyUserId, amount
       privyUserId ? String(privyUserId) : null,
       amountUsd,
       recipientAddress,
+      email,
     ]
   );
 }
@@ -365,7 +367,7 @@ async function _invalidateUserCache(userId) {
  *   reason?: string
  * }>}
  */
-async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId }) {
+async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId, email }) {
   const isOnramp = !txHash;
 
   if (!isOnramp) {
@@ -481,6 +483,7 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId 
       privyUserId: privyUserId || null,
       amountUsd: receivedUsd,
       recipientAddress: recipient,
+      buyerEmail: email || null,
     });
     const { rows: newRows } = await query(
       `SELECT id FROM checkout_payments WHERE tx_hash = $1 LIMIT 1`,
@@ -808,9 +811,74 @@ async function sendTreasuryUsdcTransfer({ toAddress, amountUsd, reference }) {
   return { hash: resp.hash };
 }
 
+/**
+ * Scan checkout_payments for unlinked payments (pnptv_user_id IS NULL) whose
+ * buyer_email matches a known PNPtv user, then grant them 14 days of pnp-member.
+ * Called fire-and-forget after every successful login (see provisionAllServices).
+ *
+ * @param {string} pnptvUserId
+ * @param {string|null} email
+ */
+async function claimPendingCheckoutPayments(pnptvUserId, email) {
+  if (!pnptvUserId || !email || !/.+@.+\..+/.test(email)) return;
+
+  try {
+    const { rows: pending } = await query(
+      `SELECT id, plan_id, amount_usd
+         FROM checkout_payments
+        WHERE pnptv_user_id IS NULL
+          AND lower(buyer_email) = $1
+          AND created_at > NOW() - INTERVAL '90 days'
+        LIMIT 10`,
+      [email.toLowerCase().trim()]
+    );
+
+    if (pending.length === 0) return;
+
+    for (const payment of pending) {
+      try {
+        // Grant 14 days of pnp-member as a good-faith resolution.
+        await query(
+          `INSERT INTO user_entitlements
+             (user_id, add_on_id, is_lifetime, expires_at, source_plan_id,
+              source_payment_id, auto_renew, grant_source)
+           VALUES ($1, 'pnp-member', false, NOW() + INTERVAL '14 days',
+                   $2, $3, true, 'checkout_claim:email_match')
+           ON CONFLICT (user_id, add_on_id, creator_id) DO UPDATE
+             SET expires_at = GREATEST(user_entitlements.expires_at, NOW()) + INTERVAL '14 days',
+                 is_consumed = false,
+                 grant_source = 'checkout_claim:email_match',
+                 updated_at  = NOW()`,
+          [String(pnptvUserId), payment.plan_id, `checkout_payment:${payment.id}`]
+        );
+
+        // Link the payment so it is never claimed twice.
+        await query(
+          `UPDATE checkout_payments SET pnptv_user_id = $1 WHERE id = $2 AND pnptv_user_id IS NULL`,
+          [String(pnptvUserId), payment.id]
+        );
+
+        await _invalidateUserCache(pnptvUserId);
+
+        logger.info('[privyCheckout] pending payment auto-claimed', {
+          checkoutPaymentId: payment.id, planId: payment.plan_id,
+          amountUsd: payment.amount_usd, pnptvUserId, email,
+        });
+      } catch (innerErr) {
+        logger.warn('[privyCheckout] claimPendingCheckoutPayments inner error', {
+          paymentId: payment.id, err: innerErr.message,
+        });
+      }
+    }
+  } catch (err) {
+    logger.warn('[privyCheckout] claimPendingCheckoutPayments failed', { err: err.message });
+  }
+}
+
 module.exports = {
   getCheckoutClient,
   verifyCheckoutPayment,
+  claimPendingCheckoutPayments,
   executeSplit,
   sendTreasuryUsdcTransfer,
 };
