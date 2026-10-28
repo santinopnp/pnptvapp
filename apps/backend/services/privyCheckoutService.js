@@ -981,7 +981,7 @@ async function sendTreasuryUsdcTransfer({ toAddress, amountUsd, reference, trigg
       audit('blocked', { blockReason: `daily total $${current + amountUsd} would exceed TREASURY_DAILY_LIMIT_USD $${maxDaily}` });
       throw new Error(`sendTreasuryUsdcTransfer: daily limit $${maxDaily} would be exceeded`);
     }
-    await cache.set(dailyKey, String(current + amountUsd), { EX: 90000 }); // ~25h TTL
+    await cache.set(dailyKey, String(current + amountUsd), 'EX', 90000); // ~25h TTL
   } catch (err) {
     if (err.message.includes('daily limit')) throw err;
     logger.warn('[treasury] Redis daily-cap check failed — proceeding', { err: err.message });
