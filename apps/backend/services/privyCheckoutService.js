@@ -673,6 +673,80 @@ const USDC_TRANSFER_ABI = [
  * @param {number} totalAmountUsd — total payment amount in USD (= USDC)
  * @returns {Promise<Array<{recipient: string, pct: number, hash: string}>>}
  */
+// ── Treasury guards ───────────────────────────────────────────────────────────
+
+const SWEEP_ADDRESS = '0x2f4e6b23816d439311ab39f335c6ae9c03b9dc46'; // lowercase
+
+function _allowedRecipients() {
+  const splits = _splitAddresses();
+  const extra = (process.env.TREASURY_EXTRA_ALLOWED_RECIPIENTS || '')
+    .split(',').map(a => a.trim().toLowerCase()).filter(Boolean);
+  return new Set([...Object.values(splits), ...extra]);
+}
+
+function _sweepAllowedIps() {
+  return (process.env.TREASURY_SWEEP_ALLOWED_IPS || '')
+    .split(',').map(s => s.trim()).filter(Boolean);
+}
+
+async function _auditTreasuryTx({ type, toAddress, amountUsd, txHash, reference, triggeredBy, callerIp, status, blockReason }) {
+  try {
+    await query(
+      `INSERT INTO treasury_transactions
+         (type, to_address, amount_usd, tx_hash, reference, triggered_by, caller_ip, status, block_reason)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [type, toAddress || null, amountUsd || null, txHash || null, reference || null,
+       triggeredBy || null, callerIp || null, status, blockReason || null]
+    );
+  } catch (err) {
+    logger.warn('[treasury] audit write failed', { err: err.message });
+  }
+}
+
+async function _slackTreasuryAlert({ status, type, toAddress, amountUsd, txHash, blockReason, triggeredBy }) {
+  try {
+    const token = process.env.SLACK_BOT_TOKEN;
+    const adminUserId = process.env.SLACK_ADMIN_DM_USER_ID;
+    if (!token || !adminUserId) return;
+
+    const dmRes = await fetch('https://slack.com/api/conversations.open', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ users: adminUserId }),
+      signal: AbortSignal.timeout(5000),
+    });
+    const { channel } = await dmRes.json();
+    if (!channel?.id) return;
+
+    const icon   = status === 'blocked' ? '🚫' : status === 'failed' ? '❌' : '💸';
+    const title  = status === 'blocked' ? 'Treasury tx BLOCKED' : status === 'failed' ? 'Treasury tx FAILED' : 'Treasury tx sent';
+    const color  = status === 'blocked' ? '#ff3b30' : status === 'failed' ? '#ff9500' : '#34c759';
+
+    await fetch('https://slack.com/api/chat.postMessage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        channel: channel.id,
+        text: `${icon} ${title}`,
+        attachments: [{
+          color,
+          fields: [
+            { title: 'Type',        value: type,                    short: true },
+            { title: 'Amount',      value: `$${amountUsd || '?'}`,  short: true },
+            { title: 'To',          value: toAddress || '—',        short: false },
+            { title: 'Trigger',     value: triggeredBy || '—',      short: true },
+            { title: 'Tx Hash',     value: txHash || '—',           short: false },
+            blockReason ? { title: 'Blocked because', value: blockReason, short: false } : null,
+          ].filter(Boolean),
+        }],
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (err) {
+    logger.warn('[treasury] slack alert failed', { err: err.message });
+  }
+}
+
 async function executeSplit(totalAmountUsd) {
   if (!totalAmountUsd || totalAmountUsd <= 0) {
     throw new Error('executeSplit: invalid totalAmountUsd');
@@ -716,11 +790,15 @@ async function executeSplit(totalAmountUsd) {
         },
       });
       results.push({ recipient: leg.recipient, label: leg.label, pct: leg.pct, hash: resp.hash });
+      void _auditTreasuryTx({ type: 'split_leg', toAddress: leg.recipient, amountUsd: Number(amountStr), txHash: resp.hash, reference: `split:${leg.label}`, triggeredBy: 'auto_split', status: 'sent' });
+      void _slackTreasuryAlert({ status: 'sent', type: `split:${leg.label}`, toAddress: leg.recipient, amountUsd: Number(amountStr), txHash: resp.hash, triggeredBy: 'auto_split' });
     } catch (err) {
       logger.error('[privyCheckout] split leg failed', {
         label: leg.label, recipient: leg.recipient, amountUsd: amountStr, err: err.message,
       });
       results.push({ recipient: leg.recipient, label: leg.label, pct: leg.pct, error: err.message });
+      void _auditTreasuryTx({ type: 'split_leg', toAddress: leg.recipient, amountUsd: Number(amountStr), reference: `split:${leg.label}`, triggeredBy: 'auto_split', status: 'failed', blockReason: err.message });
+      void _slackTreasuryAlert({ status: 'failed', type: `split:${leg.label}`, toAddress: leg.recipient, amountUsd: Number(amountStr), blockReason: err.message, triggeredBy: 'auto_split' });
     }
   }
 
@@ -831,11 +909,85 @@ async function _triggerEarnDeposits(totalAmountUsd) {
  * @param {{ toAddress: string, amountUsd: number, reference: string }} opts
  * @returns {Promise<{ hash: string }>}
  */
-async function sendTreasuryUsdcTransfer({ toAddress, amountUsd, reference }) {
+/**
+ * Send USDC from the Carlos server wallet to an arbitrary address.
+ *
+ * Guards (all throw/block before any on-chain call):
+ *   1. TREASURY_TRANSFERS_ENABLED=true  — global kill-switch
+ *   2. Recipient whitelist — must be a split wallet OR TREASURY_EXTRA_ALLOWED_RECIPIENTS
+ *      OR the sweep address (0x2f4e6b…) with a matching callerIp
+ *   3. TREASURY_MAX_TX_USD per-tx ceiling (default 2000)
+ *   4. TREASURY_DAILY_LIMIT_USD Redis rolling cap (default 10000)
+ *   5. Non-whitelisted addresses require CREATOR_PAYOUT_ENABLED=true
+ *
+ * Every attempt — including blocked ones — is written to treasury_transactions
+ * and sent as a Slack DM to Santino.
+ *
+ * @param {{ toAddress: string, amountUsd: number, reference: string, triggeredBy?: string, callerIp?: string }} opts
+ */
+async function sendTreasuryUsdcTransfer({ toAddress, amountUsd, reference, triggeredBy = 'unknown', callerIp = null }) {
   if (!toAddress || !amountUsd || amountUsd <= 0) {
     throw new Error('sendTreasuryUsdcTransfer: invalid args');
   }
 
+  const dest = toAddress.toLowerCase();
+  const audit = (status, extra = {}) => {
+    void _auditTreasuryTx({ type: 'transfer', toAddress: dest, amountUsd, reference, triggeredBy, callerIp, status, ...extra });
+    void _slackTreasuryAlert({ status, type: 'transfer', toAddress: dest, amountUsd, triggeredBy, ...extra });
+  };
+
+  // ── Guard 1: global kill-switch ──────────────────────────────────────────
+  if (process.env.TREASURY_TRANSFERS_ENABLED !== 'true') {
+    audit('blocked', { blockReason: 'TREASURY_TRANSFERS_ENABLED not set' });
+    throw new Error('sendTreasuryUsdcTransfer: TREASURY_TRANSFERS_ENABLED is not true');
+  }
+
+  // ── Guard 2: recipient whitelist + IP restriction ────────────────────────
+  const allowed = _allowedRecipients();
+  const isSweepAddress = dest === SWEEP_ADDRESS;
+  const isWhitelisted  = allowed.has(dest);
+
+  if (isSweepAddress) {
+    const allowedIps = _sweepAllowedIps();
+    if (allowedIps.length === 0) {
+      audit('blocked', { blockReason: 'TREASURY_SWEEP_ALLOWED_IPS not configured' });
+      throw new Error('sendTreasuryUsdcTransfer: TREASURY_SWEEP_ALLOWED_IPS not configured');
+    }
+    if (!callerIp || !allowedIps.includes(callerIp)) {
+      audit('blocked', { blockReason: `IP ${callerIp} not in TREASURY_SWEEP_ALLOWED_IPS` });
+      throw new Error(`sendTreasuryUsdcTransfer: caller IP ${callerIp} not authorized for sweep address`);
+    }
+  } else if (!isWhitelisted) {
+    if (process.env.CREATOR_PAYOUT_ENABLED !== 'true') {
+      audit('blocked', { blockReason: `${dest} not whitelisted and CREATOR_PAYOUT_ENABLED not true` });
+      throw new Error(`sendTreasuryUsdcTransfer: ${dest} not in allowed recipients`);
+    }
+  }
+
+  // ── Guard 3: per-tx amount cap ───────────────────────────────────────────
+  const maxTx = Number(process.env.TREASURY_MAX_TX_USD || 2000);
+  if (amountUsd > maxTx) {
+    audit('blocked', { blockReason: `amount $${amountUsd} exceeds TREASURY_MAX_TX_USD $${maxTx}` });
+    throw new Error(`sendTreasuryUsdcTransfer: amount $${amountUsd} exceeds cap $${maxTx}`);
+  }
+
+  // ── Guard 4: daily rolling cap via Redis ─────────────────────────────────
+  const maxDaily = Number(process.env.TREASURY_DAILY_LIMIT_USD || 10000);
+  const dailyKey = `treasury:daily:${new Date().toISOString().slice(0, 10)}`;
+  try {
+    const { cache } = require('../config/redis');
+    const current = Number(await cache.get(dailyKey) || 0);
+    if (current + amountUsd > maxDaily) {
+      audit('blocked', { blockReason: `daily total $${current + amountUsd} would exceed TREASURY_DAILY_LIMIT_USD $${maxDaily}` });
+      throw new Error(`sendTreasuryUsdcTransfer: daily limit $${maxDaily} would be exceeded`);
+    }
+    await cache.set(dailyKey, String(current + amountUsd), { EX: 90000 }); // ~25h TTL
+  } catch (err) {
+    if (err.message.includes('daily limit')) throw err;
+    logger.warn('[treasury] Redis daily-cap check failed — proceeding', { err: err.message });
+  }
+
+  // ── Execute ───────────────────────────────────────────────────────────────
   const carlosWalletId = process.env.PRIVY_SPLIT_CARLOS_WALLET_ID;
   if (!carlosWalletId) throw new Error('sendTreasuryUsdcTransfer: PRIVY_SPLIT_CARLOS_WALLET_ID not set');
 
@@ -845,24 +997,24 @@ async function sendTreasuryUsdcTransfer({ toAddress, amountUsd, reference }) {
   const data = encodeFunctionData({
     abi: USDC_TRANSFER_ABI,
     functionName: 'transfer',
-    args: [toAddress.toLowerCase(), amountWei],
+    args: [dest, amountWei],
   });
 
-  const client = getCheckoutClient();
-  const resp = await client.walletApi.ethereum.sendTransaction({
-    walletId: carlosWalletId,
-    caip2: 'eip155:8453',
-    transaction: {
-      to: '0x' + USDC_ADDRESS_BASE.replace(/^0x/, ''),
-      data,
-      value: '0x0',
-      chainId: 8453,
-    },
-  });
+  const client = getTreasuryClient();
+  let resp;
+  try {
+    resp = await client.walletApi.ethereum.sendTransaction({
+      walletId: carlosWalletId,
+      caip2: 'eip155:8453',
+      transaction: { to: '0x' + USDC_ADDRESS_BASE.replace(/^0x/, ''), data, value: '0x0', chainId: 8453 },
+    });
+  } catch (err) {
+    audit('failed', { blockReason: err.message });
+    throw err;
+  }
 
-  logger.info('[privyCheckout] treasury USDC transfer sent', {
-    toAddress, amountUsd, reference, hash: resp.hash,
-  });
+  logger.info('[privyCheckout] treasury USDC transfer sent', { toAddress: dest, amountUsd, reference, hash: resp.hash });
+  audit('sent', { txHash: resp.hash });
 
   return { hash: resp.hash };
 }

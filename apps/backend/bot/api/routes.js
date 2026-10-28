@@ -24989,6 +24989,36 @@ app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPri
   return res.json({ ok: true, bookingId: result.bookingId, creditId: result.creditId, paymentId: result.paymentId });
 }));
 
+/**
+ * POST /api/admin/treasury/sweep
+ *
+ * Manually sweep USDC from the treasury (Carlos 35% split wallet) to the
+ * designated cold-storage address.  Hard-coded destination — the guard inside
+ * sendTreasuryUsdcTransfer enforces IP restriction for that address.
+ *
+ * Auth: admin session + TREASURY_SWEEP_ALLOWED_IPS must include caller IP.
+ * Body: { amountUsd: number }
+ */
+app.post('/api/admin/treasury/sweep', requireSessionAuth, adminGuard, asyncHandler(async (req, res) => {
+  const amountUsd = Number(req.body?.amountUsd);
+  if (!amountUsd || amountUsd <= 0) {
+    return res.status(400).json({ ok: false, error: 'amountUsd required' });
+  }
+
+  const callerIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
+
+  const { sendTreasuryUsdcTransfer } = require('../../services/privyCheckoutService');
+  const result = await sendTreasuryUsdcTransfer({
+    toAddress: '0x2f4e6B23816D439311ab39F335C6AE9C03b9Dc46',
+    amountUsd,
+    reference: `admin_sweep:${Date.now()}`,
+    triggeredBy: 'admin_sweep',
+    callerIp,
+  });
+
+  return res.json({ ok: true, hash: result.hash });
+}));
+
 // ── End Checkout Experiment ───────────────────────────────────────────────────
 
 // Export app WITHOUT 404/error handlers
