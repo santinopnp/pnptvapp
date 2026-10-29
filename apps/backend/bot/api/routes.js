@@ -1208,12 +1208,12 @@ app.get('/yearly50', (req, res) => {
   return res.redirect(302, 'https://app.pnptv.app/yearly50' + qs);
 });
 
-// Promo-code redirect: /subscribe?promo=CODE → /checkout?plan=<base_plan_id>
-// Broadcasts send /subscribe?promo=X links; this transparently forwards them
-// to the Privy checkout rail when the promo maps to a specific plan.
-app.get('/subscribe', asyncHandler(async (req, res, next) => {
-  const promo = req.query.promo;
-  if (!promo) return next();
+// Generic promo redirect: /promo/:code → /checkout?plan=<base_plan_id>
+// Nginx proxies /promo/* here; Express resolves the plan from DB — no hardcoding.
+// Also handles /subscribe?promo=X which nginx rewrites to /promo/X.
+app.get('/promo/:code', asyncHandler(async (req, res) => {
+  const code = String(req.params.code || '').trim();
+  if (!code) return res.redirect(302, '/checkout');
   try {
     const { rows } = await query(
       `SELECT base_plan_id FROM promos
@@ -1222,13 +1222,13 @@ app.get('/subscribe', asyncHandler(async (req, res, next) => {
          AND base_plan_id <> 'any'
          AND NOW() BETWEEN COALESCE(valid_from, NOW() - INTERVAL '1s') AND COALESCE(valid_until, NOW() + INTERVAL '1 year')
        LIMIT 1`,
-      [String(promo).trim()]
+      [code]
     );
     if (rows[0]?.base_plan_id) {
       return res.redirect(302, `/checkout?plan=${rows[0].base_plan_id}`);
     }
-  } catch { /* fallthrough to SPA */ }
-  return next();
+  } catch { /* fallthrough */ }
+  return res.redirect(302, '/checkout');
 }));
 
 // ── CMS asset proxy ──────────────────────────────────────────────────────────
