@@ -357,6 +357,8 @@ interface MainStageInnerProps {
   onTipCreator?: (userId: string, username: string | null) => void;
   onBookCreator?: (creator: { id: string; username: string; isCrystal: boolean }) => void;
   onUpgradeForMic?: () => void;
+  joinGraceUntil?: number;
+  camGraceEndsAt?: number | null;
 }
 
 function MainStageInner({
@@ -390,6 +392,8 @@ function MainStageInner({
   onTipCreator,
   onBookCreator,
   onUpgradeForMic,
+  joinGraceUntil = 0,
+  camGraceEndsAt = null,
 }: MainStageInnerProps) {
   const [modeTransitioning, setModeTransitioning] = useState(false);
   const prevModeRef = useRef(mode);
@@ -469,6 +473,8 @@ function MainStageInner({
           onVoteSkip={onVoteSkip}
           onPlayNext={onPlayNext}
           playNextCooldown={playNextCooldown}
+          joinGraceUntil={joinGraceUntil}
+          camGraceEndsAt={camGraceEndsAt}
         />
       )}
 
@@ -793,7 +799,7 @@ export default function MainStage() {
   // provider-managed connection (persistent across route changes). Guests
   // bypass the provider entirely and use their own short-lived <LiveKitRoom>
   // with the guest token.
-  const { room, isJoined, join, canScreenShare, participantTier } = useMainStageRoom();
+  const { room, isJoined, join, canScreenShare, participantTier, joinGraceUntil, camGraceEndsAt } = useMainStageRoom();
 
   // Auth state — viewer mode = unauthenticated only. Any logged-in user can
   // join as a cammer; free-tier gets a newcomer token (cam only, no mic, 3h).
@@ -1170,7 +1176,7 @@ export default function MainStage() {
     return () => { socket.off('mainstage:skip-vote-update', onSkipVoteUpdate); };
   }, []);
 
-  const hasMic = isParticipant;
+  const hasMic = isParticipant && participantTier !== 'newcomer';
   const canPlayNext = isAdmin || participantTier === 'prime';
 
   const handleVoteSkip = useCallback(async () => {
@@ -2355,6 +2361,8 @@ export default function MainStage() {
                 onTipCreator={isReplayMode ? undefined : (userId, username) => { setTipSelectedCreatorId(userId); setShowTipSheet(true); void username; }}
                 onBookCreator={isReplayMode ? undefined : (c) => setBookCallCreator({ id: c.id, username: c.username, photo_url: null, creator_type: "occasional", creator_price_usd: 0, crystalCreator: c.isCrystal })}
                 onUpgradeForMic={() => navigate("/subscribe?ref=mainstage-mic&plan=monthly")}
+                joinGraceUntil={joinGraceUntil}
+                camGraceEndsAt={camGraceEndsAt}
               />
             </LiveKitRoom>
           ) : isViewerMode ? (
@@ -2509,6 +2517,8 @@ export default function MainStage() {
                 onTipCreator={isReplayMode ? undefined : (userId, username) => { setTipSelectedCreatorId(userId); setShowTipSheet(true); void username; }}
                 onBookCreator={isReplayMode ? undefined : (c) => setBookCallCreator({ id: c.id, username: c.username, photo_url: null, creator_type: "occasional", creator_price_usd: 0, crystalCreator: c.isCrystal })}
                 onUpgradeForMic={() => navigate("/subscribe?ref=mainstage-mic&plan=monthly")}
+                joinGraceUntil={joinGraceUntil}
+                camGraceEndsAt={camGraceEndsAt}
               />
             </LiveKitRoom>
           )}

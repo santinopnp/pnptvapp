@@ -1,6 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useLocalParticipant, useRoomContext } from "@livekit/components-react";
 import { ConnectionState } from "livekit-client";
+
+const JOIN_GRACE_MS = 30_000; // 30s warm-up window, same as MainStageProvider
 
 interface ForceCamMicEnforcerProps {
   active: boolean;
@@ -8,15 +10,19 @@ interface ForceCamMicEnforcerProps {
 
 /**
  * ForceCamMicEnforcer — guest-only stage-rule enforcer.
- * Authenticated users are covered by MainStageProvider's listener that
- * runs across route changes. Guests bypass the provider, so we keep a
- * lightweight listener here while they are on /main-stage. We only act
- * once the room is fully Connected to avoid disrupting publish during
- * the connect/reconnect window.
+ * Authenticated users are covered by MainStageProvider's listener.
+ * Guests bypass the provider, so we keep a lightweight listener here.
+ * A 30s join grace is given before enforcement starts.
  */
 export function ForceCamMicEnforcer({ active }: ForceCamMicEnforcerProps) {
   const room = useRoomContext();
   const { localParticipant, isCameraEnabled } = useLocalParticipant();
+  const joinedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (active && joinedAtRef.current === 0) joinedAtRef.current = Date.now();
+    if (!active) joinedAtRef.current = 0;
+  }, [active]);
 
   useEffect(() => {
     if (!active || !localParticipant) return;
@@ -25,13 +31,12 @@ export function ForceCamMicEnforcer({ active }: ForceCamMicEnforcerProps) {
 
     const enforce = async () => {
       if (disposed) return;
-      // Re-check room state inside the async body — it may have changed during
-      // the await gap (e.g. Reconnecting→Connected race on a flaky network).
       if (room.state !== ConnectionState.Connected) return;
+      // 30s join grace — camera may still be initialising
+      if (joinedAtRef.current && Date.now() - joinedAtRef.current < JOIN_GRACE_MS) return;
       try {
         if (!isCameraEnabled) {
           await localParticipant.setCameraEnabled(true);
-          if (disposed) return;
         }
       } catch {
         // Permission denied / no device — onMediaDeviceFailure surfaces it.
@@ -39,7 +44,6 @@ export function ForceCamMicEnforcer({ active }: ForceCamMicEnforcerProps) {
     };
 
     void enforce();
-
     return () => { disposed = true; };
   }, [active, localParticipant, isCameraEnabled, room]);
 

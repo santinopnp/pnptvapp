@@ -44,6 +44,10 @@ import {
 import { getSocket } from "@/lib/socket";
 import { useAuth } from "@/hooks/useAuth";
 
+// ─── Camera-enforcement constants ─────────────────────────────────────────
+const JOIN_GRACE_MS = 30_000;         // 30 s camera warm-up window on connect
+const CAM_GRACE_MS  = 5 * 60 * 1000; // 5 min break allowance before auto-leave
+
 // ─── Types ─────────────────────────────────────────────────────────────────
 
 export type MainStageRole = MainStageTokenResponse["role"] | null;
@@ -116,6 +120,11 @@ export interface MainStageProviderValue {
   userMusicMuted: boolean;
   setUserMusicPlaying: (v: boolean) => void;
   setUserMusicMuted: (v: boolean) => void;
+
+  /** Wall-clock ms when the 30s join grace expires; 0 when not active */
+  joinGraceUntil: number;
+  /** Wall-clock ms when the 5-min camera-off grace expires; null when camera is on */
+  camGraceEndsAt: number | null;
 }
 
 // ─── Mini Stage Player helpers ─────────────────────────────────────────────
@@ -252,6 +261,10 @@ export function MainStageProvider({ children }: { children: React.ReactNode }) {
   const [participantTier, setParticipantTier] = useState<'newcomer' | 'member' | 'prime' | 'admin' | null>(null);
   const [userMusicPlaying, setUserMusicPlaying] = useState(false);
   const [userMusicMuted, setUserMusicMuted] = useState(true);
+  const [joinGraceUntil, setJoinGraceUntil] = useState<number>(0);
+  const [camGraceEndsAt, setCamGraceEndsAt]  = useState<number | null>(null);
+  const camGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const leaveRef = useRef<(reason?: string) => void>(() => {});
   const roleRef = useRef<MainStageRole>(null);
   const roomNameRef = useRef("main-stage-prime");
   const userIdRef = useRef<string | null>(null);
@@ -381,53 +394,70 @@ export function MainStageProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // ── Force cam-on / mic-muted enforcement (non-admin only) ───────────────
-  // Stage rules: every non-admin participant must have camera ON and
-  // microphone MUTED at all times. join() already sets the initial state;
-  // this listener only re-asserts if the user (or a permission flicker)
-  // tries to defeat the rule afterwards. It deliberately runs only on
-  // post-connect track events — never an initial sweep — so we never
-  // race the connect/publish pipeline.
+  // ── Camera grace enforcement (non-admin only) ────────────────────────────
+  // Rules:
+  //   • 30 s join grace  — camera may still be warming up; no enforcement
+  //   • Camera goes off  — start 5-min countdown, show chip in BottomBar
+  //   • Camera restored  — cancel countdown immediately
+  //   • 5-min grace expires — call leave("cam-grace-expired")
   useEffect(() => {
     if (!isJoined) return;
     if (!role || role === "admin") return;
 
-    let cancelled = false;
-    let enforcing = false;
+    let disposed = false;
 
-    const enforce = async () => {
-      if (cancelled || enforcing) return;
-      // Only act on a fully-connected room. Acting during connect or
-      // reconnect can cancel the LiveKit publish pipeline.
+    const checkCam = () => {
+      if (disposed) return;
       if (sharedRoom.state !== "connected") return;
-      enforcing = true;
-      try {
-        const lp: LocalParticipant = sharedRoom.localParticipant;
-        const camPub = lp.getTrackPublication(Track.Source.Camera);
-        const camOn = !!camPub && !camPub.isMuted;
-        if (!camOn) {
-          try { await lp.setCameraEnabled(true); } catch { /* no permission, etc. */ }
+      if (Date.now() < joinGraceUntil) return; // still in join warm-up
+
+      const lp: LocalParticipant = sharedRoom.localParticipant;
+      const camPub = lp.getTrackPublication(Track.Source.Camera);
+      const camOn = !!camPub && !camPub.isMuted;
+
+      if (camOn) {
+        // Camera restored — cancel any running grace countdown
+        if (camGraceTimerRef.current) {
+          clearTimeout(camGraceTimerRef.current);
+          camGraceTimerRef.current = null;
         }
-      } finally {
-        enforcing = false;
+        if (mountedRef.current) setCamGraceEndsAt(null);
+      } else if (!camGraceTimerRef.current) {
+        // Camera just went off — start 5-min grace
+        const endsAt = Date.now() + CAM_GRACE_MS;
+        if (mountedRef.current) setCamGraceEndsAt(endsAt);
+        camGraceTimerRef.current = setTimeout(() => {
+          camGraceTimerRef.current = null;
+          if (!disposed && mountedRef.current) leaveRef.current("cam-grace-expired");
+        }, CAM_GRACE_MS);
       }
     };
 
-    const onMuted = () => { void enforce(); };
-    const onUnmuted = () => { void enforce(); };
-    const onUnpublished = () => { void enforce(); };
+    sharedRoom.on(RoomEvent.LocalTrackUnpublished, checkCam);
+    sharedRoom.on(RoomEvent.TrackMuted, checkCam);
+    sharedRoom.on(RoomEvent.TrackUnmuted, checkCam);
 
-    sharedRoom.on(RoomEvent.LocalTrackUnpublished, onUnpublished);
-    sharedRoom.on(RoomEvent.TrackMuted, onMuted);
-    sharedRoom.on(RoomEvent.TrackUnmuted, onUnmuted);
+    // Immediate check on join/role change
+    checkCam();
+
+    // Re-check once the join grace window closes — catches cam-off during warm-up
+    let joinGraceTimer: ReturnType<typeof setTimeout> | null = null;
+    const graceRemaining = joinGraceUntil - Date.now();
+    if (graceRemaining > 0) {
+      joinGraceTimer = setTimeout(checkCam, graceRemaining + 50);
+    }
 
     return () => {
-      cancelled = true;
-      sharedRoom.off(RoomEvent.LocalTrackUnpublished, onUnpublished);
-      sharedRoom.off(RoomEvent.TrackMuted, onMuted);
-      sharedRoom.off(RoomEvent.TrackUnmuted, onUnmuted);
+      disposed = true;
+      sharedRoom.off(RoomEvent.LocalTrackUnpublished, checkCam);
+      sharedRoom.off(RoomEvent.TrackMuted, checkCam);
+      sharedRoom.off(RoomEvent.TrackUnmuted, checkCam);
+      if (joinGraceTimer) clearTimeout(joinGraceTimer);
+      // camGraceTimerRef is intentionally NOT cleared here — the 5-min
+      // countdown must survive effect re-runs (e.g. joinGraceUntil update).
     };
-  }, [isJoined, role]);
+  }, [isJoined, role, joinGraceUntil]);
+
 
   useEffect(() => {
     const onConnectionStateChanged = (nextState: string) => {
@@ -739,6 +769,11 @@ export function MainStageProvider({ children }: { children: React.ReactNode }) {
           // Member/guest tokens may not have audio publish permission.
         }
         if (mountedRef.current) setIsCammerActive(true);
+        // Start 30-second join grace so the enforcement effect doesn't
+        // fire during camera initialisation or the first few seconds on stage.
+        setJoinGraceUntil(Date.now() + JOIN_GRACE_MS);
+        setCamGraceEndsAt(null);
+        if (camGraceTimerRef.current) { clearTimeout(camGraceTimerRef.current); camGraceTimerRef.current = null; }
         emitDiagnostic("join-connected");
 
         scheduleTokenRefresh(res.sessionLimitSeconds ?? 6 * 3600);
@@ -779,6 +814,9 @@ export function MainStageProvider({ children }: { children: React.ReactNode }) {
     setSessionStartedAt(null);
     setSessionLimitSeconds(null);
     setParticipantTier(null);
+    setJoinGraceUntil(0);
+    setCamGraceEndsAt(null);
+    if (camGraceTimerRef.current) { clearTimeout(camGraceTimerRef.current); camGraceTimerRef.current = null; }
 
     // Notify server before disconnecting.
     try {
@@ -790,6 +828,10 @@ export function MainStageProvider({ children }: { children: React.ReactNode }) {
 
     sharedRoom.disconnect();
   }, [emitDiagnostic]);
+
+  // Keep leaveRef current so the cam-grace timeout always calls the latest leave.
+  // Placed after leave's declaration to avoid TDZ.
+  useEffect(() => { leaveRef.current = leave; }, [leave]);
 
   const clearError = useCallback(() => setError(null), []);
   const clearCooldown = useCallback(() => setCooldownSeconds(null), []);
@@ -886,6 +928,8 @@ export function MainStageProvider({ children }: { children: React.ReactNode }) {
       userMusicMuted,
       setUserMusicPlaying,
       setUserMusicMuted,
+      joinGraceUntil,
+      camGraceEndsAt,
     }),
     [
       role,
@@ -908,6 +952,8 @@ export function MainStageProvider({ children }: { children: React.ReactNode }) {
       showMiniPlayer,
       userMusicPlaying,
       userMusicMuted,
+      joinGraceUntil,
+      camGraceEndsAt,
     ]
   );
 
