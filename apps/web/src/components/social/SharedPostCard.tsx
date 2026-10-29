@@ -2,6 +2,7 @@ import React, { useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { togglePostLike, togglePostHype, type PostCardSnapshot } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { useTier } from "@/hooks/useTier";
 import { MentionText } from "@/components/MentionText";
 import { VideoPlayer } from "@/components/VideoPlayer";
 import { SharePostModal } from "@/components/SharePostModal";
@@ -49,6 +50,7 @@ function relativeTime(iso?: string | null, lang: "en" | "es" = "en"): string | n
 export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
   const navigate = useNavigate();
   const { lang } = useI18n();
+  const { isPrime: isViewerPrime } = useTier();
 
   const handleName = snapshot.authorUsername
     ? `@${snapshot.authorUsername}`
@@ -59,7 +61,9 @@ export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
   const isImage = snapshot.mediaType === "image" || (!isVideo && !!snapshot.mediaUrl);
   const isCreator = snapshot.authorCreatorStatus === "active";
   const isPrime = snapshot.authorTier === "PRIME";
-  const isLocked = !!snapshot.isExclusive;
+  const isPrimeLocked =
+    (snapshot.contentTier === "PRIME" || snapshot.contentTier === "prime") && !isViewerPrime;
+  const isLocked = !!snapshot.isExclusive || isPrimeLocked;
 
   const initialLikes = Number.isFinite(snapshot.likesCount as number)
     ? Math.max(0, snapshot.likesCount as number)
@@ -219,7 +223,7 @@ export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
         {(snapshot.mediaUrl || isLocked) && (
           <button
             type="button"
-            onClick={goToPost}
+            onClick={isPrimeLocked ? () => navigate("/subscribe") : goToPost}
             className="block w-full text-left"
             aria-label={lang === "es" ? "Ver publicación" : "View post"}
           >
@@ -245,10 +249,14 @@ export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
                       <path strokeLinecap="round" strokeLinejoin="round" d="M12 11v3M8 11V8a4 4 0 118 0v3M5 11h14v9H5z" />
                     </svg>
                     <p className="text-xs text-white/85 font-semibold">
-                      {lang === "es" ? "Contenido exclusivo" : "Exclusive content"}
+                      {isPrimeLocked
+                        ? (lang === "es" ? "Contenido PRIME" : "PRIME content")
+                        : (lang === "es" ? "Contenido exclusivo" : "Exclusive content")}
                     </p>
                     <p className="text-[10px] text-white/60">
-                      {lang === "es" ? "Toca para ver" : "Tap to view"}
+                      {isPrimeLocked
+                        ? (lang === "es" ? "Únete a PRIME para ver" : "Join PRIME to watch")
+                        : (lang === "es" ? "Toca para ver" : "Tap to view")}
                     </p>
                   </div>
                 </div>
@@ -311,6 +319,21 @@ export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
           {snapshot.content && (
             <div className={`text-xs line-clamp-3 ${subText}`}>
               <MentionText text={snapshot.content} />
+            </div>
+          )}
+
+          {/* ── PRIME upsell pill ─────────────────────────────────────── */}
+          {isPrimeLocked && (
+            <div className="mt-2 mb-0.5" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => navigate("/subscribe")}
+                className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-[11px] font-extrabold tracking-wide transition-all active:scale-95 shadow-lg"
+                style={{ background: "linear-gradient(135deg, #D4007A 0%, #7B2FBE 60%, #E69138 100%)", color: "#fff", boxShadow: "0 2px 12px rgba(212,0,122,0.45)" }}
+              >
+                <span>🔥</span>
+                <span>{lang === "es" ? "PRIME desde $14.99" : "GET PRIME — from $14.99"}</span>
+              </button>
             </div>
           )}
 

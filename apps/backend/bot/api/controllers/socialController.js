@@ -2801,7 +2801,7 @@ const sharePostToHangouts = async (req, res) => {
   // Fetch source post with all fields needed for a rich card snapshot
   const { rows: postRows } = await dbQuery(
     `SELECT sp.id, sp.user_id, sp.content, sp.media_url, sp.media_type,
-            sp.is_deleted, sp.is_shareable, sp.is_exclusive,
+            sp.is_deleted, sp.is_shareable, sp.is_exclusive, sp.content_tier,
             sp.video_title, sp.video_description, sp.video_thumbnail_url,
             sp.created_at AS post_created_at,
             u.username AS author_username, u.first_name AS author_first_name,
@@ -2837,8 +2837,10 @@ const sharePostToHangouts = async (req, res) => {
 
   const resolvePhoto = (p) => (p && (p.startsWith('/') || p.startsWith('http'))) ? p : null;
 
-  // Exclusive posts: share the card but strip the actual media URL so non-entitled
-  // recipients see a locked preview instead of the raw content.
+  // Exclusive or PRIME-gated posts: share the card but strip the actual media URL
+  // so non-entitled recipients see a locked preview instead of the raw content.
+  const isPrimeGated = post.content_tier === 'PRIME' || post.content_tier === 'prime';
+  const shouldStripMedia = post.is_exclusive || isPrimeGated;
   const meta = {
     postId: post.id,
     snapshot: {
@@ -2848,13 +2850,14 @@ const sharePostToHangouts = async (req, res) => {
       authorCreatorStatus: post.author_creator_status || null,
       authorTier: post.author_tier || null,
       content: preview || null,
-      mediaUrl: post.is_exclusive ? null : (post.media_url || null),
+      mediaUrl: shouldStripMedia ? null : (post.media_url || null),
       mediaType: post.media_type || null,
-      mediaThumbUrl: post.is_exclusive ? null : (post.video_thumbnail_url || null),
+      mediaThumbUrl: shouldStripMedia ? null : (post.video_thumbnail_url || null),
       videoTitle: post.video_title || null,
       videoDescription: post.video_description || null,
       videoThumbnailUrl: post.video_thumbnail_url || null,
       isExclusive: post.is_exclusive ? true : undefined,
+      contentTier: post.content_tier || null,
       likesCount: post.likes_count || 0,
       repliesCount: post.replies_count || 0,
       postCreatedAt: post.post_created_at || null,

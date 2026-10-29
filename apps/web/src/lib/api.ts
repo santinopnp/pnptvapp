@@ -1718,6 +1718,7 @@ export interface PostCardSnapshot {
   createdAt?: string | null;
   postCreatedAt?: string | null;
   isExclusive?: boolean | null;
+  contentTier?: string | null;
   likesCount?: number | null;
   repliesCount?: number | null;
   videoThumbnailUrl?: string | null;
