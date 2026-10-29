@@ -1021,7 +1021,10 @@ async function sendTreasuryUsdcTransfer({ toAddress, amountUsd, reference, trigg
 
 /**
  * Scan checkout_payments for unlinked payments (pnptv_user_id IS NULL) whose
- * buyer_email matches a known PNPtv user, then grant them 14 days of pnp-member.
+ * buyer_email matches a known PNPtv user. For each unclaimed payment, loads
+ * the plan and calls _grantEntitlements so the user receives exactly what they
+ * paid for — same entitlement path as verifyCheckoutPayment.
+ *
  * Called fire-and-forget after every successful login (see provisionAllServices).
  *
  * @param {string} pnptvUserId
@@ -1043,36 +1046,83 @@ async function claimPendingCheckoutPayments(pnptvUserId, email) {
 
     if (pending.length === 0) return;
 
+    const PlanModel = require('../models/planModel');
+
     for (const payment of pending) {
       try {
-        // Grant 14 days of pnp-member as a good-faith resolution.
-        await query(
-          `INSERT INTO user_entitlements
-             (user_id, add_on_id, is_lifetime, expires_at, source_plan_id,
-              source_payment_id, auto_renew, grant_source)
-           VALUES ($1, 'pnp-member', false, NOW() + INTERVAL '14 days',
-                   $2, $3, true, 'checkout_claim:email_match')
-           ON CONFLICT (user_id, add_on_id, creator_id) DO UPDATE
-             SET expires_at = GREATEST(user_entitlements.expires_at, NOW()) + INTERVAL '14 days',
-                 is_consumed = false,
-                 grant_source = 'checkout_claim:email_match',
-                 updated_at  = NOW()`,
-          [String(pnptvUserId), payment.plan_id, `checkout_payment:${payment.id}`]
-        );
-
-        // Link the payment so it is never claimed twice.
-        await query(
+        // Link the payment row FIRST (optimistic lock via WHERE pnptv_user_id IS NULL)
+        // so a concurrent login cannot double-claim the same payment.
+        const { rowCount } = await query(
           `UPDATE checkout_payments SET pnptv_user_id = $1 WHERE id = $2 AND pnptv_user_id IS NULL`,
           [String(pnptvUserId), payment.id]
         );
+
+        if (rowCount === 0) {
+          // Another process already claimed this payment — skip.
+          logger.info('[privyCheckout] payment already claimed by concurrent process — skipping', {
+            checkoutPaymentId: payment.id,
+          });
+          continue;
+        }
+
+        // Load the plan to grant the exact entitlement the user purchased.
+        let plan = null;
+        try {
+          plan = await PlanModel.getById(payment.plan_id);
+        } catch (planErr) {
+          logger.warn('[privyCheckout] claimPendingCheckoutPayments: plan load failed', {
+            planId: payment.plan_id, err: planErr.message,
+          });
+        }
+
+        if (plan && plan.active && Array.isArray(plan.addOns) && plan.addOns.length > 0) {
+          // Grant the entitlements defined by the plan — identical path to verifyCheckoutPayment.
+          await _grantEntitlements({
+            pnptvUserId,
+            plan,
+            txHash: `checkout_payment:${payment.id}`,
+            checkoutPaymentId: payment.id,
+          });
+        } else {
+          // Plan missing, inactive, or has no add-ons — fall back to a conservative
+          // pnp-member grant with duration proportional to the amount paid so the
+          // user receives something rather than nothing. The payment is still linked
+          // so it is not re-processed.
+          const safeDays = payment.amount_usd >= 40 ? 365
+            : payment.amount_usd >= 15 ? 30
+            : 14;
+          await query(
+            `INSERT INTO user_entitlements
+               (user_id, add_on_id, is_lifetime, expires_at, source_plan_id,
+                source_payment_id, auto_renew, grant_source)
+             VALUES ($1, 'pnp-member', false, NOW() + ($2::int * INTERVAL '1 day'),
+                     $3, $4, true, 'checkout_claim:email_match:fallback')
+             ON CONFLICT (user_id, add_on_id, creator_id) DO UPDATE
+               SET expires_at = GREATEST(user_entitlements.expires_at, NOW()) + ($2::int * INTERVAL '1 day'),
+                   is_consumed = false,
+                   grant_source = 'checkout_claim:email_match:fallback',
+                   updated_at  = NOW()`,
+            [String(pnptvUserId), safeDays, payment.plan_id, `checkout_payment:${payment.id}`]
+          );
+          logger.warn('[privyCheckout] claimPendingCheckoutPayments: plan unavailable — used fallback grant', {
+            checkoutPaymentId: payment.id, planId: payment.plan_id,
+            amountUsd: payment.amount_usd, safeDays, pnptvUserId,
+          });
+        }
 
         await _invalidateUserCache(pnptvUserId);
 
         logger.info('[privyCheckout] pending payment auto-claimed', {
           checkoutPaymentId: payment.id, planId: payment.plan_id,
           amountUsd: payment.amount_usd, pnptvUserId, email,
+          planFound: !!(plan && plan.active),
         });
       } catch (innerErr) {
+        // Roll back the optimistic link on unexpected errors so a retry can re-attempt.
+        await query(
+          `UPDATE checkout_payments SET pnptv_user_id = NULL WHERE id = $1 AND pnptv_user_id = $2`,
+          [payment.id, String(pnptvUserId)]
+        ).catch(() => {});
         logger.warn('[privyCheckout] claimPendingCheckoutPayments inner error', {
           paymentId: payment.id, err: innerErr.message,
         });

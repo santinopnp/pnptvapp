@@ -790,6 +790,7 @@ const magicLinkConfirm = async (req, res) => {
       req.session.save((err) => (err ? reject(err) : resolve()))
     );
 
+    provisionAllServices(user);
     logger.info(`[magic-link] sign-in: user ${user.id}`);
     return res.redirect(`${APP_URL}/login?magic_verified=1&returnTo=%2F`);
   } catch (error) {
@@ -907,6 +908,7 @@ const browserHandoffConfirm = async (req, res) => {
       req.session.save((err) => (err ? reject(err) : resolve()))
     );
 
+    provisionAllServices(user);
     logger.info(`[browser-handoff] sign-in: user ${user.id}`);
     const bodyReturnTo = sanitizeHandoffReturnTo(req.body?.returnTo);
     return res.redirect(`${APP_URL}${bodyReturnTo !== '/' ? bodyReturnTo : sanitizeHandoffReturnTo(payload.returnTo)}`);
@@ -1057,6 +1059,7 @@ const passkeyFinish = async (req, res) => {
           req.session.save((err) => (err ? reject(err) : resolve()))
         );
 
+        provisionAllServices(mappedUser);
         logger.info(`[Passkey] local sign-in: user ${user.id}`);
         return res.json({ authenticated: true, user: { id: user.id, username: user.username, pnptvId: user.pnptv_id } });
       }
@@ -1114,6 +1117,7 @@ const passkeyFinish = async (req, res) => {
       req.session.save((err) => (err ? reject(err) : resolve()))
     );
 
+    provisionAllServices(user);
     logger.info(`[Passkey] Authentik sign-in: user ${user.id}`);
     return res.json({ authenticated: true, user: { id: user.id, username: user.username, pnptvId: user.pnptv_id } });
   } catch (err) {
@@ -1477,6 +1481,7 @@ const telegramCallback = async (req, res) => {
       req.session.save(err => (err ? reject(err) : resolve()))
     );
 
+    provisionAllServices(user);
     logger.info(`Web Telegram callback login: user ${user.id}`);
 
     // Redirect to the original app if redirect_to was stored in session (e.g. pnptv.app)
@@ -1571,6 +1576,7 @@ const telegramLogin = async (req, res) => {
       req.session.save(err => (err ? reject(err) : resolve()))
     );
 
+    provisionAllServices(user);
     logger.info(`Web app Telegram login: user ${user.id} (${user.username})`);
     return res.json({
       authenticated: true,
@@ -1745,6 +1751,7 @@ const emailLogin = async (req, res) => {
     await new Promise((resolve, reject) =>
       req.session.save(err => (err ? reject(err) : resolve()))
     );
+    provisionAllServices(user);
     logger.info(`Web app email login: user ${user.id} (${emailLower})`);
 
     return res.json({
@@ -1987,6 +1994,7 @@ const verifyEmail = async (req, res) => {
         await new Promise((resolve, reject) =>
           req.session.save(err => (err ? reject(err) : resolve()))
         );
+        provisionAllServices(u);
       }
 
       return res.json({ authenticated: true, success: true, alreadyVerified: true });
@@ -2046,6 +2054,7 @@ const verifyEmail = async (req, res) => {
       req.session.save(err => (err ? reject(err) : resolve()))
     );
 
+    provisionAllServices(row);
     logger.info(`Email verified successfully for user ${tokenRow.user_id} (${row.email})`);
     return res.json({ authenticated: true, success: true });
   } catch (error) {
