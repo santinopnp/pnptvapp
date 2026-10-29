@@ -833,7 +833,7 @@ const shareDmPost = async (req, res) => {
   // Fetch post (+ shareability + author display fields)
   const { rows: postRows } = await query(
     `SELECT sp.id, sp.user_id, sp.content, sp.media_url, sp.media_type,
-            sp.is_deleted, sp.is_shareable, sp.is_exclusive,
+            sp.is_deleted, sp.is_shareable, sp.is_exclusive, sp.content_tier,
             sp.video_title, sp.video_description, sp.video_thumbnail_url,
             u.username AS author_username, u.first_name AS author_first_name,
             u.photo_file_id AS author_photo
@@ -850,8 +850,10 @@ const shareDmPost = async (req, res) => {
 
   try {
     const resolvePhoto = (p) => (p && (p.startsWith('/') || p.startsWith('http'))) ? p : null;
-    // Exclusive posts: strip media URL from the snapshot so non-entitled recipients
-    // see a locked preview card instead of the raw content.
+    // Exclusive or PRIME-gated posts: strip media URL from the snapshot so non-entitled
+    // recipients see a locked preview card instead of the raw content.
+    const isPrimeGated = post.content_tier === 'PRIME' || post.content_tier === 'prime';
+    const shouldStripMedia = post.is_exclusive || isPrimeGated;
     const msg = await DmService.sharePostToDm(
       user.id,
       partnerId,
@@ -861,12 +863,13 @@ const shareDmPost = async (req, res) => {
         authorFirstName: post.author_first_name || null,
         authorPhoto: resolvePhoto(post.author_photo),
         content: post.content || null,
-        mediaUrl: post.is_exclusive ? null : (post.media_url || null),
+        mediaUrl: shouldStripMedia ? null : (post.media_url || null),
         mediaType: post.media_type || null,
         videoTitle: post.video_title || null,
         videoDescription: post.video_description || null,
         videoThumbnailUrl: post.video_thumbnail_url || null,
         isExclusive: post.is_exclusive ? true : undefined,
+        contentTier: post.content_tier || null,
       },
       note
     );

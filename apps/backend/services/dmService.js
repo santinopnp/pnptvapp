@@ -631,6 +631,8 @@ class DmService {
         videoTitle: post.videoTitle || null,
         videoDescription: post.videoDescription || null,
         videoThumbnailUrl: post.videoThumbnailUrl || null,
+        isExclusive: post.isExclusive || undefined,
+        contentTier: post.contentTier || null,
         note: noteText || null,
       },
     };
