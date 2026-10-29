@@ -498,6 +498,7 @@ class SocialPostService {
       posts = SocialPostService._applyContentTierBlur(posts, viewerTier, isAdmin);
     }
     posts = await SocialPostService._applyChannelAccessLock(posts, userId, { isAdmin });
+    posts = SocialPostService._applyRepostMediaGate(posts, viewerTier, isAdmin);
     posts = SocialPostService._diversifyFeed(posts);
     posts = await SocialPostService._applyDiscoveryBoost(posts);
 
@@ -510,6 +511,7 @@ class SocialPostService {
         pins = SocialPostService._applyContentTierBlur(pins, viewerTier, isAdmin);
       }
       pins = await SocialPostService._applyChannelAccessLock(pins, userId, { isAdmin });
+      pins = SocialPostService._applyRepostMediaGate(pins, viewerTier, isAdmin);
       const pinnedIds = new Set(pins.map(p => p.id));
       posts = [...pins, ...posts.filter(p => !pinnedIds.has(p.id))];
     }
@@ -878,6 +880,33 @@ class SocialPostService {
       logger.warn('_buildPrimeCarouselPost failed', { error: err.message });
       return null;
     }
+  }
+
+  /**
+   * Strip repost media from non-entitled viewers.
+   * Does NOT strip repost_video_thumbnail_url — needed for lock overlay background.
+   */
+  static _applyRepostMediaGate(posts, viewerTier, isAdmin) {
+    if (!posts || posts.length === 0) return posts;
+    const isPrime = viewerTier === 'PRIME' || viewerTier === 'prime';
+    const isMember = isPrime || viewerTier === 'member';
+    return posts.map(post => {
+      if (!post.repost_of_id) return post;
+      const isRepostGated = post.repost_is_exclusive ||
+        post.repost_content_tier === 'PRIME' ||
+        post.repost_content_tier === 'prime' ||
+        post.repost_content_tier === 'member';
+      if (!isRepostGated) return post;
+      if (isAdmin) return post;
+      const entitled = (post.repost_content_tier === 'member') ? isMember : isPrime;
+      if (entitled) return post;
+      return {
+        ...post,
+        repost_media_url: null,
+        repost_media_urls: null,
+        repost_mux_playback_id: null,
+      };
+    });
   }
 
   /**
@@ -2438,7 +2467,10 @@ class SocialPostService {
               rp.likes_count as repost_likes_count,
               rp.replies_count as repost_replies_count,
               rp.reposts_count as repost_reposts_count,
+              COALESCE(rp.hype_score, 0) as repost_hype_score,
               ru.id as repost_author_id,
+              ru.photo_file_id as repost_author_photo,
+              ru.creator_status as repost_author_creator_status,
               hg.name as hangout_group_name, hg.avatar_url as hangout_group_avatar,
               (SELECT COALESCE(JSON_AGG(JSON_BUILD_OBJECT('id', u2.id::text, 'username', u2.username, 'avatar_url', u2.photo_file_id) ORDER BY pm2.created_at), '[]'::json) FROM post_mentions pm2 JOIN users u2 ON u2.id = pm2.mentioned_user_id WHERE pm2.post_id = sp.id AND pm2.mention_type = 'tag') AS tagged_performers`;
 

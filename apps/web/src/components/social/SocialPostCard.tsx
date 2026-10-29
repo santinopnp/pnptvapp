@@ -496,7 +496,7 @@ export default function SocialPostCard({
   const hasRealPostId = Number(post.id) > 0;
   const canDelete = hasRealPostId && (isOwn || isAdmin);
   const { user } = useAuth();
-  const { isPrime, tier: viewerTier } = useTier();
+  const { isPrime, isMember, tier: viewerTier } = useTier();
 
   const foundersCardOfferActive = !!(
     user?.foundersOfferExpiresAt &&
@@ -1676,105 +1676,165 @@ export default function SocialPostCard({
               )}
 
               {/* Original post — nested card for pure and quote reposts */}
-              {post.repost_of_id && (
-                <div
-                  className="mt-2 rounded-xl overflow-hidden cursor-pointer"
-                  style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}
-                  onClick={(e) => { e.stopPropagation(); onNavigate(`/social/post/${post.repost_of_id}`); }}
-                >
-                  {!post.repost_author_username && !post.repost_content && !post.repost_media_url ? (
-                    <div className="p-3">
-                      <p className="text-xs text-white/30 italic">Post no longer available</p>
-                    </div>
-                  ) : (
-                    <>
-                      {/* Media preview — image */}
-                      {post.repost_media_url && (post.repost_media_type === 'image' || post.repost_media_type === 'photo' || (!post.repost_media_type && post.repost_media_url)) && !post.repost_mux_playback_id && (
-                        <img
-                          src={post.repost_media_url}
-                          alt=""
-                          className="w-full max-h-52 object-cover"
-                          loading="lazy"
-                          onError={(e) => { (e.target as HTMLImageElement).parentElement!.style.display = 'none'; }}
-                        />
-                      )}
-                      {/* Media preview — video thumbnail */}
-                      {(post.repost_video_thumbnail_url || (post.repost_media_type === 'video' && post.repost_media_url)) && (
-                        <div className="relative">
-                          <img
-                            src={post.repost_video_thumbnail_url || post.repost_media_url || undefined}
-                            alt=""
-                            className="w-full max-h-52 object-cover"
-                            loading="lazy"
-                            onError={(e) => { (e.target as HTMLImageElement).parentElement!.style.display = 'none'; }}
-                          />
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                            <div className="w-10 h-10 rounded-full bg-black/60 flex items-center justify-center">
-                              <svg className="w-5 h-5 text-white ml-0.5" fill="currentColor" viewBox="0 0 20 20">
-                                <path d="M6.3 4.7l8 5.3-8 5.3z" />
-                              </svg>
+              {post.repost_of_id && (() => {
+                const isRepostPrimeTier = post.repost_content_tier === 'PRIME' || post.repost_content_tier === 'prime';
+                const isRepostMemberTier = post.repost_content_tier === 'member';
+                const isRepostExclusive = !!post.repost_is_exclusive;
+                const repostPrimeLocked = (isRepostPrimeTier || isRepostExclusive) && !isPrime;
+                const repostMemberLocked = isRepostMemberTier && !isMember;
+                const repostLocked = repostPrimeLocked || repostMemberLocked;
+                const hasMedia = !!(post.repost_media_url || post.repost_video_thumbnail_url || post.repost_media_urls?.length);
+                const thumbUrl = post.repost_video_thumbnail_url || post.repost_media_url;
+                const isRepostVideo = !!(post.repost_video_thumbnail_url || post.repost_mux_playback_id || post.repost_media_type === 'video');
+                const handleRepostCardClick = (e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  repostLocked ? onNavigate('/subscribe') : onNavigate(`/social/post/${post.repost_of_id}`);
+                };
+                const isRepostCreator = post.repost_author_creator_status === 'active';
+                return (
+                  <div
+                    className="mt-2 rounded-xl overflow-hidden cursor-pointer transition-all"
+                    style={{ background: "rgba(0,0,0,0.20)", border: "1px solid rgba(255,255,255,0.15)" }}
+                    onClick={handleRepostCardClick}
+                  >
+                    {!post.repost_author_username && !post.repost_content && !hasMedia ? (
+                      <div className="p-3">
+                        <p className="text-xs text-white/30 italic">Post no longer available</p>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Author header */}
+                        {post.repost_author_username && (
+                          <div className="flex items-center gap-2 px-3 pt-3 pb-2">
+                            <div className="flex-shrink-0 w-7 h-7 rounded-full overflow-hidden" aria-hidden>
+                              {post.repost_author_photo ? (
+                                <img src={post.repost_author_photo} alt="" className="w-full h-full object-cover" />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-[11px] font-bold text-white" style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}>
+                                  {(post.repost_author_first_name || post.repost_author_username).charAt(0).toUpperCase()}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {post.repost_author_first_name && (
+                                <span className="text-xs font-semibold text-white/90 truncate">{post.repost_author_first_name}</span>
+                              )}
+                              {isRepostCreator && (
+                                <span className="flex-shrink-0 text-[9px] font-bold px-1.5 py-px rounded-full" style={{ background: "linear-gradient(135deg, #D4007A, #E69138)", color: "#fff" }}>CREATOR</span>
+                              )}
+                              <span className="text-[11px] truncate" style={{ color: "#8E8E93" }}>@{post.repost_author_username}</span>
                             </div>
                           </div>
-                          {post.repost_is_exclusive && (
-                            <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-semibold" style={{ background: "rgba(212,0,122,0.85)", color: "#fff" }}>PRIME</div>
+                        )}
+
+                        {/* Media — 16:9 container */}
+                        {(hasMedia || repostLocked) && (
+                          <div className="relative w-full" style={{ aspectRatio: "16/9" }}>
+                            {/* Thumbnail background */}
+                            {thumbUrl && (
+                              <img
+                                src={thumbUrl}
+                                alt=""
+                                className={`absolute inset-0 w-full h-full object-cover ${repostLocked ? "blur-md scale-105" : ""}`}
+                                loading="lazy"
+                                style={repostLocked ? { filter: "blur(12px) brightness(0.5)" } : undefined}
+                                onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                              />
+                            )}
+                            {!repostLocked && !thumbUrl && (hasMedia) && (
+                              <div className="absolute inset-0 bg-black/40" />
+                            )}
+
+                            {/* Play icon for unlocked videos */}
+                            {!repostLocked && isRepostVideo && (
+                              <div className="absolute inset-0 flex items-center justify-center bg-black/20">
+                                <div className="w-11 h-11 rounded-full bg-black/60 flex items-center justify-center">
+                                  <svg className="w-5 h-5 text-white ml-0.5" fill="currentColor" viewBox="0 0 20 20">
+                                    <path d="M6.3 4.7l8 5.3-8 5.3z" />
+                                  </svg>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Lock overlay */}
+                            {repostLocked && (
+                              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/50">
+                                <svg className="w-7 h-7 text-white/80" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+                                </svg>
+                                <div className="text-center px-3">
+                                  <p className="text-xs font-semibold text-white">
+                                    {repostPrimeLocked ? "PRIME content" : "Member content"}
+                                  </p>
+                                  <p className="text-[11px] text-white/60 mt-0.5">
+                                    {repostPrimeLocked ? "Join PRIME to watch" : "Subscribe to watch"}
+                                  </p>
+                                </div>
+                                {(post.repost_hype_score ?? 0) > 0 && (
+                                  <p className="text-[11px] text-white/50">
+                                    🔥 {post.repost_hype_score} {(post.repost_hype_score ?? 0) === 1 ? "person hyped this" : "people hyped this"}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Text content */}
+                        <div className="px-3 pt-2 pb-3">
+                          {post.repost_content && (
+                            <p className="text-sm text-white/75 whitespace-pre-wrap leading-relaxed line-clamp-4">
+                              {post.repost_content}
+                            </p>
+                          )}
+                          {/* Engagement counts (unlocked) */}
+                          {!repostLocked && ((post.repost_likes_count ?? 0) > 0 || (post.repost_replies_count ?? 0) > 0 || (post.repost_reposts_count ?? 0) > 0 || (post.repost_hype_score ?? 0) > 0) && (
+                            <div className="mt-2 flex items-center gap-3 text-xs" style={{ color: "#8E8E93" }}>
+                              {(post.repost_hype_score ?? 0) > 0 && (
+                                <span className="flex items-center gap-1">🔥 {post.repost_hype_score}</span>
+                              )}
+                              {(post.repost_likes_count ?? 0) > 0 && (
+                                <span className="flex items-center gap-1">
+                                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z" />
+                                  </svg>
+                                  {post.repost_likes_count}
+                                </span>
+                              )}
+                              {(post.repost_replies_count ?? 0) > 0 && (
+                                <span className="flex items-center gap-1">
+                                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 20.25c4.97 0 9-3.694 9-8.25s-4.03-8.25-9-8.25S3 7.444 3 12c0 2.104.859 4.023 2.273 5.48.432.447.74 1.04.586 1.641a4.483 4.483 0 01-.923 1.785A5.969 5.969 0 006 21c1.282 0 2.47-.402 3.445-1.087.81.22 1.668.337 2.555.337z" />
+                                  </svg>
+                                  {post.repost_replies_count}
+                                </span>
+                              )}
+                              {(post.repost_reposts_count ?? 0) > 0 && (
+                                <span className="flex items-center gap-1">
+                                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 12c0-1.232-.046-2.453-.138-3.662a4.006 4.006 0 00-3.7-3.7 48.678 48.678 0 00-7.324 0 4.006 4.006 0 00-3.7 3.7c-.017.22-.032.441-.046.662M19.5 12l3-3m-3 3l-3-3m-12 3c0 1.232.046 2.453.138 3.662a4.006 4.006 0 003.7 3.7 48.656 48.656 0 007.324 0 4.006 4.006 0 003.7-3.7c.017-.22.032-.441.046-.662M4.5 12l3 3m-3-3l-3 3" />
+                                  </svg>
+                                  {post.repost_reposts_count}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {/* GET PRIME pill */}
+                          {repostLocked && (
+                            <button
+                              className="mt-2 px-3 py-1 rounded-full text-[11px] font-bold text-white"
+                              style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}
+                              onClick={(e) => { e.stopPropagation(); onNavigate('/subscribe'); }}
+                            >
+                              {repostPrimeLocked ? "Get PRIME →" : "Subscribe →"}
+                            </button>
                           )}
                         </div>
-                      )}
-                      {/* Author + text */}
-                      <div className="p-3">
-                        {post.repost_author_username && (
-                          <div className="flex items-center gap-1.5 mb-1.5">
-                            <div
-                              className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white flex-shrink-0"
-                              style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}
-                              aria-hidden
-                            >
-                              {(post.repost_author_first_name || post.repost_author_username).charAt(0).toUpperCase()}
-                            </div>
-                            {post.repost_author_first_name && (
-                              <span className="text-xs font-semibold text-white/80">{post.repost_author_first_name}</span>
-                            )}
-                            <span className="text-[11px]" style={{ color: "#8E8E93" }}>@{post.repost_author_username}</span>
-                          </div>
-                        )}
-                        {post.repost_content && (
-                          <p className="text-sm text-white/75 whitespace-pre-wrap leading-relaxed line-clamp-6">
-                            {post.repost_content}
-                          </p>
-                        )}
-                        {((post.repost_likes_count ?? 0) > 0 || (post.repost_replies_count ?? 0) > 0 || (post.repost_reposts_count ?? 0) > 0) && (
-                          <div className="mt-2 flex items-center gap-3 text-xs" style={{ color: "#8E8E93" }}>
-                            {(post.repost_likes_count ?? 0) > 0 && (
-                              <span className="flex items-center gap-1">
-                                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z" />
-                                </svg>
-                                {post.repost_likes_count}
-                              </span>
-                            )}
-                            {(post.repost_replies_count ?? 0) > 0 && (
-                              <span className="flex items-center gap-1">
-                                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 20.25c4.97 0 9-3.694 9-8.25s-4.03-8.25-9-8.25S3 7.444 3 12c0 2.104.859 4.023 2.273 5.48.432.447.74 1.04.586 1.641a4.483 4.483 0 01-.923 1.785A5.969 5.969 0 006 21c1.282 0 2.47-.402 3.445-1.087.81.22 1.668.337 2.555.337z" />
-                                </svg>
-                                {post.repost_replies_count}
-                              </span>
-                            )}
-                            {(post.repost_reposts_count ?? 0) > 0 && (
-                              <span className="flex items-center gap-1">
-                                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                                  <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 12c0-1.232-.046-2.453-.138-3.662a4.006 4.006 0 00-3.7-3.7 48.678 48.678 0 00-7.324 0 4.006 4.006 0 00-3.7 3.7c-.017.22-.032.441-.046.662M19.5 12l3-3m-3 3l-3-3m-12 3c0 1.232.046 2.453.138 3.662a4.006 4.006 0 003.7 3.7 48.656 48.656 0 007.324 0 4.006 4.006 0 003.7-3.7c.017-.22.032-.441.046-.662M4.5 12l3 3m-3-3l-3 3" />
-                                </svg>
-                                {post.repost_reposts_count}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Promoted PRIME video carousel (auto-injected synthetic post) */}
               {post.is_promoted && post.is_carousel && Array.isArray(post.carousel_items) && post.carousel_items.length > 0 && (
@@ -2308,6 +2368,8 @@ export default function SocialPostCard({
             </button>
 
             {/* Repost — tap to repost, long-press for popover with Quote option */}
+            {/* Guard: non-entitled viewers cannot repost PRIME/exclusive posts */}
+            {!(((post.is_exclusive || post.content_tier === 'PRIME' || post.content_tier === 'prime') && !isPrime && !isOwn)) && (
             <div className="relative" ref={repostPopoverRef}>
               <button
                 onPointerDown={() => {
@@ -2370,6 +2432,7 @@ export default function SocialPostCard({
                 </div>
               )}
             </div>
+            )}
 
             {/* Heart like */}
             <button
