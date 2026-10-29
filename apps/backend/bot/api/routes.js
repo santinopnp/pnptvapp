@@ -4788,6 +4788,13 @@ app.post('/api/webapp/settings/change-email', requireSessionAuth, changeEmailLim
 
   logger.info('[change-email] Email changed', { userId: user.id, newEmail: rawEmail });
 
+  // Auto-claim any orphan checkout_payments that match the new email.
+  // Fire-and-forget: entitlement grant happens async; user gets response immediately.
+  const { claimPendingCheckoutPayments } = require('../../services/privyCheckoutService');
+  claimPendingCheckoutPayments(user.id, rawEmail).catch(err =>
+    logger.warn('[change-email] checkout claim failed', { err: err.message })
+  );
+
   // Email-collection campaign (2026-10-03) attribution — if this user was in
   // the campaign DM audience AND is adding an email for the first time, grant
   // +20 Ru$h. Dedup set is written by broadcast-email-collect-2026-10-03.js;

@@ -3881,6 +3881,14 @@ const addRecoveryEmail = async (req, res) => {
     }).catch(err => logger.warn('[addRecoveryEmail] email send failed', { userId: sessionUser.id, error: err.message }));
 
     logger.info(`[addRecoveryEmail] user ${sessionUser.id} attached ${raw} (unverified)`);
+
+    // Auto-claim any orphan checkout_payments that match the newly attached email.
+    // Fire-and-forget: entitlement grant happens async; user gets response immediately.
+    const { claimPendingCheckoutPayments } = require('../../../services/privyCheckoutService');
+    claimPendingCheckoutPayments(sessionUser.id, raw).catch(err =>
+      logger.warn('[addRecoveryEmail] checkout claim failed', { err: err.message })
+    );
+
     return res.json({ success: true });
   } catch (err) {
     logger.error('[addRecoveryEmail]', { userId: sessionUser.id, error: err.message });
