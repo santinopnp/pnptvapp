@@ -25,6 +25,10 @@ interface BottomBarProps {
   playNextCooldown?: number; // seconds remaining
   /** Called when a newcomer (no mic) taps the mic upgrade button */
   onUpgradeForMic?: () => void;
+  /** Wall-clock ms when 30s join grace expires (0 = not active) */
+  joinGraceUntil?: number;
+  /** Wall-clock ms when 5-min camera-off grace expires (null = camera on) */
+  camGraceEndsAt?: number | null;
 }
 
 export function BottomBarInner({
@@ -42,6 +46,8 @@ export function BottomBarInner({
   onPlayNext,
   playNextCooldown,
   onUpgradeForMic,
+  joinGraceUntil = 0,
+  camGraceEndsAt = null,
 }: BottomBarProps) {
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
   const t = useI18n();
@@ -91,13 +97,16 @@ export function BottomBarInner({
     }
   }, [isScreenSharing, localParticipant]);
 
-  // Queue-position indicator — re-renders every second while nextAt is set.
+  // Ticks every second while the queue indicator or cam-grace countdown is live.
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
-    if (!isParticipant || !spotlight?.nextAt) return;
+    if (!isParticipant) return;
+    const needsTick = !!spotlight?.nextAt || camGraceEndsAt != null
+      || (joinGraceUntil > 0 && Date.now() < joinGraceUntil);
+    if (!needsTick) return;
     const iv = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(iv);
-  }, [isParticipant, spotlight?.nextAt]);
+  }, [isParticipant, spotlight?.nextAt, camGraceEndsAt, joinGraceUntil]);
 
   const queueChip = (() => {
     if (!isParticipant || !spotlight) return null;
@@ -132,21 +141,16 @@ export function BottomBarInner({
   })();
 
   const handleMicToggle = useCallback(() => {
-    if (!isAdmin && !hasMic) {
-      onUpgradeForMic?.();
-      return;
-    }
     void localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled).catch(() => {
       // Mic permission denied or device unavailable — silently ignore.
     });
-  }, [isAdmin, hasMic, localParticipant, isMicrophoneEnabled, onUpgradeForMic]);
+  }, [localParticipant, isMicrophoneEnabled]);
 
   const handleCamToggle = useCallback(() => {
-    if (!isAdmin) return;
     void localParticipant.setCameraEnabled(!isCameraEnabled).catch(() => {
       // Camera permission denied or device unavailable — silently ignore.
     });
-  }, [isAdmin, isCameraEnabled, localParticipant]);
+  }, [isCameraEnabled, localParticipant]);
 
   const showSkipVote = isParticipant && !!onVoteSkip && skipVoteThreshold !== undefined;
   const showPlayNext = isParticipant && !!onPlayNext;
@@ -300,42 +304,90 @@ export function BottomBarInner({
         </button>
       )}
 
-      {/* Camera toggle — admin only */}
-      {isParticipant && isAdmin && (
-        <button
-          type="button"
-          onClick={handleCamToggle}
-          aria-label={isCameraEnabled ? "Turn camera off" : "Turn camera on"}
-          title={isCameraEnabled ? "Turn camera off" : "Turn camera on"}
-          aria-pressed={isCameraEnabled}
-          className="min-h-[40px] flex-shrink-0 flex items-center gap-1.5 px-3 rounded-full text-xs font-bold text-white transition-all hover:bg-white/10 active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-black"
-          style={{
-            background: isCameraEnabled ? "rgba(255,69,58,0.18)" : "linear-gradient(135deg,#D4007A,#7B61FF)",
-            border: isCameraEnabled ? "1px solid rgba(255,69,58,0.45)" : "1px solid rgba(212,0,122,0.60)",
-            boxShadow: isCameraEnabled ? "0 2px 10px rgba(255,69,58,0.25)" : "0 4px 16px rgba(212,0,122,0.45)",
-            color: isCameraEnabled ? "#FF453A" : "#FFFFFF",
-          }}
-        >
-          {isCameraEnabled ? (
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9A2.25 2.25 0 004.5 18.75zM3 3l18 18" />
-            </svg>
-          ) : (
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9A2.25 2.25 0 004.5 18.75z" />
-            </svg>
-          )}
-          <span>Camera</span>
-        </button>
-      )}
+      {/* Camera toggle — all participants; admins have unlimited control,
+          members get a 5-min break window enforced by MainStageProvider */}
+      {isParticipant && (() => {
+        const joinSecsLeft = joinGraceUntil > nowMs
+          ? Math.ceil((joinGraceUntil - nowMs) / 1000)
+          : 0;
+        const camSecsLeft = camGraceEndsAt != null
+          ? Math.max(0, Math.ceil((camGraceEndsAt - nowMs) / 1000))
+          : null;
+        const camUrgent = camSecsLeft !== null && camSecsLeft < 60;
+        const camMins = camSecsLeft !== null ? Math.floor(camSecsLeft / 60) : 0;
+        const camSecs = camSecsLeft !== null ? camSecsLeft % 60 : 0;
+        return (
+          <>
+            {/* Join grace chip — camera warming up */}
+            {joinSecsLeft > 0 && !isCameraEnabled && (
+              <span
+                className="flex-shrink-0 flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold tabular-nums"
+                style={{
+                  background: "rgba(255,255,255,0.06)",
+                  border: "1px solid rgba(255,255,255,0.12)",
+                  color: "rgba(255,255,255,0.55)",
+                }}
+              >
+                📷 {joinSecsLeft}s
+              </span>
+            )}
+            {/* Camera-off grace countdown chip */}
+            {camSecsLeft !== null && (
+              <button
+                type="button"
+                onClick={handleCamToggle}
+                title="Tap to turn camera back on"
+                className="flex-shrink-0 flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold tabular-nums transition-all active:scale-[0.95]"
+                style={{
+                  background: camUrgent ? "rgba(255,69,58,0.18)" : "rgba(255,165,0,0.14)",
+                  border: camUrgent ? "1px solid rgba(255,69,58,0.50)" : "1px solid rgba(255,165,0,0.40)",
+                  color: camUrgent ? "#FF453A" : "#FFAA00",
+                  animation: camUrgent ? "pulse 1s ease-in-out infinite" : undefined,
+                }}
+              >
+                📷 {camMins}:{String(camSecs).padStart(2, "0")}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleCamToggle}
+              aria-label={isCameraEnabled ? "Turn camera off" : "Turn camera on"}
+              title={
+                isAdmin
+                  ? (isCameraEnabled ? "Turn camera off" : "Turn camera on")
+                  : (isCameraEnabled ? "Take a break — camera off for up to 5 min" : "Turn camera back on")
+              }
+              aria-pressed={isCameraEnabled}
+              className="min-h-[40px] flex-shrink-0 flex items-center gap-1.5 px-3 rounded-full text-xs font-bold text-white transition-all hover:bg-white/10 active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+              style={{
+                background: isCameraEnabled ? "rgba(255,69,58,0.18)" : "linear-gradient(135deg,#D4007A,#7B61FF)",
+                border: isCameraEnabled ? "1px solid rgba(255,69,58,0.45)" : "1px solid rgba(212,0,122,0.60)",
+                boxShadow: isCameraEnabled ? "0 2px 10px rgba(255,69,58,0.25)" : "0 4px 16px rgba(212,0,122,0.45)",
+                color: isCameraEnabled ? "#FF453A" : "#FFFFFF",
+              }}
+            >
+              {isCameraEnabled ? (
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9A2.25 2.25 0 004.5 18.75zM3 3l18 18" />
+                </svg>
+              ) : (
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9A2.25 2.25 0 004.5 18.75z" />
+                </svg>
+              )}
+              <span className="hidden sm:inline">Camera</span>
+            </button>
+          </>
+        );
+      })()}
 
-      {/* Mic toggle — admin + member/prime (hasMic) */}
-      {isParticipant && (isAdmin || hasMic) && (
+      {/* Mic toggle — member / prime / admin; newcomers see a locked icon */}
+      {isParticipant && hasMic && (
         <button
           type="button"
           onClick={handleMicToggle}
           aria-label={isMicrophoneEnabled ? t.live.mainStageAriaMicMute : t.live.mainStageAriaMicUnmute}
-          title={isMicrophoneEnabled ? "Mute" : "Unmute"}
+          title={isMicrophoneEnabled ? "Mute mic" : "Unmute mic"}
           aria-pressed={isMicrophoneEnabled}
           className="min-h-[40px] min-w-[40px] flex-shrink-0 flex items-center justify-center rounded-full transition-all hover:bg-white/10 active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-black"
           style={{
@@ -354,27 +406,22 @@ export function BottomBarInner({
           )}
         </button>
       )}
-
-      {/* Newcomer mic upgrade button — glowing pink pulse, replaces the generic disabled state */}
-      {isParticipant && !isAdmin && !hasMic && (
+      {/* Locked mic — newcomer/free tier; mic is muted at token level */}
+      {isParticipant && !hasMic && (
         <button
           type="button"
-          onClick={() => onUpgradeForMic?.()}
-          aria-label="Activate mic — upgrade to PRIME"
-          title="PRIME unlocks your mic + keeps you on stage all night"
-          className="min-h-[40px] flex-shrink-0 flex items-center gap-1.5 px-3 rounded-full text-[10px] font-bold transition-all active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-black animate-pulse"
+          disabled
+          aria-label="Mic locked — upgrade to unmute"
+          title="Mic available for Basic & PRIME members"
+          className="min-h-[40px] min-w-[40px] flex-shrink-0 flex items-center justify-center rounded-full cursor-not-allowed opacity-40"
           style={{
-            background: "rgba(212,0,122,0.14)",
-            border: "1px solid rgba(212,0,122,0.45)",
-            color: "#FF6BB0",
-            boxShadow: "0 0 10px rgba(212,0,122,0.30)",
-            animationDuration: "2s",
+            background: "rgba(255,255,255,0.04)",
+            border: "1px solid rgba(255,255,255,0.10)",
           }}
         >
-          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
+          <svg className="w-4 h-4 text-white/40" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3zM3 3l18 18" />
           </svg>
-          <span>Activate mic</span>
         </button>
       )}
     </div>
