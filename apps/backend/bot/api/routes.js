@@ -1208,6 +1208,29 @@ app.get('/yearly50', (req, res) => {
   return res.redirect(302, 'https://app.pnptv.app/yearly50' + qs);
 });
 
+// Promo-code redirect: /subscribe?promo=CODE → /checkout?plan=<base_plan_id>
+// Broadcasts send /subscribe?promo=X links; this transparently forwards them
+// to the Privy checkout rail when the promo maps to a specific plan.
+app.get('/subscribe', asyncHandler(async (req, res, next) => {
+  const promo = req.query.promo;
+  if (!promo) return next();
+  try {
+    const { rows } = await query(
+      `SELECT base_plan_id FROM promos
+       WHERE UPPER(code) = UPPER($1)
+         AND active = true
+         AND base_plan_id <> 'any'
+         AND NOW() BETWEEN COALESCE(valid_from, NOW() - INTERVAL '1s') AND COALESCE(valid_until, NOW() + INTERVAL '1 year')
+       LIMIT 1`,
+      [String(promo).trim()]
+    );
+    if (rows[0]?.base_plan_id) {
+      return res.redirect(302, `/checkout?plan=${rows[0].base_plan_id}`);
+    }
+  } catch { /* fallthrough to SPA */ }
+  return next();
+}));
+
 // ── CMS asset proxy ──────────────────────────────────────────────────────────
 // Campaign videos reference cms.pnptv.app/assets/<id>.  This route allows
 // tweets to link to pnptv.app/cms/assets/<id>.
