@@ -2837,10 +2837,10 @@ const sharePostToHangouts = async (req, res) => {
 
   const resolvePhoto = (p) => (p && (p.startsWith('/') || p.startsWith('http'))) ? p : null;
 
-  // Exclusive or PRIME-gated posts: share the card but strip the actual media URL
+  // Exclusive or tier-gated posts: share the card but strip the actual media URL
   // so non-entitled recipients see a locked preview instead of the raw content.
-  const isPrimeGated = post.content_tier === 'PRIME' || post.content_tier === 'prime';
-  const shouldStripMedia = post.is_exclusive || isPrimeGated;
+  const isGated = post.content_tier === 'PRIME' || post.content_tier === 'prime' || post.content_tier === 'member';
+  const shouldStripMedia = post.is_exclusive || isGated;
   const meta = {
     postId: post.id,
     snapshot: {

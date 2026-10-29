@@ -850,10 +850,10 @@ const shareDmPost = async (req, res) => {
 
   try {
     const resolvePhoto = (p) => (p && (p.startsWith('/') || p.startsWith('http'))) ? p : null;
-    // Exclusive or PRIME-gated posts: strip media URL from the snapshot so non-entitled
+    // Exclusive or tier-gated posts: strip media URL from the snapshot so non-entitled
     // recipients see a locked preview card instead of the raw content.
-    const isPrimeGated = post.content_tier === 'PRIME' || post.content_tier === 'prime';
-    const shouldStripMedia = post.is_exclusive || isPrimeGated;
+    const isGated = post.content_tier === 'PRIME' || post.content_tier === 'prime' || post.content_tier === 'member';
+    const shouldStripMedia = post.is_exclusive || isGated;
     const msg = await DmService.sharePostToDm(
       user.id,
       partnerId,

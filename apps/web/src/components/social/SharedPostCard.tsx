@@ -2,6 +2,7 @@ import React, { useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { togglePostLike, togglePostHype, type PostCardSnapshot } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { useAuth } from "@/hooks/useAuth";
 import { useTier } from "@/hooks/useTier";
 import { MentionText } from "@/components/MentionText";
 import { VideoPlayer } from "@/components/VideoPlayer";
@@ -50,7 +51,8 @@ function relativeTime(iso?: string | null, lang: "en" | "es" = "en"): string | n
 export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
   const navigate = useNavigate();
   const { lang } = useI18n();
-  const { isPrime: isViewerPrime } = useTier();
+  const { isLoading: tierLoading } = useAuth();
+  const { isPrime: isViewerPrime, isMember: isViewerMember } = useTier();
 
   const handleName = snapshot.authorUsername
     ? `@${snapshot.authorUsername}`
@@ -61,9 +63,15 @@ export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
   const isImage = snapshot.mediaType === "image" || (!isVideo && !!snapshot.mediaUrl);
   const isCreator = snapshot.authorCreatorStatus === "active";
   const isPrime = snapshot.authorTier === "PRIME";
+  // Suppress gating during auth hydration to avoid showing the lock overlay to
+  // PRIME/member users for the brief moment before their session resolves.
   const isPrimeLocked =
-    (snapshot.contentTier === "PRIME" || snapshot.contentTier === "prime") && !isViewerPrime;
-  const isLocked = !!snapshot.isExclusive || isPrimeLocked;
+    !tierLoading &&
+    (snapshot.contentTier === "PRIME" || snapshot.contentTier === "prime") &&
+    !isViewerPrime;
+  const isMemberLocked =
+    !tierLoading && snapshot.contentTier === "member" && !isViewerMember;
+  const isLocked = !!snapshot.isExclusive || isPrimeLocked || isMemberLocked;
 
   const initialLikes = Number.isFinite(snapshot.likesCount as number)
     ? Math.max(0, snapshot.likesCount as number)
@@ -223,7 +231,7 @@ export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
         {(snapshot.mediaUrl || isLocked) && (
           <button
             type="button"
-            onClick={isPrimeLocked ? () => navigate("/subscribe") : goToPost}
+            onClick={(isPrimeLocked || isMemberLocked) ? () => navigate("/subscribe") : goToPost}
             className="block w-full text-left"
             aria-label={lang === "es" ? "Ver publicación" : "View post"}
           >
@@ -251,11 +259,15 @@ export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
                     <p className="text-xs text-white/85 font-semibold">
                       {isPrimeLocked
                         ? (lang === "es" ? "Contenido PRIME" : "PRIME content")
+                        : isMemberLocked
+                        ? (lang === "es" ? "Contenido de miembros" : "Member content")
                         : (lang === "es" ? "Contenido exclusivo" : "Exclusive content")}
                     </p>
                     <p className="text-[10px] text-white/60">
                       {isPrimeLocked
                         ? (lang === "es" ? "Únete a PRIME para ver" : "Join PRIME to watch")
+                        : isMemberLocked
+                        ? (lang === "es" ? "Suscríbete para ver" : "Subscribe to watch")
                         : (lang === "es" ? "Toca para ver" : "Tap to view")}
                     </p>
                   </div>
@@ -323,7 +335,7 @@ export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
           )}
 
           {/* ── PRIME upsell pill ─────────────────────────────────────── */}
-          {isPrimeLocked && (
+          {(isPrimeLocked || isMemberLocked) && (
             <div className="mt-2 mb-0.5" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
