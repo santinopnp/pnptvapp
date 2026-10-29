@@ -1133,8 +1133,26 @@ async function claimPendingCheckoutPayments(pnptvUserId, email) {
   }
 }
 
+/**
+ * Fetch the email linked to a Privy CHECKOUT-app user.
+ * Used as a server-side fallback when the frontend omits email in /api/checkout/verify.
+ * Returns lowercase trimmed email or null if unavailable / API error.
+ */
+async function getCheckoutUserEmail(privyUserId) {
+  try {
+    const client = getCheckoutClient();
+    const privyUser = await client.getUserById(privyUserId);
+    const emailAccount = (privyUser?.linked_accounts || []).find(a => a.type === 'email');
+    return emailAccount?.address ? emailAccount.address.toLowerCase().trim() : null;
+  } catch (err) {
+    logger.warn('[privyCheckout] getCheckoutUserEmail failed', { privyUserId, err: err.message });
+    return null;
+  }
+}
+
 module.exports = {
   getCheckoutClient,
+  getCheckoutUserEmail,
   verifyCheckoutPayment,
   claimPendingCheckoutPayments,
   executeSplit,

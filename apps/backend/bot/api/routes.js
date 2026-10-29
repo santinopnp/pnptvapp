@@ -24728,9 +24728,9 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
   const rawPlanId = req.body?.planId;
   const rawEmail  = req.body?.email;
 
-  const txHash  = typeof rawTxHash === 'string' ? rawTxHash.trim() : '';
-  const planId  = typeof rawPlanId === 'string' ? rawPlanId.trim() : '';
-  const email   = typeof rawEmail  === 'string' ? rawEmail.trim().toLowerCase() : '';
+  const txHash     = typeof rawTxHash === 'string' ? rawTxHash.trim() : '';
+  const planId     = typeof rawPlanId === 'string' ? rawPlanId.trim() : '';
+  let   email      = typeof rawEmail  === 'string' ? rawEmail.trim().toLowerCase() : '';
 
   if (!planId) {
     return res.status(400).json({ ok: false, error: 'plan_id_required' });
@@ -24738,6 +24738,18 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
 
   const isOnramp    = !txHash;
   const privyUserId = req.checkoutPrivy.userId;
+
+  // Fallback: if the frontend didn't send an email (e.g. passkey-only checkout),
+  // fetch it from the Privy CHECKOUT app so buyer_email is always recorded.
+  if (!email && privyUserId) {
+    try {
+      const { getCheckoutUserEmail } = require('../../services/privyCheckoutService');
+      const fetched = await getCheckoutUserEmail(privyUserId);
+      if (fetched) email = fetched;
+    } catch (err) {
+      logger.warn('[checkout/verify] privy email fallback failed', { err: err.message });
+    }
+  }
 
   if (!isOnramp) {
     if (!/^0x[a-fA-F0-9]{64}$/.test(txHash)) {

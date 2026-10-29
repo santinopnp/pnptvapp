@@ -788,10 +788,15 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
         }
       }
 
+      if (!user) {
+        throw new Error("Session expired. Please refresh the page and try again.");
+      }
       if (result.method === "fiat" && (result.status === "confirmed" || result.status === "submitted")) {
         const token = await getAccessToken();
-        await verifyFn({ privyUserId: user!.id, email: email || undefined }, token);
+        await verifyFn({ privyUserId: user.id, email: email || undefined }, token);
         onSuccess();
+      } else {
+        throw new Error("Payment completed but the result was unexpected. Please contact support — your payment was received.");
       }
     } catch (err: unknown) {
       if (!isUserCancel(err)) {
