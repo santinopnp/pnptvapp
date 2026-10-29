@@ -228,7 +228,7 @@ export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
         </div>
 
         {/* ── Media ─────────────────────────────────────────────────────── */}
-        {(snapshot.mediaUrl || isLocked) && (
+        {(snapshot.mediaUrl || snapshot.videoThumbnailUrl || snapshot.mediaThumbUrl || isLocked) && (
           <button
             type="button"
             onClick={(isPrimeLocked || isMemberLocked) ? () => navigate("/subscribe") : goToPost}
