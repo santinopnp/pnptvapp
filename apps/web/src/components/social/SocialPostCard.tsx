@@ -68,6 +68,7 @@ import {
   pinPost,
   unpinPost,
   editSocialPost,
+  deleteSocialPost,
   createUserReport,
   searchCreators,
   getOwnChannels,
@@ -486,6 +487,10 @@ export default function SocialPostCard({
   const [promoModalPlanId, setPromoModalPlanId] = useState<string | null>(null);
   const hypeInFlight = useRef(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const [editingReplyId, setEditingReplyId] = useState<number | null>(null);
+  const [editReplyText, setEditReplyText] = useState("");
+  const [savingReplyEdit, setSavingReplyEdit] = useState(false);
+  const [deletingReplyId, setDeletingReplyId] = useState<number | null>(null);
 
   const isOwn = String(post.author_id) === currentUserId;
   const hasRealPostId = Number(post.id) > 0;
@@ -2623,14 +2628,111 @@ export default function SocialPostCard({
                           <span className="text-xs" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
                             {pending ? t.sending : timeAgo(reply.created_at, t.translating)}
                           </span>
+                          {/* Edit / Delete buttons */}
+                          {(replyIsOwn || isAdmin) && !pending && editingReplyId !== reply.id && (
+                            <div className="ml-auto flex items-center gap-1">
+                              {replyIsOwn && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditingReplyId(reply.id);
+                                    setEditReplyText(reply.content);
+                                  }}
+                                  className="inline-flex items-center transition-colors hover:text-white/80"
+                                  style={{ color: "#8E8E93", fontSize: 11 }}
+                                  title="Edit"
+                                >
+                                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                  </svg>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={deletingReplyId === reply.id}
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  setDeletingReplyId(reply.id);
+                                  try {
+                                    await deleteSocialPost(reply.id);
+                                    setReplies((prev) => prev.filter((r) => r.id !== reply.id));
+                                    setLocalReplyCount((c) => Math.max(0, c - 1));
+                                  } catch {
+                                    // ignore
+                                  } finally {
+                                    setDeletingReplyId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center transition-colors hover:text-red-400"
+                                style={{ color: "#8E8E93", fontSize: 11 }}
+                                title="Delete"
+                              >
+                                {deletingReplyId === reply.id ? (
+                                  <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M4 12a8 8 0 018-8v8H4z" />
+                                  </svg>
+                                ) : (
+                                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                  </svg>
+                                )}
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        <MentionText
-                          text={reply.content}
-                          className="text-xs text-white/80 mt-0.5 whitespace-pre-wrap block"
-                          resolvedMentions={reply.resolved_mentions}
-                        />
-                        {/* Per-reply actions — hidden while row is pending (no real id yet) */}
-                        {!pending && (
+                        {editingReplyId === reply.id ? (
+                          <div className="mt-1">
+                            <textarea
+                              rows={3}
+                              value={editReplyText}
+                              onChange={(e) => setEditReplyText(e.target.value)}
+                              className="w-full text-xs bg-white/[0.06] border border-white/10 rounded-lg px-2.5 py-1.5 text-white/90 resize-none focus:outline-none focus:border-pnp-accent/50"
+                            />
+                            <div className="flex items-center gap-2 mt-1">
+                              <button
+                                type="button"
+                                disabled={savingReplyEdit || !editReplyText.trim()}
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  setSavingReplyEdit(true);
+                                  try {
+                                    await editSocialPost(reply.id, editReplyText.trim());
+                                    setReplies((prev) =>
+                                      prev.map((r) =>
+                                        r.id === reply.id ? { ...r, content: editReplyText.trim() } : r
+                                      )
+                                    );
+                                    setEditingReplyId(null);
+                                  } catch {
+                                    // ignore
+                                  } finally {
+                                    setSavingReplyEdit(false);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg text-xs font-semibold text-white disabled:opacity-50"
+                                style={{ background: "linear-gradient(135deg,#D4007A,#E69138)" }}
+                              >
+                                {savingReplyEdit ? "Saving…" : "Save"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setEditingReplyId(null); }}
+                                className="px-2 py-1 rounded-lg text-xs text-white/50 hover:text-white/80"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <MentionText
+                            text={reply.content}
+                            className="text-xs text-white/80 mt-0.5 whitespace-pre-wrap block"
+                            resolvedMentions={reply.resolved_mentions}
+                          />
+                        )}
+                        {/* Per-reply actions — hidden while row is pending (no real id yet) or editing */}
+                        {!pending && editingReplyId !== reply.id && (
                           <div className="mt-1 flex items-center gap-3 text-[11px]">
                             <button
                               type="button"

@@ -1,13 +1,11 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { Helmet, HelmetProvider } from "react-helmet-async";
-import { useNavigate } from "react-router-dom";
 import {
   PrivyProvider,
   usePrivy,
   useDepositFunds,
 } from "@privy-io/react-auth";
 import { base } from "viem/chains";
-import { useAuth } from "@/hooks/useAuth";
 import { AlertTriangle, CheckCircle, ArrowLeft, Shield, Lock } from "lucide-react";
 import { shouldUseSwapped, markStripeRateLimited } from "@/lib/browserEnv";
 
@@ -54,8 +52,19 @@ interface DonateInnerProps {
 function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }: DonateInnerProps) {
   const { user: privyUser, getAccessToken } = usePrivy();
   const { depositFunds } = useDepositFunds();
-  const { user: sessionUser, isAuthenticated, isLoading: authLoading } = useAuth();
-  const navigate = useNavigate();
+  const [sessionUser, setSessionUser] = useState<{ id?: string; firstName?: string; username?: string } | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+
+  useEffect(() => {
+    fetch("/api/me", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.authenticated && d?.user) { setSessionUser(d.user); setIsAuthenticated(true); }
+      })
+      .catch(() => {})
+      .finally(() => setAuthLoading(false));
+  }, []);
 
   const [selectedPreset, setSelectedPreset] = useState<number | null>(25);
   const [customAmount, setCustomAmount] = useState<string>("");
@@ -193,9 +202,9 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
     return (
       <div className="space-y-6">
         {/* Greeting */}
-        {sessionUser?.displayName && (
+        {sessionUser?.firstName || sessionUser?.username && (
           <p className="text-sm text-pnp-textSecondary">
-            Hi, <span className="font-semibold text-pnp-textPrimary">{sessionUser.displayName}</span>
+            Hi, <span className="font-semibold text-pnp-textPrimary">{sessionUser.firstName || sessionUser.username}</span>
           </p>
         )}
 
@@ -290,7 +299,7 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
         {/* CTA */}
         <button
           type="button"
-          onClick={() => setStep("pay")}
+          onClick={() => { setDonatedAmount(resolvedAmount); setStep("pay"); }}
           disabled={
             resolvedAmount < config.minAmount || resolvedAmount > config.maxAmount
           }
@@ -450,7 +459,7 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
       {/* CTA */}
       <button
         type="button"
-        onClick={() => navigate("/main-stage")}
+        onClick={() => { window.location.href = "/main-stage"; }}
         className="w-full h-12 rounded-xl font-bold text-sm text-white flex items-center justify-center transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-amber-500"
         style={{
           background: "linear-gradient(135deg, #F59E0B, #D97706)",

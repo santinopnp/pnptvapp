@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 const LazyCheckout = lazy(() => import("@/pages/Checkout"));
+const LazyDonate = lazy(() => import("@/pages/Donate"));
 import { RouterProvider } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { PrivyProvider, usePrivy, useWallets } from "@privy-io/react-auth";
@@ -789,6 +790,18 @@ export default function App() {
         <HelmetProvider>
           <Suspense fallback={null}>
             <LazyCheckout />
+          </Suspense>
+        </HelmetProvider>
+      </ErrorBoundary>
+    );
+  }
+
+  if (window.location.pathname === "/donate") {
+    return (
+      <ErrorBoundary>
+        <HelmetProvider>
+          <Suspense fallback={null}>
+            <LazyDonate />
           </Suspense>
         </HelmetProvider>
       </ErrorBoundary>

@@ -1297,16 +1297,8 @@ export const router = createBrowserRouter([
       </ModuleLoader>
     ),
   },
-  {
-    path: "/donate",
-    element: (
-      <ModuleLoader>
-        <VerificationGate>
-          <Donate />
-        </VerificationGate>
-      </ModuleLoader>
-    ),
-  },
+  // /donate has its own PrivyProvider (same pattern as /checkout) — served
+  // standalone via App.tsx early-return. Do NOT add it here.
   {
     // Onboarding wizard — authenticated but no Layout/VerificationGate wrapper
     // so incomplete users aren't redirected away mid-wizard.

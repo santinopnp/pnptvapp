@@ -21,6 +21,7 @@ import {
   getReplies,
   createReply,
   editSocialPost,
+  deleteSocialPost,
   searchCreators,
   getCreatorCallPackages,
   ApiError,
@@ -427,6 +428,11 @@ export default function PostCard({
   // never collides with real bigint ids.
   const optimisticIdRef = useRef(-Date.now());
   const composerRef = useRef<HTMLDivElement>(null);
+
+  const [editingReplyId, setEditingReplyId] = useState<number | null>(null);
+  const [editReplyText, setEditReplyText] = useState("");
+  const [savingReplyEdit, setSavingReplyEdit] = useState(false);
+  const [deletingReplyId, setDeletingReplyId] = useState<number | null>(null);
 
   const canDelete = isOwn || isAdmin;
 
@@ -2025,16 +2031,106 @@ export default function PostCard({
                             <span className="text-xs" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
                               {pending ? ft.sending : timeAgo(reply.created_at)}
                             </span>
+                            {(isOwnReply || isAdmin) && !pending && editingReplyId !== reply.id && (
+                              <div className="ml-auto flex items-center gap-1">
+                                {isOwnReply && (
+                                  <button
+                                    type="button"
+                                    onClick={() => { setEditingReplyId(reply.id); setEditReplyText(reply.content); }}
+                                    className="inline-flex items-center transition-colors hover:text-white/80"
+                                    style={{ color: "#8E8E93", fontSize: "11px" }}
+                                    aria-label="Edit reply"
+                                  >
+                                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                    </svg>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    setDeletingReplyId(reply.id);
+                                    try {
+                                      await deleteSocialPost(reply.id);
+                                      setReplies((prev) => prev.filter((r) => r.id !== reply.id));
+                                      setLocalReplyCount((c) => Math.max(0, c - 1));
+                                    } catch {
+                                      // ignore
+                                    } finally {
+                                      setDeletingReplyId(null);
+                                    }
+                                  }}
+                                  disabled={deletingReplyId === reply.id}
+                                  className="inline-flex items-center transition-colors hover:text-red-400 disabled:opacity-40"
+                                  style={{ color: "#8E8E93", fontSize: "11px" }}
+                                  aria-label="Delete reply"
+                                >
+                                  {deletingReplyId === reply.id ? (
+                                    <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                                    </svg>
+                                  ) : (
+                                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                    </svg>
+                                  )}
+                                </button>
+                              </div>
+                            )}
                           </div>
-                          {/* Reply content — @mentions as clickable links */}
-                          <MentionText
-                            text={reply.content}
-                            className="text-xs text-white/80 mt-0.5 whitespace-pre-wrap block"
-                            resolvedMentions={reply.resolved_mentions}
-                          />
+                          {/* Reply content — inline edit or @mentions display */}
+                          {editingReplyId === reply.id ? (
+                            <div className="mt-1">
+                              <textarea
+                                value={editReplyText}
+                                onChange={(e) => setEditReplyText(e.target.value)}
+                                rows={3}
+                                className="w-full text-xs bg-white/[0.06] border border-white/10 rounded-lg px-2.5 py-1.5 text-white/90 resize-none focus:outline-none focus:border-pnp-accent/50"
+                              />
+                              <div className="flex items-center gap-2 mt-1">
+                                <button
+                                  type="button"
+                                  disabled={savingReplyEdit || !editReplyText.trim()}
+                                  onClick={async () => {
+                                    setSavingReplyEdit(true);
+                                    try {
+                                      await editSocialPost(reply.id, editReplyText.trim());
+                                      setReplies((prev) =>
+                                        prev.map((r) =>
+                                          r.id === reply.id ? { ...r, content: editReplyText.trim() } : r
+                                        )
+                                      );
+                                      setEditingReplyId(null);
+                                    } catch {
+                                      // ignore
+                                    } finally {
+                                      setSavingReplyEdit(false);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg text-xs font-semibold text-white disabled:opacity-40"
+                                  style={{ background: "linear-gradient(135deg,#D4007A,#E69138)" }}
+                                >
+                                  {savingReplyEdit ? "Saving…" : "Save"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingReplyId(null)}
+                                  className="px-2 py-1 rounded-lg text-xs text-white/50 hover:text-white/80"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <MentionText
+                              text={reply.content}
+                              className="text-xs text-white/80 mt-0.5 whitespace-pre-wrap block"
+                              resolvedMentions={reply.resolved_mentions}
+                            />
+                          )}
                           {/* Per-reply actions — like + reply-to-this-user.
-                              Hidden while the row is pending (no real id yet). */}
-                          {!pending && (
+                              Hidden while the row is pending (no real id yet) or in edit mode. */}
+                          {!pending && editingReplyId !== reply.id && (
                             <div className="mt-1 flex items-center gap-3 text-[11px]">
                               <button
                                 type="button"
