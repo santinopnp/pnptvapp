@@ -788,7 +788,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
         }
       }
 
-      if (result.method === "fiat" && result.status === "confirmed") {
+      if (result.method === "fiat" && (result.status === "confirmed" || result.status === "submitted")) {
         const token = await getAccessToken();
         await verifyFn({ privyUserId: user!.id, email: email || undefined }, token);
         onSuccess();
