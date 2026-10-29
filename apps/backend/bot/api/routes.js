@@ -25021,6 +25021,86 @@ app.post('/api/admin/treasury/sweep', requireSessionAuth, adminGuard, asyncHandl
 
 // ── End Checkout Experiment ───────────────────────────────────────────────────
 
+// ── Donate ───────────────────────────────────────────────────────────────────
+//
+// Public config + authenticated verify for the /donate page.
+// Verification mirrors /api/checkout/verify: on-chain USDC tx (txHash provided)
+// or on-ramp completion (no txHash, 5-min idempotency on privyUserId).
+//
+// Auth: GET is public (cache 30 s). POST requires a valid PNPtv session.
+
+/**
+ * GET /api/donate/config
+ *
+ * Returns Privy app config and donation parameters for the /donate page.
+ * Public — no session required.
+ */
+app.get('/api/donate/config', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=30');
+  res.json({
+    ok: true,
+    appId: process.env.VITE_PRIVY_CHECKOUT_APP_ID,
+    clientId: process.env.PRIVY_CHECKOUT_CLIENT_DESKTOP || null,
+    policyId: process.env.PRIVY_CHECKOUT_POLICY_ID || null,
+    receiverAddress: process.env.PRIVY_SPLIT_CARLOS_ADDRESS,
+    presets: [5, 10, 25, 50, 100],
+    minAmount: 1,
+    maxAmount: 10000,
+  });
+});
+
+/**
+ * POST /api/donate/verify
+ *
+ * Verifies a donation payment, records it, and fires badge + feed shoutout.
+ *
+ * Body: { amount: number, txHash?: string, privyUserId: string }
+ *   • txHash present  → on-chain USDC verification via Alchemy
+ *   • txHash absent   → on-ramp trust, idempotency window = 5 min on privyUserId
+ *
+ * Auth: requireSessionAuth (valid PNPtv session cookie).
+ */
+app.post('/api/donate/verify', requireSessionAuth, asyncHandler(async (req, res) => {
+  const donationService = require('../../services/donationService');
+
+  const { amount, txHash, privyUserId } = req.body;
+  const pnptvUserId = req.session?.user?.id || null;
+
+  if (!amount || isNaN(Number(amount)) || Number(amount) < 1) {
+    return res.status(400).json({ ok: false, error: 'Invalid amount' });
+  }
+  if (!privyUserId) {
+    return res.status(400).json({ ok: false, error: 'privyUserId required' });
+  }
+
+  const recipientAddress = process.env.PRIVY_SPLIT_CARLOS_ADDRESS;
+  const result = await donationService.verifyDonation({
+    txHash,
+    amount: Number(amount),
+    privyUserId,
+    pnptvUserId,
+    recipientAddress,
+  });
+
+  if (!result.ok) {
+    return res.status(402).json(result);
+  }
+
+  // Fire-and-forget badge + shoutout — never blocks the response.
+  if (pnptvUserId && !result.alreadyConfirmed) {
+    donationService.awardDonorBadge(pnptvUserId).catch(() => {});
+    donationService.postShoutout(pnptvUserId, Number(amount)).catch(() => {});
+  }
+
+  return res.json({
+    ok: true,
+    donationId: result.donationId,
+    alreadyConfirmed: result.alreadyConfirmed || false,
+  });
+}));
+
+// ── End Donate ────────────────────────────────────────────────────────────────
+
 // Export app WITHOUT 404/error handlers
 // These will be added in bot.js AFTER the webhook callback
 module.exports = app;
