@@ -1581,7 +1581,10 @@ export interface SocialPostItem {
   repost_likes_count?: number;
   repost_replies_count?: number;
   repost_reposts_count?: number;
+  repost_hype_score?: number | null;
   repost_author_id?: string | null;
+  repost_author_photo?: string | null;
+  repost_author_creator_status?: string | null;
   is_wof?: boolean;
   // Self-declared (or admin-flagged) that this post contains AI-generated
   // content. Renders a 🤖 AI badge on the card. Never inferred — only true
