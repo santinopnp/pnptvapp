@@ -34,8 +34,9 @@ const initializeRedis = () => {
         logger.info(`Redis retry attempt ${times}, waiting ${delay}ms`);
         return delay;
       },
-      // Allow more retries per request
-      maxRetriesPerRequest: 10,
+      // null = wait indefinitely for reconnect; avoids MaxRetriesPerRequestError
+      // during brief Redis blips when the offline queue holds pending commands.
+      maxRetriesPerRequest: null,
       // Connection timeout
       connectTimeout: 10000,
       // Keep connection alive

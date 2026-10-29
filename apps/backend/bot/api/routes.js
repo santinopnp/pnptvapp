@@ -10318,7 +10318,7 @@ app.post('/api/webapp/social/posts/with-tus-media',
                  likes_count, reposts_count, replies_count, is_wof, is_exclusive, is_shareable, content_tier, created_at, category`,
       [
         user.id,
-        contentStr || null,
+        contentStr || '',
         mediaItems[0].url,
         mediaItems[0].type,
         JSON.stringify(mediaItems),

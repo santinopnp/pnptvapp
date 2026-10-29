@@ -225,6 +225,10 @@ async function _grantEntitlements({ pnptvUserId, plan, txHash, checkoutPaymentId
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Allow legitimate purchase grants to proceed even when the user already holds
+    // lifetime entitlements. The triggers trg_protect_lifetime_entitlements and
+    // trg_protect_lifetime_users both respect this session-local flag.
+    await client.query(`SET LOCAL "pnptv.superadmin_bypass" = 'true'`);
 
     const entitlementIds = [];
     for (const addOn of addOns) {
