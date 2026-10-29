@@ -1831,11 +1831,13 @@ class SocialPostService {
     // Fail-closed on Redis error: without atomic counter, quota can't be
     // enforced correctly, so we reject the request rather than let it through.
     const { rows: tierRows } = await query(
-      `SELECT LOWER(COALESCE(tier,'free')) AS tier FROM users WHERE id=$1`,
+      `SELECT LOWER(COALESCE(tier,'free')) AS tier, LOWER(COALESCE(role,'user')) AS role FROM users WHERE id=$1`,
       [String(userId)]
     );
     const tier = tierRows[0]?.tier || 'free';
-    const dailyLimit = tier === 'prime' ? 10 : 3;
+    const isSuperAdmin = tierRows[0]?.role === 'superadmin';
+    // null = unlimited (super admins bypass all hype quotas)
+    const dailyLimit = isSuperAdmin ? null : (tier === 'prime' ? 10 : 3);
 
     // Toggle: remove the vote if present + active; otherwise upsert a fresh
     // 7-day vote. `expires_at` is refreshed on re-hype so repeat engagement
@@ -1891,7 +1893,7 @@ class SocialPostService {
         throw err;
       }
 
-      if (newCount > dailyLimit) {
+      if (dailyLimit !== null && newCount > dailyLimit) {
         // Roll back the increment so a rejected hype doesn't consume budget.
         try { await redis.decr(qKey); } catch (_decrErr) { /* best-effort */ }
         const ttl = await redis.ttl(qKey);
@@ -1939,7 +1941,7 @@ class SocialPostService {
       hype_score: scoreRows[0]?.hype_score ?? 0,
       dailyLimit,
       dailyUsed,
-      dailyRemaining: Math.max(0, dailyLimit - dailyUsed),
+      dailyRemaining: dailyLimit === null ? null : Math.max(0, dailyLimit - dailyUsed),
       dailyResetsAt,
     };
   }
