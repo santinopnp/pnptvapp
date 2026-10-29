@@ -1849,7 +1849,7 @@ export default function SocialPostCard({
                           setChannelPromoPlayerError(false);
                           setChannelPromoPlaying(true);
                         } else {
-                          onNavigate(channelPromoCta.href);
+                          onNavigate('/subscribe');
                         }
                       }}>
                         {(post.media_url || post.video_thumbnail_url) ? (
