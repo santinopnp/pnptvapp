@@ -1883,23 +1883,24 @@ export default function SocialPostCard({
                         )}
                       </div>
                     )}
-                    {/* CTA button */}
-                    <button
-                      onClick={() => {
-                        if (channelPromoCta.canPlayInline && channelPromoCta.videoUrl) {
-                          setChannelPromoPlayerError(false);
-                          setChannelPromoPlaying(true);
-                        } else {
-                          onNavigate(channelPromoCta.href);
-                        }
-                      }}
-                      className="w-full text-sm font-semibold py-2.5 rounded-lg transition-opacity hover:opacity-90"
-                      style={{ background: "linear-gradient(135deg, #D4007A, #E69138)", color: "#fff" }}
-                    >
-                      {channelPromoCta.canPlayInline && channelPromoCta.videoUrl
-                        ? (lang === "es" ? "▶ Ver ahora" : "▶ Watch now")
-                        : channelPromoCta.label}
-                    </button>
+                    {/* CTA button — only for users who can play inline (Watch now).
+                        Locked/upsell cases are handled by the GET PRIME pill below. */}
+                    {channelPromoCta.canPlayInline && (
+                      <button
+                        onClick={() => {
+                          if (channelPromoCta.videoUrl) {
+                            setChannelPromoPlayerError(false);
+                            setChannelPromoPlaying(true);
+                          } else {
+                            onNavigate(channelPromoCta.href);
+                          }
+                        }}
+                        className="w-full text-sm font-semibold py-2.5 rounded-lg transition-opacity hover:opacity-90"
+                        style={{ background: "linear-gradient(135deg, #D4007A, #E69138)", color: "#fff" }}
+                      >
+                        {lang === "es" ? "▶ Ver ahora" : "▶ Watch now"}
+                      </button>
+                    )}
                   </div>
                 );
               })()}
