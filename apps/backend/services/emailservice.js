@@ -53,9 +53,8 @@ function hostingerRequest(method, path, body) {
 }
 
 /**
- * Email Service - Handles sending emails from multiple domains
- * - easybots.store for invoices/billing
- * - pnptv.app for welcome/instructions/notifications
+ * Email Service - Handles sending emails from pnptv.app
+ * for welcome/instructions/notifications.
  *
  * Canonical file (merged 2026-07-18 from the diverged emailService.js /
  * emailservice.js pair — see .design-sync-free note in commit message).
@@ -63,7 +62,6 @@ function hostingerRequest(method, path, body) {
 class EmailService {
   constructor() {
     this.transporters = {
-      easybots: null,
       pnptv: null,
     };
 
@@ -274,26 +272,6 @@ class EmailService {
    */
   initTransporters() {
     try {
-      // EasyBots transporter (for invoices)
-      if (process.env.EASYBOTS_SMTP_HOST) {
-        this.transporters.easybots = nodemailer.createTransport({
-          host: process.env.EASYBOTS_SMTP_HOST,
-          port: parseInt(process.env.EASYBOTS_SMTP_PORT || '587'),
-          secure: process.env.EASYBOTS_SMTP_SECURE === 'true', // true for 465, false for other ports
-          pool: true,
-          maxConnections: 2,
-          rateDelta: 1000,
-          rateLimit: 3,
-          auth: {
-            user: process.env.EASYBOTS_SMTP_USER,
-            pass: process.env.EASYBOTS_SMTP_PASS,
-          },
-        });
-        logger.info('EasyBots email transporter initialized');
-      } else {
-        logger.warn('EasyBots SMTP not configured, invoice emails will not be sent');
-      }
-
       // PNPtv transporter (for welcome emails)
       if (process.env.PNPTV_SMTP_HOST) {
         this.transporters.pnptv = nodemailer.createTransport({
@@ -483,62 +461,7 @@ class EmailService {
     }
   }
 
-  // ── Invoice / welcome / purchase / credentials / founder / tokens ──────
-
-  /**
-   * Send invoice email from pnptv.app
-   * @param {Object} options - Email options
-   * @param {string} options.to - Recipient email
-   * @param {string} options.subject - Email subject
-   * @param {Buffer} options.invoicePdf - PDF invoice buffer
-   * @param {string} options.invoiceNumber - Invoice number
-   * @param {string} options.customerName - Customer name
-   * @param {number} options.amount - Payment amount
-   * @param {string} options.planName - Plan name
-   * @returns {Promise<Object>} Send result
-   */
-  async sendInvoiceEmail({ to, subject, invoicePdf, invoiceNumber, customerName, amount, planName }) {
-    try {
-      if (!this.transporters.easybots) {
-        logger.warn('EasyBots transporter not configured, skipping invoice email');
-        return { success: false, error: 'Transporter not configured' };
-      }
-
-      const mailOptions = {
-        from: `"PNPtv Billing" <${process.env.EASYBOTS_SMTP_USER || 'hello@easybots.store'}>`,
-        to,
-        subject: subject || `Invoice #${invoiceNumber} - PNPtv`,
-        html: this.generateInvoiceEmailHtml({
-          customerName: customerName || 'Valued Customer',
-          invoiceNumber,
-          amount,
-          planName,
-        }),
-        attachments: invoicePdf ? [{
-          filename: `invoice-${invoiceNumber}.pdf`,
-          content: invoicePdf,
-          contentType: 'application/pdf',
-        }] : [],
-      };
-
-      const result = await this.transporters.easybots.sendMail(mailOptions);
-
-      logger.info('Invoice email sent successfully', {
-        to,
-        invoiceNumber,
-        messageId: result.messageId,
-      });
-
-      return { success: true, messageId: result.messageId };
-    } catch (error) {
-      logger.error('Error sending invoice email:', {
-        error: error.message,
-        to,
-        invoiceNumber,
-      });
-      return { success: false, error: error.message };
-    }
-  }
+  // ── Welcome / purchase / credentials / founder / tokens ──────────────
 
   /**
    * Send welcome email from pnptv.app with access instructions
@@ -882,66 +805,6 @@ class EmailService {
     <div class="footer">
       <p>PNPtv! &middot; <a href="mailto:support@pnptv.app" style="color:inherit;">support@pnptv.app</a></p>
       <p>${footer}</p>
-    </div>
-  </div>
-</body>
-</html>
-    `.trim();
-  }
-
-  /**
-   * Generate HTML for invoice email
-   * @private
-   */
-  generateInvoiceEmailHtml({ customerName, invoiceNumber, amount, planName }) {
-    return `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <style>
-    body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; background-color: #f4f4f4; margin: 0; padding: 0; }
-    .container { max-width: 600px; margin: 20px auto; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-    .header { text-align: center; padding-bottom: 20px; border-bottom: 2px solid #667eea; }
-    .header h1 { color: #667eea; margin: 0; }
-    .content { padding: 20px 0; }
-    .invoice-details { background: #f8f9fa; padding: 15px; border-radius: 5px; margin: 20px 0; }
-    .invoice-details p { margin: 8px 0; }
-    .footer { text-align: center; padding-top: 20px; border-top: 1px solid #ddd; color: #888; font-size: 12px; }
-    .button { display: inline-block; padding: 12px 30px; background: #667eea; color: white; text-decoration: none; border-radius: 5px; margin: 20px 0; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <h1>🎬 PNPtv</h1>
-      <p>Payment Invoice</p>
-    </div>
-
-    <div class="content">
-      <p>Dear ${customerName},</p>
-
-      <p>Thank you for your payment. Please find your invoice details below:</p>
-
-      <div class="invoice-details">
-        <p><strong>Invoice Number:</strong> ${invoiceNumber}</p>
-        <p><strong>Plan:</strong> ${planName || 'Subscription'}</p>
-        <p><strong>Amount:</strong> $${amount?.toFixed(2) || '0.00'} USD</p>
-        <p><strong>Date:</strong> ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</p>
-      </div>
-
-      <p>Your invoice is attached to this email as a PDF.</p>
-
-      <p>Questions about this invoice? Contact us at <a href="mailto:support@pnptv.app">support@pnptv.app</a>.</p>
-
-      <p>Best regards,<br>
-      <strong>PNPtv Team</strong></p>
-    </div>
-
-    <div class="footer">
-      <p>PNPtv | billing@pnptv.app</p>
-      <p>For help or questions, contact <a href="mailto:support@pnptv.app">support@pnptv.app</a>.</p>
     </div>
   </div>
 </body>

@@ -1124,11 +1124,9 @@ app.get('/api/pnp/checkout', (req, res) => {
 // served only via admin-guarded routes below.
 const PROTECTED_PATHS = ['/hangouts', '/live', '/pnplive', '/uploads/creator-2257', '/uploads/creator-enrollments', '/uploads/model-applications'];
 
-// Custom static file middleware with easybots.store blocking and protected path exclusion
+// Custom static file middleware with protected path exclusion
 const serveStaticWithBlocking = (staticPath) => {
   return (req, res, next) => {
-    const host = req.get('host') || '';
-
     // Skip static serving for root path — let the app.get('/') route handle the redirect
     if (req.path === '/') {
       return next();
@@ -1143,34 +1141,6 @@ const serveStaticWithBlocking = (staticPath) => {
     );
     if (isProtectedPath) {
       return next();
-    }
-
-    // Block easybots.store from accessing PNPtv static files
-    if (host.includes('easybots.store') || host.includes('easybots')) {
-      // Define specific payment-related HTML files that should be allowed
-      const allowedPaymentHtmls = [
-        'payment-checkout.html',
-      ];
-
-      // Check if the request path ends with one of the allowed payment HTML files
-      const isAllowedPaymentHtml = allowedPaymentHtmls.some(fileName => req.path.endsWith('/' + fileName));
-
-      const isPnptvStaticFile = req.path.endsWith('.html') ||
-                                req.path.endsWith('.css') ||
-                                req.path.endsWith('.js') ||
-                                req.path.endsWith('.jpg') ||
-                                req.path.endsWith('.png') ||
-                                req.path.endsWith('.gif') ||
-                                req.path.endsWith('.svg') ||
-                                req.path.endsWith('.ico') ||
-                                req.path.endsWith('.webp') ||
-                                req.path.endsWith('.mp4') ||
-                                req.path.endsWith('.webm');
-
-      // Block if it's a general PNPtv static file AND not one of the specifically allowed payment HTMLs
-      if (isPnptvStaticFile && req.path !== '/' && !isAllowedPaymentHtml) {
-        return res.status(404).send('Not found');
-      }
     }
 
     express.static(staticPath, { fallthrough: true })(req, res, next);
@@ -1190,20 +1160,12 @@ app.get('/subscription', (req, res) => {
 app.get('/lifetime', (req, res) => res.redirect(302, 'https://app.pnptv.app/lifetime100'));
 
 app.get('/lifetime100', (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.status(404).send('Not found');
-  }
   const qs = req.url.includes('?') ? '?' + req.url.split('?')[1] : '';
   return res.redirect(302, 'https://app.pnptv.app/lifetime100' + qs);
 });
 
 // YEARLY50 — redirect to the React SPA, preserving any query string
 app.get('/yearly50', (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.status(404).send('Not found');
-  }
   const qs = req.url.includes('?') ? '?' + req.url.split('?')[1] : '';
   return res.redirect(302, 'https://app.pnptv.app/yearly50' + qs);
 });
@@ -1547,52 +1509,28 @@ app.use('/auth', serveStaticWithBlocking(path.join(__dirname, '../../../../publi
 
 // Explicit routes for auth pages without .html extension
 app.get('/auth/telegram-login-complete', (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.status(404).send('Page not found.');
-  }
   res.redirect(302, '/auth/telegram-login-complete.html');
 });
 
 app.get('/auth/telegram-login', (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.status(404).send('Page not found.');
-  }
   res.redirect(302, '/auth/telegram-login.html');
 });
 
 app.get('/auth/terms', (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.status(404).send('Page not found.');
-  }
   res.redirect(302, '/auth/terms.html');
 });
 
 app.get('/auth/not-registered', (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.status(404).send('Page not found.');
-  }
   res.redirect(302, '/auth/not-registered.html');
 });
 
 // Portal dashboard - shows after login with navigation buttons
 app.get('/portal', pageLimiter, (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.status(404).send('Page not found.');
-  }
   res.sendFile(path.join(__dirname, '../../../public/portal.html'));
 });
 
 // Nearby feature - map-based user discovery
 app.get('/nearby', pageLimiter, (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.status(404).send('Page not found.');
-  }
   res.sendFile(path.join(__dirname, '../../../public/nearby.html'));
 });
 
@@ -1607,19 +1545,11 @@ app.get('/nearby', pageLimiter, (req, res) => {
 
 // Community Features page
 app.get('/community-features', (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.status(404).send('Not found');
-  }
   res.redirect(302, '/community-features.html');
 });
 
 // How to Use page (Bilingual) - routes to pnptv.app
 app.get('/how-to-use', (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.status(404).send('Not found');
-  }
   res.redirect(302, '/how-to-use.html');
 });
 
@@ -1627,30 +1557,18 @@ app.get('/how-to-use', (req, res) => {
 
 // Terms and Conditions / Privacy Policy
 app.get('/terms', pageLimiter, (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.sendFile(path.join(__dirname, '../../../public/easybots-terms.html'));
-  }
   const lang = req.query.lang || 'en';
   const fileName = lang === 'es' ? 'policies_es.html' : 'terms.html';
   res.sendFile(path.join(__dirname, `../../../public/${fileName}`));
 });
 
 app.get('/privacy', pageLimiter, (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.sendFile(path.join(__dirname, '../../../public/easybots-terms.html'));
-  }
   const lang = req.query.lang || 'en';
   const fileName = lang === 'es' ? 'policies_es.html' : 'privacy.html';
   res.sendFile(path.join(__dirname, `../../../public/${fileName}`));
 });
 
 app.get('/policies', pageLimiter, (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.sendFile(path.join(__dirname, '../../../public/easybots-terms.html'));
-  }
   const lang = req.query.lang || 'en';
   const fileName = lang === 'es' ? 'policies_es.html' : 'terms.html';
   res.sendFile(path.join(__dirname, `../../../public/${fileName}`));
@@ -1658,10 +1576,6 @@ app.get('/policies', pageLimiter, (req, res) => {
 
 // Contact page
 app.get('/contact', pageLimiter, (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.sendFile(path.join(__dirname, '../../../public/easybots-contact.html'));
-  }
   res.sendFile(path.join(__dirname, '../../../public/contact.html'));
 });
 
@@ -1685,10 +1599,6 @@ for (const [route, file] of Object.entries(legalPages)) {
 
 // Age Verification page
 app.get('/age-verification', pageLimiter, (req, res) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    return res.status(404).send('Not found');
-  }
   res.sendFile(path.join(__dirname, '../../../public/age-verification.html'));
 });
 
@@ -1705,44 +1615,6 @@ app.get('/pnp/live/checkout/:bookingId', pageLimiter, (req, res) => {
 });
 
 // (Security middleware moved to top of middleware chain, before route registration)
-
-// Global middleware to block all PNPtv content for easybots.store
-app.use((req, res, next) => {
-  const host = req.get('host') || '';
-  if (host.includes('easybots.store') || host.includes('easybots')) {
-    // Allow only specific paths for easybots.store
-    const allowedPaths = [
-      '/health',
-      '/api/',
-      '/pnp/webhook/telegram',
-      '/webhook/telegram',
-      '/checkout/',
-      '/payment/',
-      '/api/pnp/checkout', // NEW: Allow the API checkout page
-      '/terms',
-      '/privacy',
-      '/policies',
-      '/contact',
-      '/cookies',
-      '/community-guidelines',
-      '/content-policy',
-      '/refunds',
-      '/subscriptions',
-      '/creator-terms',
-      '/dmca',
-      '/safety'
-    ];
-    
-    const isAllowed = allowedPaths.some(path => 
-      req.path.startsWith(path) || req.path === path
-    );
-    
-    if (!isAllowed) {
-      return res.status(404).send('Page not found.');
-    }
-  }
-  next();
-});
 
 // Rate limiting for API
 // A single page navigation fires 5-10 API calls (auth-status, profile,
@@ -7390,10 +7262,6 @@ app.get('/api/webapp/admin/analytics/metabase', adminGuard, asyncHandler(webappA
 app.get('/api/webapp/admin/analytics/usage', adminGuard, asyncHandler(webappAdminController.getUsageAnalytics));
 app.get('/api/webapp/admin/analytics/tier-features', adminGuard, asyncHandler(webappAdminController.getTierFeatureSplit));
 app.get('/api/webapp/admin/analytics/growth-sales', adminGuard, asyncHandler(webappAdminController.getGrowthSalesReport));
-// EfiPay reseller endpoints — called by easybots.store, auth via x-reseller-secret header
-const efiPayResellerLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false });
-app.get('/api/internal/efipay-reseller/product', efiPayResellerLimiter, asyncHandler(webappAdminController.efiPayResellerProduct));
-app.post('/api/internal/efipay-reseller/grant', efiPayResellerLimiter, asyncHandler(webappAdminController.efiPayResellerGrant));
 app.get('/api/webapp/admin/users', adminGuard, asyncHandler(webappAdminController.listUsers));
 // Bulk user operations — registered BEFORE :id routes to avoid route shadowing
 app.post('/api/webapp/admin/users/bulk-update', adminGuard, asyncHandler(webappAdminController.bulkUpdateUsers));
@@ -15839,45 +15707,6 @@ app.get('/api/webapp/creators/:creatorId/tip/status/:orderId', requireSessionAut
   const row = result.rows[0];
   return res.json({ success: true, status: row.status, amount: row.usd_amount });
 }));
-
-// POST /api/webapp/payments/efipay/checkout — proxy to easybots.store EfiPay checkout
-// Supports: creator_membership, channel_access, call_package, token_package
-app.post('/api/webapp/payments/efipay/checkout', requireSessionAuth, asyncHandler(async (req, res) => {
-  const user = req.session?.user;
-  if (!user) return res.status(401).json({ success: false, error: 'Authentication required' });
-
-  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  const VALID_TYPES = ['creator_membership', 'channel_access', 'call_package', 'token_package'];
-  const { product_type, resource_id, email: bodyEmail } = req.body ?? {};
-
-  // Session email preferred; accept a body-supplied email for Telegram users who have none
-  const rawEmail = user.email || bodyEmail;
-  if (!rawEmail || !EMAIL_RE.test(String(rawEmail).trim())) {
-    return res.status(400).json({ success: false, error: 'no_email_on_account' });
-  }
-  const email = String(rawEmail).trim().toLowerCase().slice(0, 255);
-  if (!product_type || !VALID_TYPES.includes(product_type)) {
-    return res.status(400).json({ success: false, error: 'invalid_product_type', valid: VALID_TYPES });
-  }
-  if (!resource_id) return res.status(400).json({ success: false, error: 'resource_id_required' });
-
-  const easybotsUrl = (process.env.EASYBOTS_API_URL ?? 'https://easybots.store') + '/api/pnptv/checkout';
-  const upstream = await fetch(easybotsUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, product_type, resource_id: String(resource_id) }),
-    signal: AbortSignal.timeout(15000),
-  });
-  const data = await upstream.json().catch(() => ({}));
-  if (!upstream.ok) {
-    // Only forward the safe error code — never spread internal easybots fields
-    const safeError = typeof data.error === 'string' ? data.error : 'checkout_unavailable';
-    return res.status(upstream.status < 500 ? upstream.status : 502).json({ success: false, error: safeError });
-  }
-  return res.json({ success: true, checkout_url: data.checkout_url, order_id: data.order_id,
-    amount_usd: data.amount_usd, label: data.label });
-}));
-
 
 // GET /api/webapp/payments/history -- user's own payment history (subscriptions, calls, donations, tokens)
 app.get('/api/webapp/payments/history', requireSessionAuth, asyncHandler(async (req, res) => {

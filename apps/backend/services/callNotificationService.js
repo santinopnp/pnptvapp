@@ -5,7 +5,7 @@
  * Email + Telegram notifications for Book a Call bookings.
  *
  * Depends on:
- *  - emailservice.js  (singleton EmailService with transporters.pnptv / transporters.easybots)
+ *  - emailservice.js  (singleton EmailService with transporters.pnptv)
  *  - notificationBotDelivery.js  ({ sendNotificationViaTelegram })
  */
 
@@ -112,14 +112,13 @@ async function fetchUserInfo(userId) {
 }
 
 /**
- * Send a booking email via the pnptv transporter (or easybots if pnptv is unavailable).
+ * Send a booking email via the pnptv transporter.
  * Falls back silently if no transporter is configured.
  */
 async function sendBookingEmail({ to, subject, html }) {
   if (!to) return;
 
-  // Prefer the pnptv transporter; fall back to easybots
-  const transporter = emailService.transporters.pnptv || emailService.transporters.easybots;
+  const transporter = emailService.transporters.pnptv;
   if (!transporter) {
     logger.warn('[callNotificationService] No email transporter configured — skipping booking email', { to, subject });
     return;
@@ -944,7 +943,7 @@ async function sendCancellationNotifications({ memberId, creatorId, creditId, bo
 
   // --- Email ---
   try {
-    const transporter = emailService.transporters.pnptv || emailService.transporters.easybots;
+    const transporter = emailService.transporters.pnptv;
     if (transporter) {
       const [mResult, cResult] = await Promise.allSettled([
         query('SELECT email FROM users WHERE id = $1', [memberId]),

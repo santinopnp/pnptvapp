@@ -85,14 +85,6 @@ module.exports = {
   SMTP_SECURE: process.env.SMTP_SECURE === 'true',
   EMAIL_FROM: process.env.EMAIL_FROM,
 
-  // EasyBots SMTP
-  EASYBOTS_SMTP_HOST: process.env.EASYBOTS_SMTP_HOST,
-  EASYBOTS_SMTP_PORT: parseInt(process.env.EASYBOTS_SMTP_PORT) || 587,
-  EASYBOTS_SMTP_SECURE: process.env.EASYBOTS_SMTP_SECURE === 'true',
-  EASYBOTS_SMTP_USER: process.env.EASYBOTS_SMTP_USER,
-  EASYBOTS_SMTP_PASS: process.env.EASYBOTS_SMTP_PASS,
-  EASYBOTS_FROM_EMAIL: process.env.EASYBOTS_FROM_EMAIL,
-
   // PNPtv SMTP
   PNPTV_SMTP_HOST: process.env.PNPTV_SMTP_HOST,
   PNPTV_SMTP_PORT: parseInt(process.env.PNPTV_SMTP_PORT) || 587,
