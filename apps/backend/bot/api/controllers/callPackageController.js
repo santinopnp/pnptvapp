@@ -480,7 +480,7 @@ async function createMyPackage(req, res) {
   try {
     const sessionUser = req.session.user;
     const creatorId = String(sessionUser.id);
-    const { durationMinutes, quantity, priceUsd, title } = req.body;
+    const { durationMinutes, quantity, priceUsd, title, description } = req.body;
 
     if (!VALID_DURATIONS.includes(Number(durationMinutes))) {
       return res.status(400).json({ success: false, error: `Duration must be one of: ${VALID_DURATIONS.join(', ')} minutes` });
@@ -494,12 +494,16 @@ async function createMyPackage(req, res) {
     if (title !== undefined && (typeof title !== 'string' || title.length > 200)) {
       return res.status(400).json({ success: false, error: 'Title must be a string under 200 characters' });
     }
+    if (description !== undefined && (typeof description !== 'string' || description.length > 500)) {
+      return res.status(400).json({ success: false, error: 'Description must be a string under 500 characters' });
+    }
 
     const pkg = await callPackageService.createPackage(creatorId, {
       durationMinutes: Number(durationMinutes),
       quantity: Number(quantity),
       priceUsd: Number(priceUsd),
       title: title || null,
+      description: description?.trim() || null,
     });
     res.json({ success: true, package: pkg });
   } catch (err) {
@@ -517,7 +521,7 @@ async function updateMyPackage(req, res) {
   try {
     const creatorId = String(req.session.user.id);
     const packageId = Number(req.params.packageId);
-    const { priceUsd, title } = req.body;
+    const { priceUsd, title, description } = req.body;
 
     // Verify ownership by fetching creator's own packages
     const packages = await callPackageService.getPackages(creatorId);
@@ -548,6 +552,14 @@ async function updateMyPackage(req, res) {
       }
       setClauses.push(`title = $${paramIdx++}`);
       values.push(title);
+    }
+
+    if (description !== undefined) {
+      if (typeof description !== 'string' || description.length > 500) {
+        return res.status(400).json({ success: false, error: 'Description must be a string under 500 characters' });
+      }
+      setClauses.push(`description = $${paramIdx++}`);
+      values.push(description.trim() || null);
     }
 
     if (setClauses.length === 0) {
@@ -610,7 +622,7 @@ async function getPackagesByChannelRef(req, res) {
     }
 
     const pkgResult = await dbQuery(
-      `SELECT id, duration_minutes, price_usd, quantity, title, sku
+      `SELECT id, duration_minutes, price_usd, quantity, title, description, sku
        FROM call_packages
        WHERE creator_id = $1 AND is_active = TRUE AND quantity = 1
        ORDER BY duration_minutes ASC`,
@@ -629,6 +641,7 @@ async function getPackagesByChannelRef(req, res) {
         tokenCost: Math.round(parseFloat(p.price_usd) * 6),
         quantity: p.quantity,
         title: p.title,
+        description: p.description ?? null,
         sku: p.sku,
       })),
     });

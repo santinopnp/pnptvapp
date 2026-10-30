@@ -8464,6 +8464,7 @@ export interface CallPackage {
   price_usd: string;
   sku: string;
   title: string | null;
+  description?: string | null;
   is_active: boolean;
   created_at: string;
 }
@@ -8538,6 +8539,7 @@ export function createMyCallPackage(data: {
   quantity: number;
   priceUsd: number;
   title?: string;
+  description?: string;
 }): Promise<{ success: boolean; package: CallPackage }> {
   return request("/api/webapp/creator/call-packages", {
     method: "POST",
@@ -8547,7 +8549,7 @@ export function createMyCallPackage(data: {
 
 export function updateMyCallPackage(
   packageId: number,
-  data: { priceUsd?: number; title?: string }
+  data: { priceUsd?: number; title?: string; description?: string }
 ): Promise<{ success: boolean }> {
   return request(`/api/webapp/creator/call-packages/${packageId}`, {
     method: "PUT",
