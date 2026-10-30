@@ -1146,23 +1146,47 @@ function CheckoutInner() {
   const verifyFn = buildVerifyFn();
   const successProps = getSuccessProps();
 
+  // Unified back handler for the header arrow
+  const handleBack = useCallback(() => {
+    if (step === "success") { window.location.href = returnUrl; return; }
+    if (step === "plan") { window.location.href = "/"; return; }
+    if (step === "account") { checkoutType === "call" ? (window.location.href = "/") : setStep("plan"); return; }
+    if (step === "pay") { checkoutType === "call" ? setStep("account") : setStep("account"); }
+  }, [step, checkoutType, returnUrl]);
+
+  // Shared header used by both the error state and normal flow
+  const CheckoutHeader = (
+    <header className="flex items-center h-[60px] px-2 border-b border-pnp-border flex-shrink-0 bg-pnp-background">
+      <button
+        type="button"
+        onClick={handleBack}
+        aria-label="Go back"
+        className="w-[44px] h-[44px] flex items-center justify-center text-pnp-textSecondary hover:text-pnp-textPrimary transition-colors rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent"
+      >
+        <ArrowLeft className="w-6 h-6" aria-hidden="true" />
+      </button>
+      <div className="flex-1 flex justify-center">
+        <a href="/" aria-label="PNPtv! home" className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent rounded-lg">
+          <img src="/logo-lockup.webp" alt="PNPtv!" className="h-8 w-auto" />
+        </a>
+      </div>
+      <div className="w-[44px] flex items-center justify-end text-pnp-textTertiary">
+        <Lock className="w-4 h-4" aria-hidden="true" />
+      </div>
+    </header>
+  );
+
   // Call type: no intent found
   if (checkoutType === "call" && callIntentError) {
     return (
-      <div
-        className="min-h-dvh w-full flex flex-col items-center justify-center py-6 px-4"
-        style={{ background: "#121212" }}
-      >
-        <div className="w-full max-w-md text-center space-y-4">
-          <AlertTriangle className="w-8 h-8 text-pnp-error mx-auto" aria-hidden="true" />
+      <div className="min-h-dvh w-full flex flex-col bg-pnp-background">
+        {CheckoutHeader}
+        <div className="flex-1 flex flex-col items-center justify-center px-4 gap-4 text-center">
+          <AlertTriangle className="w-8 h-8 text-pnp-error" aria-hidden="true" />
           <p className="text-sm text-pnp-textSecondary">
             No call booking found. Please go back and select a package.
           </p>
-          <a
-            href="/"
-            className="inline-block text-sm font-semibold"
-            style={{ color: "#D4007A" }}
-          >
+          <a href="/" className="text-sm font-semibold" style={{ color: "#D4007A" }}>
             ← Go back
           </a>
         </div>
@@ -1171,57 +1195,25 @@ function CheckoutInner() {
   }
 
   return (
-    <div
-      className="min-h-dvh w-full overflow-y-auto flex flex-col items-center py-6 px-4 pb-10"
-      style={{ background: "#121212" }}
-    >
+    <div className="min-h-dvh w-full flex flex-col bg-pnp-background">
       <Helmet>
         <title>Checkout — PNPtv!</title>
         <meta name="robots" content="noindex,nofollow" />
       </Helmet>
 
-      {/* Logo */}
-      <div className="mb-4 flex flex-col items-center gap-1">
-        <a
-          href="/"
-          className="flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent rounded-lg"
-          aria-label="Back to PNPtv home"
-        >
-          <img
-            src="/logo.png"
-            alt="PNPtv!"
-            className="h-8 w-auto"
-            onError={(e) => {
-              (e.currentTarget as HTMLImageElement).style.display = "none";
-            }}
-          />
-          <span className="text-xl font-black text-pnp-textPrimary">PNPtv!</span>
-        </a>
-        <p className="text-xs text-pnp-textSecondary">Secure checkout</p>
-      </div>
+      {CheckoutHeader}
 
-      {/* Card container */}
-      <div
-        className="w-full max-w-md rounded-2xl overflow-hidden border border-pnp-border bg-pnp-surface"
-      >
-        {/* Call summary banner — outside steps, always visible for call type */}
-        {checkoutType === "call" && callIntent && step !== "success" && (
-          <CallSummaryBanner intent={callIntent} />
-        )}
-
-        {/* Card header */}
-        <div
-          className="px-4 pt-4 pb-3 sm:px-6 sm:pt-6 sm:pb-4"
-          style={{
-            background: "linear-gradient(180deg, rgba(212,0,122,0.06) 0%, transparent 100%)",
-            borderBottom: "1px solid rgba(255,255,255,0.06)",
-          }}
-        >
+      <main className="flex-1 overflow-y-auto">
+        <div className="max-w-lg mx-auto w-full px-4 pt-5 pb-12">
           <StepIndicator current={step} type={checkoutType} />
-        </div>
 
-        {/* Card body */}
-        <div className="p-4 sm:p-6">
+          {/* Call summary banner */}
+          {checkoutType === "call" && callIntent && step !== "success" && (
+            <div className="mb-4">
+              <CallSummaryBanner intent={callIntent} />
+            </div>
+          )}
+
           {/* Expired promo banner */}
           {promoExpired && step === "plan" && (
             <div
@@ -1264,13 +1256,8 @@ function CheckoutInner() {
               email={email}
               receiverAddress={receiverAddress}
               onBack={() => {
-                if (checkoutType === "call") {
-                  // For call, going back means going back to the booking modal
-                  // We just go to account step (can't go back to plan)
-                  setStep("account");
-                } else {
-                  setStep("plan");
-                }
+                if (checkoutType === "call") setStep("account");
+                else setStep("account");
               }}
               onSuccess={(wasAlreadyActive) => {
                 if (checkoutType === "call") {
@@ -1287,29 +1274,15 @@ function CheckoutInner() {
           {step === "success" && (
             <SuccessStep {...successProps} />
           )}
-        </div>
-      </div>
 
-      {/* Footer */}
-      <p className="mt-6 text-center text-[11px] text-pnp-textSecondary/40 leading-relaxed">
-        <a
-          href="/terms"
-          className="underline decoration-dotted hover:text-pnp-textSecondary/70 transition-colors"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Terms
-        </a>
-        {" · "}
-        <a
-          href="/privacy"
-          className="underline decoration-dotted hover:text-pnp-textSecondary/70 transition-colors"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Privacy
-        </a>
-      </p>
+          {/* Footer */}
+          <p className="mt-10 text-center text-[11px] text-pnp-textSecondary/40 leading-relaxed">
+            <a href="/terms" className="underline decoration-dotted hover:text-pnp-textSecondary/70 transition-colors" target="_blank" rel="noopener noreferrer">Terms</a>
+            {" · "}
+            <a href="/privacy" className="underline decoration-dotted hover:text-pnp-textSecondary/70 transition-colors" target="_blank" rel="noopener noreferrer">Privacy</a>
+          </p>
+        </div>
+      </main>
     </div>
   );
 }
@@ -1351,7 +1324,7 @@ export default function Checkout() {
           appearance: {
             theme: "dark",
             accentColor: "#D4007A",
-            logo: "/logo.png",
+            logo: "/logo-lockup.webp",
           },
         }}
       >
