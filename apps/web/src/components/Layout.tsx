@@ -1633,9 +1633,9 @@ export function Layout() {
                   const isItemActive = (item as any).checkActive
                     ? (item as any).checkActive(location.pathname, location.search)
                     : location.pathname === item.to || location.pathname.startsWith(item.to + "/");
-                  const baseClasses = "flex items-center gap-3 w-full px-2.5 py-2 rounded-lg text-sm font-medium transition-colors";
-                  const activeClasses = "nav-active";
-                  const inactiveClasses = "text-pnp-textSecondary hover:text-pnp-textPrimary hover:bg-pnp-surface";
+                  const baseClasses = "flex items-center gap-3 w-full h-[44px] rounded-xl text-[15px] transition-colors overflow-hidden";
+                  const activeClasses = "bg-pnp-surfaceRaised text-pnp-textPrimary font-semibold border-l-2 border-pnp-accent pl-2 pr-3";
+                  const inactiveClasses = "text-pnp-textSecondary font-medium hover:text-pnp-textPrimary hover:bg-pnp-surface px-2.5";
 
                   if ((item as any).isDm) {
                     return (
@@ -1730,8 +1730,10 @@ export function Layout() {
                   <NavLink
                     to="/creators"
                     className={({ isActive }: { isActive: boolean }) =>
-                      `flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
-                        isActive ? "nav-active" : "text-pnp-textSecondary hover:text-pnp-textPrimary hover:bg-pnp-surface"
+                      `flex items-center gap-3 w-full h-[44px] rounded-xl text-[15px] transition-colors overflow-hidden ${
+                        isActive
+                          ? "bg-pnp-surfaceRaised text-pnp-textPrimary font-semibold border-l-2 border-pnp-accent pl-2 pr-3"
+                          : "text-pnp-textSecondary font-medium hover:text-pnp-textPrimary hover:bg-pnp-surface px-2.5"
                       }`
                     }
                   >
@@ -1743,8 +1745,10 @@ export function Layout() {
                   <NavLink
                     to="/admin"
                     className={({ isActive }: { isActive: boolean }) =>
-                      `flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors ${
-                        isActive ? "nav-active" : "text-pnp-textSecondary hover:text-pnp-textPrimary hover:bg-pnp-surface"
+                      `flex items-center gap-3 w-full h-[44px] rounded-xl text-[15px] transition-colors overflow-hidden ${
+                        isActive
+                          ? "bg-pnp-surfaceRaised text-pnp-textPrimary font-semibold border-l-2 border-pnp-accent pl-2 pr-3"
+                          : "text-pnp-textSecondary font-medium hover:text-pnp-textPrimary hover:bg-pnp-surface px-2.5"
                       }`
                     }
                   >
