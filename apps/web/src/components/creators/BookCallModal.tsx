@@ -226,6 +226,9 @@ export function BookCallModal({
   // Performer search state (SELECT_MODEL step)
   const [performersLoading] = useState(false);
 
+  // Package description expand/collapse
+  const [expandedPackageId, setExpandedPackageId] = useState<number | null>(null);
+
   const firstFocusRef = useRef<HTMLButtonElement>(null);
   const checkoutInFlight = useRef(false);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -786,52 +789,82 @@ export function BookCallModal({
                 .slice()
                 .sort((a, b) => a.duration_minutes - b.duration_minutes)
                 .map((p, i) => ({
+                  pkg: p,
                   mins: p.duration_minutes,
                   label: t.creator.slotDuration(p.duration_minutes),
                   badge: i === 0 && packages.length > 1 ? t.creator.mostPopularBadge : null,
                   price: p.price_usd,
                 })),
-            ].map(({ mins, label, badge, price }) => {
+            ].map(({ pkg, mins, label, badge, price }) => {
               const isSelected = duration === mins;
+              const isExpanded = expandedPackageId === pkg.id;
               return (
-                <button
-                  key={mins}
-                  type="button"
-                  onClick={() => setDuration(mins)}
-                  aria-pressed={isSelected}
-                  aria-label={t.creator.selectCallLabel(mins, price)}
-                  className={clsx(
-                    "relative flex flex-col items-center gap-1 min-h-[80px] rounded-2xl py-3 px-2",
-                    "transition-all duration-150 active:scale-[0.97]",
-                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-                  )}
-                  style={
-                    isSelected
-                      ? {
-                          background: "linear-gradient(135deg, rgba(212,0,122,0.18), rgba(230,145,56,0.12))",
-                          border: "1.5px solid #D4007A",
-                        }
-                      : {
-                          background: "rgba(255,255,255,0.04)",
-                          border: "1.5px solid rgba(255,255,255,0.10)",
-                        }
-                  }
-                >
-                  {badge && (
-                    <span
-                      className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap"
-                      style={{ background: "linear-gradient(90deg, #D4007A, #E69138)", color: "#fff" }}
-                    >
-                      {badge}
+                <div key={mins} className="flex flex-col">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDuration(mins);
+                      setExpandedPackageId(isExpanded ? null : pkg.id);
+                    }}
+                    aria-pressed={isSelected}
+                    aria-label={t.creator.selectCallLabel(mins, price)}
+                    title={pkg.description || undefined}
+                    className={clsx(
+                      "relative flex flex-col items-center gap-1 min-h-[80px] rounded-2xl py-3 px-2",
+                      "transition-all duration-150 active:scale-[0.97]",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+                    )}
+                    style={
+                      isSelected
+                        ? {
+                            background: "linear-gradient(135deg, rgba(212,0,122,0.18), rgba(230,145,56,0.12))",
+                            border: "1.5px solid #D4007A",
+                          }
+                        : {
+                            background: "rgba(255,255,255,0.04)",
+                            border: "1.5px solid rgba(255,255,255,0.10)",
+                          }
+                    }
+                  >
+                    {badge && (
+                      <span
+                        className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap"
+                        style={{ background: "linear-gradient(90deg, #D4007A, #E69138)", color: "#fff" }}
+                      >
+                        {badge}
+                      </span>
+                    )}
+                    <span className="text-base font-bold" style={{ color: isSelected ? "#D4007A" : "#EBEBF5" }}>
+                      {label}
                     </span>
+                    <span className="text-xl font-extrabold" style={{ color: isSelected ? "#E69138" : "#EBEBF5" }}>
+                      ${parseFloat(price).toFixed(0)}<span className="text-[9px] font-normal opacity-50 ml-0.5">+fees</span>
+                    </span>
+                    {pkg.description && (
+                      <span className="text-[10px] mt-0.5" style={{ color: isSelected ? "rgba(212,0,122,0.8)" : "#636366" }}>
+                        ℹ️
+                      </span>
+                    )}
+                  </button>
+                  {(isExpanded || isSelected) && pkg.description && (
+                    <div
+                      className="mt-1 px-3 py-2.5 rounded-xl text-xs leading-relaxed space-y-2"
+                      style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)", color: "#EBEBF5" }}
+                    >
+                      <p>{pkg.description}</p>
+                      {isSelected && (
+                        <button
+                          type="button"
+                          onClick={handleNextFromPackage}
+                          className="w-full min-h-[36px] rounded-xl text-xs font-bold text-white transition-opacity active:scale-[0.98]"
+                          style={{ background: "linear-gradient(90deg, #D4007A, #E69138)" }}
+                        >
+                          Book Now →
+                        </button>
+                      )}
+                    </div>
                   )}
-                  <span className="text-base font-bold" style={{ color: isSelected ? "#D4007A" : "#EBEBF5" }}>
-                    {label}
-                  </span>
-                  <span className="text-xl font-extrabold" style={{ color: isSelected ? "#E69138" : "#EBEBF5" }}>
-                    ${parseFloat(price).toFixed(0)}<span className="text-[9px] font-normal opacity-50 ml-0.5">+fees</span>
-                  </span>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -1180,6 +1213,16 @@ export function BookCallModal({
           <span style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>{t.creator.orderDurationLabel}</span>
           <span className="font-semibold" style={{ color: "#EBEBF5" }}>{t.creator.slotDuration(duration)}</span>
         </div>
+        {activePackage?.description && (
+          <div className="flex flex-col gap-0.5 text-sm">
+            <span style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
+              {t.lang === "es" ? "Descripción" : "Description"}
+            </span>
+            <span className="text-xs leading-relaxed" style={{ color: "#EBEBF5" }}>
+              {activePackage.description}
+            </span>
+          </div>
+        )}
         <div className="flex justify-between text-sm">
           <span style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>{t.creator.orderTimeSlotLabel}</span>
           <span className="font-semibold" style={{ color: "#EBEBF5" }}>

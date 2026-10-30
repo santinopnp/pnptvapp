@@ -20,7 +20,7 @@ function generateSKU(creatorId, durationMinutes, quantity) {
 const MAX_PACKAGES_PER_CREATOR = 10;
 
 /** Create a call package for a creator. Handles duplicate SKU by appending a counter. */
-async function createPackage(creatorId, { durationMinutes, quantity, priceUsd, title }) {
+async function createPackage(creatorId, { durationMinutes, quantity, priceUsd, title, description }) {
   // Prevent unlimited package creation that could abuse storage/indexing.
   const countRes = await query(
     'SELECT COUNT(*)::int AS n FROM call_packages WHERE creator_id = $1 AND is_active = true',
@@ -50,10 +50,10 @@ async function createPackage(creatorId, { durationMinutes, quantity, priceUsd, t
   // MED-02: Handle 23505 unique violation by retrying with a fresh suffix
   try {
     const result = await query(
-      `INSERT INTO call_packages (creator_id, duration_minutes, quantity, price_usd, sku, title)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO call_packages (creator_id, duration_minutes, quantity, price_usd, sku, title, description)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING *`,
-      [creatorId, durationMinutes, quantity, priceUsd, sku, title || null]
+      [creatorId, durationMinutes, quantity, priceUsd, sku, title || null, description || null]
     );
     logger.info('call_package created', { id: result.rows[0].id, sku });
     // Fire-and-forget: seed a default availability window if creator has none.
@@ -66,10 +66,10 @@ async function createPackage(creatorId, { durationMinutes, quantity, priceUsd, t
       // Unique violation — retry with a fresh (timestamp+random) suffix
       sku = `${sku}-${uniqueSuffix()}`;
       const result = await query(
-        `INSERT INTO call_packages (creator_id, duration_minutes, quantity, price_usd, sku, title)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO call_packages (creator_id, duration_minutes, quantity, price_usd, sku, title, description)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING *`,
-        [creatorId, durationMinutes, quantity, priceUsd, sku, title || null]
+        [creatorId, durationMinutes, quantity, priceUsd, sku, title || null, description || null]
       );
       logger.info('call_package created (retry after 23505)', { id: result.rows[0].id, sku });
       ensureDefaultAvailability(creatorId).catch(err =>

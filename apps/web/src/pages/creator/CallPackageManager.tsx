@@ -20,6 +20,7 @@ export function CallPackageManager() {
   const [quantity, setQuantity] = useState(1);
   const [price, setPrice] = useState("");
   const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createSuccess, setCreateSuccess] = useState<string | null>(null);
@@ -28,6 +29,7 @@ export function CallPackageManager() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editPrice, setEditPrice] = useState("");
   const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
@@ -80,9 +82,11 @@ export function CallPackageManager() {
         quantity,
         priceUsd: priceNum,
         title: title.trim() || undefined,
+        description: description.trim() || undefined,
       });
       setPrice("");
       setTitle("");
+      setDescription("");
       setQuantity(1);
       setDuration(30);
       setCreateSuccess(t.pkgCreateSuccess);
@@ -100,6 +104,7 @@ export function CallPackageManager() {
     setEditingId(pkg.id);
     setEditPrice(String(parseFloat(pkg.price_usd)));
     setEditTitle(pkg.title ?? "");
+    setEditDescription(pkg.description ?? "");
     setSaveError(null);
   };
 
@@ -116,6 +121,7 @@ export function CallPackageManager() {
       await updateMyCallPackage(pkg.id, {
         priceUsd: priceNum,
         title: editTitle.trim() || undefined,
+        description: editDescription.trim() || undefined,
       });
       setEditingId(null);
       setSaveSuccess(t.pkgSaveSuccess);
@@ -208,6 +214,18 @@ export function CallPackageManager() {
               />
             </div>
           </div>
+          <div>
+            <label className="block text-xs text-white/50 mb-1">{t.pkgDescriptionOptional}</label>
+            <textarea
+              id="pnp-callpackagemanager-7"
+              maxLength={500}
+              rows={2}
+              placeholder={t.pkgDescriptionPlaceholder}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg text-sm text-white bg-white/5 border border-white/10 focus:outline-none focus:border-pnp-accent resize-none"
+            />
+          </div>
           {createError && <p className="text-xs text-red-400">{createError}</p>}
           {createSuccess && (
             <p className="text-xs px-3 py-2 rounded-lg" style={{ background: "rgba(94,209,196,0.1)", color: "#5ED1C4" }}>
@@ -271,6 +289,17 @@ export function CallPackageManager() {
                       />
                     </div>
                   </div>
+                  <div>
+                    <label className="block text-xs text-white/50 mb-1">{t.pkgDescriptionOptional}</label>
+                    <textarea
+                      id="pnp-callpackagemanager-8"
+                      maxLength={500}
+                      rows={2}
+                      value={editDescription}
+                      onChange={(e) => setEditDescription(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg text-sm text-white bg-white/5 border border-white/10 focus:outline-none focus:border-pnp-accent resize-none"
+                    />
+                  </div>
                   {saveError && <p className="text-xs text-red-400">{saveError}</p>}
                   <div className="flex gap-2">
                     <button
@@ -302,6 +331,9 @@ export function CallPackageManager() {
                       ${parseFloat(pkg.price_usd).toFixed(2)}
                     </p>
                     <p className="text-xs text-white/30 mt-0.5 font-mono">{pkg.sku}</p>
+                    {pkg.description && (
+                      <p className="text-xs text-white/40 mt-1 leading-relaxed">{pkg.description}</p>
+                    )}
                   </div>
                   <div className="flex flex-col gap-2 flex-shrink-0">
                     <button
