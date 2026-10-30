@@ -307,7 +307,7 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
           type="button"
           onClick={load}
           className="flex items-center gap-2 min-h-[44px] px-5 rounded-xl text-sm font-semibold text-white transition-all active:scale-[0.98] focus-visible:outline-none"
-          style={{ background: "linear-gradient(135deg, #D4007A, #9B00B0)" }}
+          style={{ background: "#D4007A" }}
         >
           <RefreshCw className="w-4 h-4" aria-hidden="true" />
           Try again
@@ -321,10 +321,18 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
 
   return (
     <div className="space-y-2">
-      <h2 className="text-base font-bold text-pnp-textPrimary">Choose your plan</h2>
-      <p className="text-xs text-pnp-textSecondary mb-2">
-        Pay once, unlock full PRIME access.
-      </p>
+      {/* Hero */}
+      <div
+        style={{ background: "linear-gradient(115deg, #0B1436 0%, #D4007A 58%, #E69138 100%)" }}
+        className="rounded-2xl px-5 py-7 mb-2 text-white"
+      >
+        <h1 className="font-['Ethnocentric_Rg',_'Roboto_Mono',_monospace] font-normal text-[22px] uppercase tracking-wide mb-2">
+          Go Prime
+        </h1>
+        <p className="text-[15px] leading-[22px] opacity-90">
+          Premium content, Prime channels, and private creator calls.
+        </p>
+      </div>
 
       {plans.map((plan) => {
         const tier = getPlanTier(plan);
@@ -351,7 +359,7 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-semibold text-pnp-textPrimary text-sm leading-tight">
+                    <span className="font-semibold text-pnp-textPrimary text-[17px] leading-tight">
                       {plan.display_name || plan.name}
                     </span>
                     <span
@@ -422,10 +430,7 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
                     onSelect(plan);
                   }}
                   className="w-full min-h-[44px] mt-2.5 rounded-xl font-bold text-sm text-white transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
-                  style={{
-                    background: "linear-gradient(135deg, #D4007A, #9B00B0)",
-                    boxShadow: "0 4px 20px rgba(212,0,122,0.35)",
-                  }}
+                  style={{ background: "#D4007A" }}
                 >
                   Continue — {fmt(plan.price)}
                 </button>
@@ -510,10 +515,7 @@ function TokenPackageStep({ packages, loading, initialPkgId, onSelect }: TokenPa
         disabled={!selectedPkg}
         onClick={() => selectedPkg && onSelect(selectedPkg)}
         className="w-full h-12 mt-2 rounded-xl font-bold text-sm text-white transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent disabled:opacity-50"
-        style={{
-          background: "linear-gradient(135deg, #D4007A, #9B00B0)",
-          boxShadow: "0 4px 24px rgba(212,0,122,0.35)",
-        }}
+        style={{ background: "#D4007A" }}
       >
         {selectedPkg ? `Continue — ${fmt(selectedPkg.usd)}` : "Select a package"}
       </button>
@@ -610,8 +612,8 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
         <div
           className="w-12 h-12 rounded-xl flex items-center justify-center mx-auto mb-3"
           style={{
-            background: "linear-gradient(135deg, rgba(212,0,122,0.2), rgba(212,0,122,0.05))",
-            border: "1px solid rgba(212,0,122,0.3)",
+            background: "rgba(212,0,122,0.12)",
+            border: "1px solid rgba(212,0,122,0.25)",
           }}
         >
           <Mail className="w-5 h-5" style={{ color: "#D4007A" }} aria-hidden="true" />
@@ -649,10 +651,7 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
             type="submit"
             disabled={isSending || !email}
             className="w-full h-12 rounded-xl font-bold text-sm text-white transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
-            style={{
-              background: "linear-gradient(135deg, #D4007A, #9B00B0)",
-              boxShadow: "0 4px 24px rgba(212,0,122,0.35)",
-            }}
+            style={{ background: "#D4007A" }}
           >
             {isSending ? (
               <span className="flex items-center justify-center gap-2">
@@ -687,10 +686,7 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
             type="submit"
             disabled={isSubmitting || code.length < 4}
             className="w-full h-12 rounded-xl font-bold text-sm text-white transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
-            style={{
-              background: "linear-gradient(135deg, #D4007A, #9B00B0)",
-              boxShadow: "0 4px 24px rgba(212,0,122,0.35)",
-            }}
+            style={{ background: "#D4007A" }}
           >
             {isSubmitting ? (
               <span className="flex items-center justify-center gap-2">
@@ -867,10 +863,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
           onClick={handlePay}
           disabled={paying}
           className="w-full h-12 rounded-xl font-bold text-base text-white transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
-          style={{
-            background: "linear-gradient(135deg, #D4007A, #9B00B0)",
-            boxShadow: "0 4px 24px rgba(212,0,122,0.35)",
-          }}
+          style={{ background: "#D4007A" }}
           aria-label={`Pay ${fmt(gross)}`}
         >
           {paying ? (
@@ -939,10 +932,7 @@ function SuccessStep({
       <a
         href={returnUrl}
         className="w-full h-12 rounded-xl font-bold text-sm text-white flex items-center justify-center transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
-        style={{
-          background: "linear-gradient(135deg, #D4007A, #9B00B0)",
-          boxShadow: "0 4px 24px rgba(212,0,122,0.35)",
-        }}
+        style={{ background: "#D4007A" }}
         aria-label={ctaLabel}
       >
         {ctaLabel}
@@ -1212,12 +1202,7 @@ function CheckoutInner() {
 
       {/* Card container */}
       <div
-        className="w-full max-w-md rounded-2xl overflow-hidden shadow-2xl"
-        style={{
-          background: "#181818",
-          border: "1px solid rgba(42,42,42,1)",
-          boxShadow: "0 24px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(212,0,122,0.06)",
-        }}
+        className="w-full max-w-md rounded-2xl overflow-hidden border border-pnp-border bg-pnp-surface"
       >
         {/* Call summary banner — outside steps, always visible for call type */}
         {checkoutType === "call" && callIntent && step !== "success" && (
