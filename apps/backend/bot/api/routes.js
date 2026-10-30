@@ -1178,15 +1178,19 @@ app.get('/promo/:code', asyncHandler(async (req, res) => {
   if (!code) return res.redirect(302, '/checkout');
   try {
     const { rows } = await query(
-      `SELECT base_plan_id FROM promos
+      `SELECT base_plan_id,
+              (valid_until IS NOT NULL AND valid_until < NOW()) AS expired
+       FROM promos
        WHERE UPPER(code) = UPPER($1)
          AND active = true
          AND base_plan_id <> 'any'
-         AND NOW() BETWEEN COALESCE(valid_from, NOW() - INTERVAL '1s') AND COALESCE(valid_until, NOW() + INTERVAL '1 year')
        LIMIT 1`,
       [code]
     );
     if (rows[0]?.base_plan_id) {
+      if (rows[0].expired) {
+        return res.redirect(302, `/checkout?promo_expired=${encodeURIComponent(code.toUpperCase())}`);
+      }
       return res.redirect(302, `/checkout?plan=${rows[0].base_plan_id}`);
     }
   } catch { /* fallthrough */ }

@@ -1002,6 +1002,7 @@ function CheckoutInner() {
     typeof window !== "undefined" ? window.location.search : "",
   );
   const initialPlanId = params.get("plan");
+  const promoExpired = params.get("promo_expired") || null;
   const rawReturn = params.get("return") || "";
   const returnUrl = rawReturn.startsWith("/") && !rawReturn.startsWith("//") ? rawReturn : "/";
   const checkoutType = (params.get("type") || "") as CheckoutType;
@@ -1096,9 +1097,9 @@ function CheckoutInner() {
   };
 
   // Build verifyFn based on type
-  const buildVerifyFn = (): ((args: { privyUserId: string; email?: string }, token?: string | null) => Promise<unknown>) | null => {
+  const buildVerifyFn = (): ((args: { privyUserId: string; email?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean }>) | null => {
     if (checkoutType === "tokens" && selectedTokenPkg) {
-      return (args, token) => verifyTokenCheckout({ ...args, packageId: selectedTokenPkg.id }, token);
+      return (args, token) => verifyTokenCheckout({ ...args, packageId: selectedTokenPkg.id }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean }>;
     }
     if (checkoutType === "call" && callIntent) {
       return (args, token) =>
@@ -1109,7 +1110,7 @@ function CheckoutInner() {
           startAt: callIntent.startAt,
           endAt: callIntent.endAt,
           clientNotes: callIntent.clientNotes,
-        }, token);
+        }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean }>;
     }
     if (selectedPlan) {
       return (args, token) => verifyCheckout({ ...args, planId: selectedPlan.id }, token);
@@ -1236,6 +1237,20 @@ function CheckoutInner() {
 
         {/* Card body */}
         <div className="p-4 sm:p-6">
+          {/* Expired promo banner */}
+          {promoExpired && step === "plan" && (
+            <div
+              className="mb-4 flex items-start gap-3 px-4 py-3 rounded-xl border text-sm"
+              style={{ background: "rgba(255,69,58,0.08)", borderColor: "rgba(255,69,58,0.30)", color: "#FF453A" }}
+              role="alert"
+            >
+              <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                The promo <strong>{promoExpired}</strong> has expired. Browse our current plans below.
+              </span>
+            </div>
+          )}
+
           {/* Plan selection step */}
           {step === "plan" && checkoutType === "" && (
             <PlanStep initialPlanId={initialPlanId} onSelect={handlePlanSelect} />
