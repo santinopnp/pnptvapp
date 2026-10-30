@@ -231,6 +231,7 @@ async function _grantEntitlements({ pnptvUserId, plan, txHash, checkoutPaymentId
     await client.query(`SET LOCAL "pnptv.superadmin_bypass" = 'true'`);
 
     const entitlementIds = [];
+    let newGrantCount = 0;
     for (const addOn of addOns) {
       // Pre-check: if user already has a lifetime or still-active entitlement
       // for this add-on, the DB trigger will block any UPDATE attempt.
@@ -294,7 +295,7 @@ async function _grantEntitlements({ pnptvUserId, plan, txHash, checkoutPaymentId
         ]
       );
 
-      if (rows[0]?.id) entitlementIds.push(Number(rows[0].id));
+      if (rows[0]?.id) { entitlementIds.push(Number(rows[0].id)); newGrantCount++; }
     }
 
     // Sync users.tier for admin display — mirror the tier string from the
@@ -310,7 +311,7 @@ async function _grantEntitlements({ pnptvUserId, plan, txHash, checkoutPaymentId
     }
 
     await client.query('COMMIT');
-    return entitlementIds;
+    return { ids: entitlementIds, newGrantCount };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     throw err;
@@ -506,13 +507,16 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
 
   // ── Grant entitlements (only when pnptvUserId is known) ───────────────────
   let entitlementIds = [];
+  let wasAlreadyActive = false;
   if (pnptvUserId) {
-    entitlementIds = await _grantEntitlements({
+    const grantResult = await _grantEntitlements({
       pnptvUserId,
       plan,
       txHash: txHashForRecord,
       checkoutPaymentId,
     });
+    entitlementIds = grantResult.ids;
+    wasAlreadyActive = grantResult.newGrantCount === 0;
 
     await _invalidateUserCache(pnptvUserId);
 
@@ -645,7 +649,7 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
     });
   }
 
-  return { ok: true, entitlementIds, checkoutPaymentId };
+  return { ok: true, entitlementIds, checkoutPaymentId, wasAlreadyActive };
 }
 
 // ── Split executor ───────────────────────────────────────────────────────────

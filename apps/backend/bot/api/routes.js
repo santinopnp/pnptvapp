@@ -24832,6 +24832,7 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
   return res.json({
     ok: true,
     alreadyConfirmed:  result.alreadyConfirmed || false,
+    wasAlreadyActive:  result.wasAlreadyActive || false,
     checkoutPaymentId: result.checkoutPaymentId || null,
     entitlementIds:    result.entitlementIds || [],
     pnptvUserId:       pnptvUserId || null,

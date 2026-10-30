@@ -84,7 +84,7 @@ function getPlanTier(plan: SubscriptionPlan): "PRIME" | "BASIC" {
 async function verifyCheckout(
   payload: { planId: string; privyUserId: string; email?: string },
   token?: string | null,
-): Promise<{ ok: boolean; message?: string }> {
+): Promise<{ ok: boolean; wasAlreadyActive?: boolean; message?: string }> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token) headers["Authorization"] = `Bearer ${token}`;
   const res = await fetch("/api/checkout/verify", {
@@ -728,8 +728,8 @@ interface PayStepProps {
   email: string;
   receiverAddress: string;
   onBack: () => void;
-  onSuccess: () => void;
-  verifyFn: (args: { privyUserId: string; email?: string }, token?: string | null) => Promise<unknown>;
+  onSuccess: (wasAlreadyActive?: boolean) => void;
+  verifyFn: (args: { privyUserId: string; email?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean }>;
 }
 
 function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddress, onBack, onSuccess, verifyFn }: PayStepProps) {
@@ -793,8 +793,8 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       }
       if (result.method === "fiat" && (result.status === "confirmed" || result.status === "submitted")) {
         const token = await getAccessToken();
-        await verifyFn({ privyUserId: user.id, email: email || undefined }, token);
-        onSuccess();
+        const verifyResult = await verifyFn({ privyUserId: user.id, email: email || undefined }, token);
+        onSuccess(verifyResult?.wasAlreadyActive);
       } else {
         throw new Error("Payment completed but the result was unexpected. Please contact support — your payment was received.");
       }
@@ -1014,6 +1014,7 @@ function CheckoutInner() {
   };
 
   const [step, setStep] = useState<CheckoutStep>(getInitialStep());
+  const [alreadyActivePlan, setAlreadyActivePlan] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlan | null>(null);
   const [selectedTokenPkg, setSelectedTokenPkg] = useState<TokenPackage | null>(null);
   const [tokenPackages, setTokenPackages] = useState<TokenPackage[]>([]);
@@ -1132,6 +1133,14 @@ function CheckoutInner() {
         subtitle: "Your call has been confirmed.",
         ctaLabel: "Go home →",
         returnUrl: "/",
+      };
+    }
+    if (alreadyActivePlan) {
+      return {
+        title: "Already active",
+        subtitle: "You already have this plan. No new charge was made.",
+        ctaLabel: "Go home →",
+        returnUrl,
       };
     }
     return {
@@ -1263,10 +1272,11 @@ function CheckoutInner() {
                   setStep("plan");
                 }
               }}
-              onSuccess={() => {
+              onSuccess={(wasAlreadyActive) => {
                 if (checkoutType === "call") {
                   try { sessionStorage.removeItem("pnptv:call_intent"); } catch {}
                 }
+                setAlreadyActivePlan(!!wasAlreadyActive);
                 setStep("success");
               }}
               verifyFn={verifyFn}
