@@ -44,7 +44,6 @@ export interface SocialFeedTabsProps {
 const PRIME_CHANNEL_SLUG = 'pnptv-prime';
 const PRIME_CHANNEL_COVER = '/uploads/channels/channel-209-1788546353680.webp';
 const PRIME_BANNER_DISMISS_KEY = 'pnptv:prime-channel-banner:dismissed';
-const FOUNDERS_BANNER_DISMISS_KEY = 'pnptv:founders-banner:dismissed';
 
 function PrimeChannelBanner({ isPrime, onNavigate }: { isPrime: boolean; onNavigate: (path: string) => void }) {
   const [dismissed, setDismissed] = React.useState(() =>
@@ -128,116 +127,6 @@ function PrimeChannelBanner({ isPrime, onNavigate }: { isPrime: boolean; onNavig
 }
 
 // Friday Oct 16 2026 at midnight COT (UTC-5) = 2026-10-17T05:00:00Z
-const FOUNDERS_DEADLINE_MS = Date.UTC(2026, 9, 17, 5, 0, 0);
-
-function useFoundersCountdown() {
-  const [secsLeft, setSecsLeft] = React.useState(() =>
-    Math.max(0, Math.floor((FOUNDERS_DEADLINE_MS - Date.now()) / 1000))
-  );
-  const expired = secsLeft <= 0;
-  React.useEffect(() => {
-    if (expired) return;
-    const id = setInterval(() => {
-      const s = Math.max(0, Math.floor((FOUNDERS_DEADLINE_MS - Date.now()) / 1000));
-      setSecsLeft(s);
-    }, 1000);
-    return () => clearInterval(id);
-  }, [expired]);
-  const d = Math.floor(secsLeft / 86400);
-  const h = Math.floor((secsLeft % 86400) / 3600);
-  const m = Math.floor((secsLeft % 3600) / 60);
-  const s = secsLeft % 60;
-  return { expired: secsLeft <= 0, label: `${d}d ${String(h).padStart(2,'0')}h ${String(m).padStart(2,'0')}m ${String(s).padStart(2,'0')}s` };
-}
-
-function FoundersBanner({ onNavigate }: { onNavigate: (path: string) => void }) {
-  const { user } = useAuth();
-  const { expired, label } = useFoundersCountdown();
-  const [dismissed, setDismissed] = React.useState(() =>
-    sessionStorage.getItem(FOUNDERS_BANNER_DISMISS_KEY) === '1'
-  );
-  if (dismissed || expired || user?.isLifetimePrime) return null;
-
-  const handleDismiss = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    sessionStorage.setItem(FOUNDERS_BANNER_DISMISS_KEY, '1');
-    setDismissed(true);
-  };
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onNavigate('/lifetime100')}
-      onKeyDown={(e) => e.key === 'Enter' && onNavigate('/lifetime100')}
-      className="relative mb-3 rounded-2xl overflow-hidden cursor-pointer select-none"
-      style={{
-        background: 'linear-gradient(135deg, #111008 0%, #1a1200 60%, #0d0d0d 100%)',
-        border: '1px solid rgba(230,145,56,0.30)',
-      }}
-      aria-label="PNPtv! Founders — Lifetime PRIME access"
-    >
-      {/* Amber glow blob */}
-      <div
-        className="absolute"
-        style={{
-          top: -40, right: -40, width: 160, height: 160,
-          borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(230,145,56,0.18) 0%, transparent 70%)',
-          pointerEvents: 'none',
-        }}
-        aria-hidden="true"
-      />
-      <div className="relative z-10 flex items-center justify-between px-4 py-3 gap-3">
-        {/* Left: text */}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1">
-            <span
-              className="text-xs font-bold px-2 py-0.5 rounded-full"
-              style={{ background: 'rgba(220,38,38,0.80)', color: '#fff', letterSpacing: '0.06em' }}
-            >
-              ⏳ LAST WEEK
-            </span>
-            <span
-              className="text-xs font-semibold font-mono"
-              style={{ color: 'rgba(230,145,56,0.90)', letterSpacing: '0.03em' }}
-            >
-              {label}
-            </span>
-          </div>
-          <p className="font-bold text-sm text-white leading-snug">
-            Lifetime PRIME access — one payment, forever.
-          </p>
-          <p className="text-white/55 text-xs mt-0.5">
-            <span style={{ color: '#E69138', fontWeight: 700 }}>$99.99 one-time</span>
-            {' '}· No renewals, ever.
-          </p>
-        </div>
-        {/* Right: CTA */}
-        <div
-          className="flex-shrink-0 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap"
-          style={{
-            background: 'linear-gradient(135deg, #E69138, #c97a1e)',
-            color: '#000',
-            letterSpacing: '0.01em',
-          }}
-        >
-          Become a Founder →
-        </div>
-      </div>
-      {/* Dismiss */}
-      <button
-        type="button"
-        onClick={handleDismiss}
-        className="absolute top-2 right-2 z-20 w-5 h-5 flex items-center justify-center rounded-full text-white/50 hover:text-white"
-        style={{ background: 'rgba(0,0,0,0.45)', fontSize: 10 }}
-        aria-label="Dismiss"
-      >
-        ✕
-      </button>
-    </div>
-  );
-}
 
 function FeedSkeleton() {
   return (
@@ -648,11 +537,6 @@ export default function SocialFeedTabs({
       {/* PRIME Channel featured CTA — non-prime users → /subscribe, prime → channel */}
       {isAuthenticated && !hangoutGroupId && !hashtagFilter && !wellnessModeActive && (
         <PrimeChannelBanner isPrime={isPrime} onNavigate={onNavigate} />
-      )}
-
-      {/* Founders Edition upsell — lifetime100 link, last-week urgency */}
-      {isAuthenticated && !hangoutGroupId && !hashtagFilter && !wellnessModeActive && (
-        <FoundersBanner onNavigate={onNavigate} />
       )}
 
       {/* Persistent hashtag filter input — visible on every tab. Enter to apply. */}
