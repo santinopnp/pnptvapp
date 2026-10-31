@@ -20,6 +20,7 @@ import { LanguageSelector } from "@/components/LanguageSelector";
 import { NotificationBell } from "@/components/NotificationBell";
 import { UserAvatar } from "@/components/UserAvatar";
 import { FeaturedModelInterstitial, PnpFamWelcomeGate } from "@/components/badges/PnpFamWelcomeGate";
+import { MenPageBanner } from "@/components/AdSlot";
 import { Toast } from "@/components/Toast";
 import { PolicyUpdateModal } from "@/components/safety/PolicyUpdateModal";
 import { ContentReviewNotice } from "@/components/safety/ContentReviewNotice";
@@ -2186,6 +2187,11 @@ export function Layout() {
         <PromoBanner />
         <Outlet />
       </main>
+
+      {/* Men.com floating banner — 300×250 fixed bottom-right (desktop) or
+          above bottom-nav (mobile). Free users: every page. PRIME: 30-min
+          cooldown + 33% chance. Suppressed on checkout/auth/onboarding. */}
+      <MenPageBanner isMobile={isMobile} />
 
       {/* PNP Fam one-time welcome modal — auto-fires for fam members OR on
           ?preview=pnp-fam-welcome (Santino canary). */}
