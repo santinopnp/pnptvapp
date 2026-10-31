@@ -530,6 +530,19 @@ interface AccountStepProps {
   onEmailCapture: (email: string) => void;
 }
 
+async function checkPnptvAccount(email: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/checkout/account-check?email=${encodeURIComponent(email)}`, {
+      credentials: "include",
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return data.hasAccount === true;
+  } catch {
+    return false;
+  }
+}
+
 function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
   const { ready, authenticated, user } = usePrivy();
   const { sendCode, loginWithCode, state } = useLoginWithEmail();
@@ -537,7 +550,22 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
+  const [noAccountEmail, setNoAccountEmail] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
   const emailInputRef = useRef<HTMLInputElement>(null);
+
+  // After Privy auth, verify the email has a PNPtv account before proceeding
+  const proceedIfAccountExists = useCallback(async (resolvedEmail: string) => {
+    setChecking(true);
+    const hasAccount = await checkPnptvAccount(resolvedEmail);
+    setChecking(false);
+    if (hasAccount) {
+      onEmailCapture(resolvedEmail);
+      onDone();
+    } else {
+      setNoAccountEmail(resolvedEmail);
+    }
+  }, [onDone, onEmailCapture]);
 
   // Skip step if already authenticated
   useEffect(() => {
@@ -545,8 +573,9 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
     const emailAccount = user?.linkedAccounts?.find(
       (a): a is { type: "email"; address: string } & typeof a => a.type === "email",
     );
-    if (emailAccount?.address) onEmailCapture(emailAccount.address);
-    onDone();
+    const resolvedEmail = emailAccount?.address || email;
+    if (resolvedEmail) void proceedIfAccountExists(resolvedEmail);
+    else onDone();
   }, [ready, authenticated]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -564,13 +593,12 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
       setLocalError("Please enter a valid email address.");
       return;
     }
-    onEmailCapture(email);
     try {
       await sendCode({ email });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("already_authenticated") || msg.includes("already authenticated")) {
-        onDone();
+        void proceedIfAccountExists(email);
       } else {
         setLocalError("Could not send code. Please try again.");
       }
@@ -583,11 +611,11 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
     setLocalError(null);
     try {
       await loginWithCode({ code });
-      // authenticated useEffect handles onDone()
+      // authenticated useEffect fires → proceedIfAccountExists
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("already_authenticated")) {
-        onDone();
+        void proceedIfAccountExists(email);
       } else if (msg.includes("invalid") || msg.includes("expired")) {
         setLocalError("Invalid or expired code. Try again.");
         setCode("");
@@ -597,11 +625,45 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
     }
   };
 
-  if (!ready) {
+  if (!ready || checking) {
     return (
       <div className="space-y-4">
         <Skeleton className="h-12 w-full rounded-xl" />
         <Skeleton className="h-12 w-full rounded-xl" />
+      </div>
+    );
+  }
+
+  if (noAccountEmail) {
+    return (
+      <div className="space-y-5 text-center">
+        <div
+          className="w-12 h-12 rounded-xl flex items-center justify-center mx-auto"
+          style={{ background: "rgba(255,69,58,0.10)", border: "1px solid rgba(255,69,58,0.25)" }}
+        >
+          <AlertTriangle className="w-5 h-5 text-pnp-error" aria-hidden="true" />
+        </div>
+        <div>
+          <h2 className="text-xl font-bold text-pnp-textPrimary mb-1">Account not found</h2>
+          <p className="text-sm text-pnp-textSecondary">
+            <span className="font-medium text-pnp-textPrimary">{noAccountEmail}</span> isn't registered on PNPtv.
+            Create a free account first so your purchase can be activated.
+          </p>
+        </div>
+        <a
+          href={`/?register=1`}
+          className="w-full h-12 rounded-xl font-bold text-sm text-white flex items-center justify-center transition-all duration-150 active:scale-[0.98]"
+          style={{ background: "#D4007A" }}
+        >
+          Create free account →
+        </a>
+        <button
+          type="button"
+          onClick={() => setNoAccountEmail(null)}
+          className="w-full text-center text-xs text-pnp-textSecondary hover:text-pnp-textPrimary transition-colors"
+        >
+          Use a different email
+        </button>
       </div>
     );
   }

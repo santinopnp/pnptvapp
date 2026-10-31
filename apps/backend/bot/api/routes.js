@@ -24545,6 +24545,36 @@ app.get('/api/checkout/config', checkoutConfigLimiter, asyncHandler(async (_req,
 }));
 
 /**
+ * GET /api/checkout/account-check?email=X
+ *
+ * Used by the frontend to gate the Pay step. Returns whether the given email
+ * is registered as a PNPtv user. If not, the UI blocks payment and shows a
+ * "create account first" prompt, preventing orphan checkout_payments rows.
+ *
+ * Rate-limited to 10/min per IP. Email is lowercased before lookup.
+ */
+const checkoutAccountCheckLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  keyGenerator: (req) => req.ip,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.get('/api/checkout/account-check', checkoutAccountCheckLimiter, asyncHandler(async (req, res) => {
+  const rawEmail = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+  if (!rawEmail || !/.+@.+\..+/.test(rawEmail)) {
+    return res.status(400).json({ ok: false, error: 'invalid_email' });
+  }
+  const { rows } = await query(
+    'SELECT 1 FROM users WHERE lower(email) = $1 LIMIT 1',
+    [rawEmail]
+  );
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ ok: true, hasAccount: rows.length > 0 });
+}));
+
+/**
  * GET /api/checkout/token-packages
  *
  * Public catalog of Ru$h token packages. Frontend fetches this instead of
@@ -24613,9 +24643,9 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
     }
   }
 
-  // Resolve pnptvUserId: (1) email lookup, (2) session fallback. If neither
-  // produces a row, the payment is recorded without a pnptv user and the
-  // frontend can tell them to log in to claim.
+  // Resolve pnptvUserId: (1) session, (2) email lookup, (3) privy_id lookup.
+  // The frontend gate (account-check) should prevent orphan payments, but we
+  // keep all three paths as a belt-and-suspenders defence.
   let pnptvUserId = req.session?.user?.id || null;
   if (!pnptvUserId && email && /.+@.+\..+/.test(email)) {
     try {
@@ -24626,6 +24656,17 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
       if (rows[0]?.id) pnptvUserId = String(rows[0].id);
     } catch (err) {
       logger.warn('[checkout/verify] email lookup failed', { err: err.message });
+    }
+  }
+  if (!pnptvUserId && privyUserId) {
+    try {
+      const { rows } = await query(
+        'SELECT id FROM users WHERE privy_id = $1 LIMIT 1',
+        [privyUserId]
+      );
+      if (rows[0]?.id) pnptvUserId = String(rows[0].id);
+    } catch (err) {
+      logger.warn('[checkout/verify] privy_id lookup failed', { err: err.message });
     }
   }
 
