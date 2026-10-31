@@ -530,16 +530,17 @@ interface AccountStepProps {
   onEmailCapture: (email: string) => void;
 }
 
-async function checkPnptvAccount(email: string): Promise<boolean> {
+// Returns true (account exists), false (confirmed no account), or null (network/server error — uncertain)
+async function checkPnptvAccount(email: string): Promise<boolean | null> {
   try {
     const res = await fetch(`/api/checkout/account-check?email=${encodeURIComponent(email)}`, {
       credentials: "include",
     });
-    if (!res.ok) return false;
+    if (!res.ok) return null;
     const data = await res.json();
     return data.hasAccount === true;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -553,13 +554,15 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
   const [noAccountEmail, setNoAccountEmail] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const emailInputRef = useRef<HTMLInputElement>(null);
+  const accountCheckedRef = useRef(false);
 
-  // After Privy auth, verify the email has a PNPtv account before proceeding
+  // After Privy auth, verify the email has a PNPtv account before proceeding.
+  // null result (network/server error) is treated as "uncertain" → proceed rather than block.
   const proceedIfAccountExists = useCallback(async (resolvedEmail: string) => {
     setChecking(true);
-    const hasAccount = await checkPnptvAccount(resolvedEmail);
+    const result = await checkPnptvAccount(resolvedEmail);
     setChecking(false);
-    if (hasAccount) {
+    if (result !== false) {
       onEmailCapture(resolvedEmail);
       onDone();
     } else {
@@ -570,6 +573,8 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
   // Skip step if already authenticated
   useEffect(() => {
     if (!ready || !authenticated) return;
+    if (accountCheckedRef.current) return;
+    accountCheckedRef.current = true;
     const emailAccount = user?.linkedAccounts?.find(
       (a): a is { type: "email"; address: string } & typeof a => a.type === "email",
     );
