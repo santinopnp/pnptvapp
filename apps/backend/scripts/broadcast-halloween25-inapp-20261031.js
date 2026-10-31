@@ -59,7 +59,7 @@ const CAMPAIGN   = 'halloween25-inapp-20261031';
 const SANTINO_ID = '8599671840';
 const SENDER_ID  = '8552451957'; // PNPtv! News
 const HERO_URL   = 'https://pnptv.app/uploads/covers/8f5f4dd1-7bdb-4571-b026-e09d91113c91-1789977372434.webp';
-const CTA_URL    = 'https://pnptv.app/subscribe?promo=HALLOWEEN25';
+const CTA_URL    = 'https://pnptv.app/checkout?plan=monthly-pass-promo-15';
 
 const DM_DELAY_MS = 80;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -76,7 +76,7 @@ function dmText(name) {
     `🎃 Happy Halloween${n}!\n\n` +
     `This weekend only — go PRIME for just $15/month.\n` +
     `That's 40% off. Every exclusive video, every live show, private sessions — all unlocked.\n\n` +
-    `The code is already applied — just tap and subscribe:\n` +
+    `Tap to lock it in at $15:\n` +
     `👉 ${CTA_URL}\n\n` +
     `Offer ends Sunday night.\n\n` +
     `─────────────────────\n` +
