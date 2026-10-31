@@ -7,13 +7,13 @@ import {
 } from "@privy-io/react-auth";
 import { base } from "viem/chains";
 import { AlertTriangle, CheckCircle, ArrowLeft, Shield, Lock } from "lucide-react";
-import { shouldUseMoonPay, markStripeRateLimited } from "@/lib/browserEnv";
+import { shouldUseMeld, markStripeRateLimited } from "@/lib/browserEnv";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const PRESET_AMOUNTS = [5, 10, 25, 50, 100] as const;
 
-// MoonPay charges ~3.9% on LATAM credit cards. Gross up so the platform
+// Meld charges ~3.9% on LATAM credit cards. Gross up so the platform
 // receives the full amount after the fee (same logic as Checkout.tsx).
 const MELD_FEE_PCT = 0.039;
 
@@ -83,7 +83,7 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
   };
 
   const tryPay = useCallback(
-    async (provider: "stripe" | "moonpay", gross: number) => {
+    async (provider: "stripe" | "meld", gross: number) => {
       return await depositFunds({
         destination: { wallet: config.receiverAddress as `0x${string}`, asset: "usdc", chain: "base" },
         fiat: {
@@ -106,11 +106,11 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
     const gross = grossPrice(amount);
 
     try {
-      const useMoonPay = shouldUseMoonPay();
+      const useMeld = shouldUseMeld();
       let result;
 
-      if (useMoonPay) {
-        result = await tryPay("moonpay", gross);
+      if (useMeld) {
+        result = await tryPay("meld", gross);
       } else {
         try {
           result = await tryPay("stripe", gross);
@@ -118,7 +118,7 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
           if (isUserCancel(stripeErr)) throw stripeErr;
           const msg = (stripeErr instanceof Error ? stripeErr.message : String(stripeErr)).toLowerCase();
           if (msg.includes("rate") || msg.includes("too many")) markStripeRateLimited();
-          result = await tryPay("moonpay", gross);
+          result = await tryPay("meld", gross);
         }
       }
 
