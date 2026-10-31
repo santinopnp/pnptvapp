@@ -649,6 +649,36 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
     });
   }
 
+  // Fire-and-forget Slack payment notification — never blocks fulfillment.
+  setImmediate(async () => {
+    try {
+      const slackOps = require('./slackOpsService');
+      // Fetch username for nicer display if we have a pnptvUserId.
+      let username = null;
+      if (pnptvUserId) {
+        try {
+          const { rows: uRows } = await query(
+            'SELECT username FROM users WHERE id = $1 LIMIT 1',
+            [String(pnptvUserId)]
+          );
+          username = uRows[0]?.username || null;
+        } catch (_) {}
+      }
+      await slackOps.notifyPaymentSuccess({
+        orderId: checkoutPaymentId ? `PNP-${checkoutPaymentId}` : undefined,
+        userId: pnptvUserId ? String(pnptvUserId) : (email || privyUserId || undefined),
+        username,
+        amount: receivedUsd,
+        currency: 'USD',
+        plan: plan.display_name || plan.name || planId,
+        txId: txHashForRecord,
+        provider: isOnramp ? 'Fiat on-ramp (Privy)' : 'Crypto USDC',
+      });
+    } catch (err) {
+      logger.warn('[privyCheckout] slack payment notify failed', { err: err.message });
+    }
+  });
+
   return { ok: true, entitlementIds, checkoutPaymentId, wasAlreadyActive };
 }
 
