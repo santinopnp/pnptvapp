@@ -2,11 +2,21 @@ import React, { lazy, useEffect, useState } from "react";
 import { createBrowserRouter, Navigate, useLocation, useNavigate, useParams, useRouteError, useSearchParams } from "react-router-dom";
 
 // Hard-redirect /subscribe → /checkout so Checkout's own PrivyProvider mounts cleanly.
+// Forward all relevant params: plan, promo, via, return.
 function SubscribeRedirect() {
   const [params] = useSearchParams();
   useEffect(() => {
-    const plan = params.get("plan");
-    window.location.replace(plan ? `/checkout?plan=${encodeURIComponent(plan)}` : "/checkout");
+    const plan  = params.get("plan");
+    const promo = params.get("promo");
+    const via   = params.get("via");
+    const ret   = params.get("return");
+    const qs = new URLSearchParams();
+    if (plan)  qs.set("plan",   plan);
+    if (promo) qs.set("promo",  promo);
+    if (via)   qs.set("via",    via);
+    if (ret)   qs.set("return", ret);
+    const dest = qs.toString() ? `/checkout?${qs.toString()}` : "/checkout";
+    window.location.replace(dest);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
