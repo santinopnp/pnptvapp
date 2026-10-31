@@ -1058,8 +1058,28 @@ function CheckoutInner() {
   const params = new URLSearchParams(
     typeof window !== "undefined" ? window.location.search : "",
   );
-  const initialPlanId = params.get("plan");
+  const promoCode = params.get("promo") || null;
   const promoExpired = params.get("promo_expired") || null;
+
+  // If ?promo=CODE but no ?plan=, resolve the promo's base plan from the API
+  // and hard-redirect so the PlanStep gets a clean ?plan= param.
+  useEffect(() => {
+    if (!promoCode || params.get("plan")) return;
+    fetch(`/api/webapp/promos/${encodeURIComponent(promoCode)}`, { credentials: "include" })
+      .then((r) => r.json())
+      .then((d) => {
+        const planId = d?.promo?.basePlanId || d?.promo?.base_plan_id;
+        if (planId) {
+          const next = new URLSearchParams(window.location.search);
+          next.set("plan", planId);
+          next.delete("promo");
+          window.location.replace(`/checkout?${next.toString()}`);
+        }
+      })
+      .catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const initialPlanId = params.get("plan");
   const rawReturn = params.get("return") || "";
   const returnUrl = rawReturn.startsWith("/") && !rawReturn.startsWith("//") ? rawReturn : "/";
   const checkoutType = (params.get("type") || "") as CheckoutType;
