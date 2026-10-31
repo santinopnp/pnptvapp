@@ -22,7 +22,7 @@ import {
   RefreshCw,
   Zap,
 } from "lucide-react";
-import { shouldUseSwapped, markStripeRateLimited } from "@/lib/browserEnv";
+import { shouldUseMoonPay, markStripeRateLimited } from "@/lib/browserEnv";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -746,7 +746,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       msg.includes("user_exited") || msg.includes("user closed");
   };
 
-  const tryPay = async (provider: "stripe" | "swapped") => {
+  const tryPay = async (provider: "stripe" | "moonpay") => {
     return await depositFunds({
       destination: { wallet: receiverAddress, asset: "usdc", chain: "base" },
       fiat: {
@@ -764,13 +764,13 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
     setError(null);
 
     try {
-      // Safari/iOS WebKit blocks Stripe's iframe via ITP — go straight to Swapped.
+      // Safari/iOS WebKit blocks Stripe's iframe via ITP — go straight to MoonPay.
       // Also skip Stripe when rate-limited, in a webview, or LATAM (high failure rate).
-      const useSwapped = shouldUseSwapped();
+      const useMoonPay = shouldUseMoonPay();
       let result;
 
-      if (useSwapped) {
-        result = await tryPay("swapped");
+      if (useMoonPay) {
+        result = await tryPay("moonpay");
       } else {
         try {
           result = await tryPay("stripe");
@@ -780,7 +780,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
           const msg = (stripeErr instanceof Error ? stripeErr.message : String(stripeErr)).toLowerCase();
           if (msg.includes("rate") || msg.includes("too many")) markStripeRateLimited();
           // Silent automatic fallback — user never sees the error
-          result = await tryPay("swapped");
+          result = await tryPay("moonpay");
         }
       }
 

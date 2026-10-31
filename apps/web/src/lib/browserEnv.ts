@@ -70,7 +70,7 @@ export function smsVerifLikelyBlocked(): boolean {
 
 // True for Safari on desktop and ALL iOS browsers (Chrome/Firefox on iOS still
 // use WebKit under the hood). WebKit's ITP blocks third-party iframes which
-// breaks Stripe's onramp modal — route these straight to Swapped.
+// breaks Stripe's onramp modal — route these straight to MoonPay.
 export function isWebKitBrowser(): boolean {
   if (typeof navigator === "undefined") return false;
   if (isIOS()) return true; // every iOS browser is WebKit
@@ -78,10 +78,10 @@ export function isWebKitBrowser(): boolean {
   return /Safari/i.test(ua) && !/Chrome|CriOS|FxiOS|EdgA|OPR/i.test(ua);
 }
 
-// Returns true when Stripe onramp should be skipped and Swapped used directly.
+// Returns true when Stripe onramp should be skipped and MoonPay used directly.
 // Covers: Safari/WebKit (iframe blocked by ITP), prior rate-limits, embedded
 // webviews, Telegram WebApp, and LATAM where Stripe failure rates are high.
-export function shouldUseSwapped(): boolean {
+export function shouldUseMoonPay(): boolean {
   if (typeof window === "undefined") return false;
   if (isWebKitBrowser()) return true;
   if (isStripeRateLimited()) return true;
@@ -90,6 +90,9 @@ export function shouldUseSwapped(): boolean {
   if (isLatamUserCached()) return true;
   return false;
 }
+
+/** @deprecated use shouldUseMoonPay — "swapped" is not a valid Privy provider */
+export const shouldUseSwapped = shouldUseMoonPay;
 
 // Stripe Link rate-limit cache. When Privy's addFunds returns
 // "rate_limited" (Stripe SMS OTP throttled on the user's phone), we persist

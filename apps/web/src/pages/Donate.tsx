@@ -7,13 +7,13 @@ import {
 } from "@privy-io/react-auth";
 import { base } from "viem/chains";
 import { AlertTriangle, CheckCircle, ArrowLeft, Shield, Lock } from "lucide-react";
-import { shouldUseSwapped, markStripeRateLimited } from "@/lib/browserEnv";
+import { shouldUseMoonPay, markStripeRateLimited } from "@/lib/browserEnv";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const PRESET_AMOUNTS = [5, 10, 25, 50, 100] as const;
 
-// Meld/Swapped charges ~3.9% on LATAM credit cards. Gross up so the platform
+// MoonPay charges ~3.9% on LATAM credit cards. Gross up so the platform
 // receives the full amount after the fee (same logic as Checkout.tsx).
 const MELD_FEE_PCT = 0.039;
 
@@ -83,7 +83,7 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
   };
 
   const tryPay = useCallback(
-    async (provider: "stripe" | "swapped", gross: number) => {
+    async (provider: "stripe" | "moonpay", gross: number) => {
       return await depositFunds({
         destination: { wallet: config.receiverAddress as `0x${string}`, asset: "usdc", chain: "base" },
         fiat: {
@@ -106,11 +106,11 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
     const gross = grossPrice(amount);
 
     try {
-      const useSwapped = shouldUseSwapped();
+      const useMoonPay = shouldUseMoonPay();
       let result;
 
-      if (useSwapped) {
-        result = await tryPay("swapped", gross);
+      if (useMoonPay) {
+        result = await tryPay("moonpay", gross);
       } else {
         try {
           result = await tryPay("stripe", gross);
@@ -118,11 +118,11 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
           if (isUserCancel(stripeErr)) throw stripeErr;
           const msg = (stripeErr instanceof Error ? stripeErr.message : String(stripeErr)).toLowerCase();
           if (msg.includes("rate") || msg.includes("too many")) markStripeRateLimited();
-          result = await tryPay("swapped", gross);
+          result = await tryPay("moonpay", gross);
         }
       }
 
-      if (result.method === "fiat" && result.status === "confirmed") {
+      if (result.method === "fiat" && (result.status === "confirmed" || result.status === "submitted")) {
         // Verify with backend — fire and forget; success screen shows regardless
         try {
           const token = await getAccessToken();
