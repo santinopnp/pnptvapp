@@ -4123,6 +4123,14 @@ app.get('/api/webapp/auth/oidc/callback', oidcCallbackLimiter, asyncHandler(asyn
 
   logger.info('[OIDC] Session established', { userId: userRow.id, sub });
 
+  // Auto-claim any orphan checkout_payments that match this user's email
+  if (userRow.email) {
+    const { claimPendingCheckoutPayments } = require('../../services/privyCheckoutService');
+    claimPendingCheckoutPayments(userRow.id, userRow.email).catch(err =>
+      logger.warn('[OIDC] checkout claim failed', { err: err.message })
+    );
+  }
+
   } catch (err) {
     logger.error('[OIDC] Upsert/session step failed:', {
       message: err.message,
@@ -4372,6 +4380,14 @@ app.post('/api/webapp/auth/register', registerLimiter, asyncHandler(async (req, 
   await new Promise((resolve, reject) => {
     req.session.save((err) => (err ? reject(err) : resolve()));
   });
+
+  // Auto-claim any orphan checkout_payments that match this new user's email
+  if (userRow.email) {
+    const { claimPendingCheckoutPayments } = require('../../services/privyCheckoutService');
+    claimPendingCheckoutPayments(userRow.id, userRow.email).catch(err =>
+      logger.warn('[native_register] checkout claim failed', { err: err.message })
+    );
+  }
 
   return res.json({ success: true });
 }));
