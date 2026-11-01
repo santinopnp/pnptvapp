@@ -186,7 +186,7 @@ async function getProfileOg(userId) {
     const handle = user.username || user.first_name || 'member';
     const desc = user.bio
       ? user.bio.slice(0, 160) + (user.bio.length > 160 ? '...' : '')
-      : 'PNPtv! Clouds & Slam Network!';
+      : `Check out @${handle}'s profile on PNPtv! — The queer PNP community.`;
     const image = user.photo_file_id && (user.photo_file_id.startsWith('/') || user.photo_file_id.startsWith('http'))
       ? (user.photo_file_id.startsWith('http') ? user.photo_file_id : `${BASE_URL}${user.photo_file_id}`)
       : DEFAULT_IMAGE;
@@ -194,8 +194,11 @@ async function getProfileOg(userId) {
       title: `@${handle} — PNPtv! Clouds & Slam Network!`,
       description: desc,
       image,
+      imageWidth: 400,
+      imageHeight: 400,
       url: `${BASE_URL}/profile/${userId}`,
       type: 'profile',
+      twitterCard: 'summary',
     };
   } catch (err) {
     logger.warn('OG prerender: profile lookup failed', { userId, error: err.message });

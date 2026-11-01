@@ -3,13 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { sanitizeReturnTo } from "@/lib/auth";
 import { useAuth } from "@/hooks/useAuth";
 import { useI18n } from "@/lib/i18n";
-import { usePrivy, useWallets, useConnectWallet, useCreateWallet } from "@privy-io/react-auth";
 import {
   submitOnboardingStep,
   completeOnboarding,
   followUser,
   getSuggestedFollows,
-  dismissFoundersPopup,
   type OnboardingStepKey,
   type SuggestedFollow,
 } from "@/lib/api";
@@ -501,242 +499,6 @@ function StepValues({
   );
 }
 
-// ── Step 7: Wallet ────────────────────────────────────────────────────────────
-
-function StepCrypto({
-  onFinish,
-  state,
-}: {
-  onFinish: () => Promise<void>;
-  state: StepState;
-}) {
-  const t = useI18n();
-  const es = t.lang === "es";
-  const { ready, authenticated, login } = usePrivy();
-  const { createWallet } = useCreateWallet();
-  const { wallets } = useWallets();
-  const [connectError, setConnectError] = useState<string | null>(null);
-  // Callbacks so we can dismiss the spinner on cancel + show a real error if
-  // WalletConnect handshake fails (was silently hanging the "Creating…" UI).
-  const { connectWallet } = useConnectWallet({
-    onSuccess: () => { setConnectError(null); setConnecting(false); },
-    onError: (err) => {
-      setConnecting(false);
-      const msg = typeof err === "string" ? err : String(err);
-      if (/exited|closed|cancel|reject/i.test(msg)) return;
-      setConnectError(es
-        ? "No pudimos conectar tu wallet. Intenta de nuevo."
-        : "We couldn't connect your wallet. Please try again.");
-    },
-  });
-  const embeddedWallet = wallets.find((w) => w.walletClientType === "privy") || wallets[0] || null;
-  const walletReady = authenticated && !!embeddedWallet;
-  const [connecting, setConnecting] = useState(false);
-
-  // Privy identity → pnptv user row sync now runs globally from
-  // <PrivyIdentitySync /> in App.tsx so ANY Privy entry point (this step, the
-  // wallet FAB, BuyTokensModal, PayInWalletChips) backfills privy_id +
-  // wallet_address, not just Step 7. Local effect removed.
-  useEffect(() => {
-    if (walletReady) setConnecting(false);
-  }, [walletReady]);
-
-  // When the user wasn't authenticated and clicked "Create my wallet", we call
-  // login() first (createOnLogin is "off" so login alone doesn't create a wallet).
-  // Watch for authenticated transitioning false→true while connecting is still
-  // true — that means login() just completed and we should immediately chain
-  // createWallet() so the user never has to click twice.
-  const prevAuthRef = useRef(false);
-  useEffect(() => {
-    const wasAuth = prevAuthRef.current;
-    prevAuthRef.current = authenticated;
-    if (connecting && !wasAuth && authenticated) {
-      createWallet().catch((err: unknown) => {
-        setConnecting(false);
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!/cancel|exit|closed/i.test(msg)) {
-          setConnectError(es ? "No pudimos crear tu billetera. Intenta de nuevo." : "Could not create wallet. Please try again.");
-        }
-      });
-    }
-  }, [authenticated, connecting, createWallet, es]);
-
-  // "Create my wallet" path:
-  // If already authenticated with Privy → createWallet() directly.
-  // If not → login() first; the effect above auto-chains createWallet() once
-  //   authenticated transitions to true.
-  const handleCreateWallet = useCallback(async () => {
-    setConnectError(null);
-    setConnecting(true);
-    try {
-      if (authenticated) {
-        await createWallet();
-      } else {
-        login();
-      }
-    } catch (err: unknown) {
-      setConnecting(false);
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!/cancel|exit|closed/i.test(msg)) {
-        setConnectError(es ? "No pudimos crear tu billetera. Intenta de nuevo." : "Could not create wallet. Please try again.");
-      }
-    }
-  }, [authenticated, createWallet, login, es]);
-
-  // "I already use crypto" path — connect existing external wallet (MetaMask, Coinbase, …)
-  const handleConnectExternal = useCallback(() => {
-    setConnectError(null);
-    setConnecting(true);
-    connectWallet();
-  }, [connectWallet]);
-
-  const handleCancel = useCallback(() => {
-    setConnecting(false);
-  }, []);
-
-  return (
-    <StepWrapper
-      title={es ? "Tu billetera digital" : "Your digital wallet"}
-      subtitle={es
-        ? "PNPtv! incluye una billetera integrada — funciona como cuenta prepagada. Sin banco, sin tarjeta de crédito."
-        : "PNPtv! includes a built-in wallet — think of it as a prepaid account. No bank, no credit card needed."
-      }
-    >
-      {walletReady ? (
-        /* ── Success ── */
-        <div className="rounded-xl border border-green-500/30 p-4 space-y-2" style={{ background: "rgba(34,197,94,0.06)" }}>
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0" style={{ background: "rgba(34,197,94,0.15)" }}>
-              <svg className="w-4 h-4 text-green-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-              </svg>
-            </div>
-            <p className="text-sm font-bold text-green-300">{es ? "¡Billetera lista!" : "Wallet ready!"}</p>
-          </div>
-          <p
-            className="text-xs font-mono text-pnp-textSecondary pl-11 break-all"
-            aria-label={es ? `Dirección de tu billetera: ${embeddedWallet.address}` : `Your wallet address: ${embeddedWallet.address}`}
-          >
-            {embeddedWallet.address}
-          </p>
-          <p className="text-xs text-pnp-textSecondary pl-11 leading-relaxed">
-            {es
-              ? "Cárgala con USDC (= dólares en Base) o compra Ru$h directamente con tarjeta desde la app."
-              : "Top it up with USDC (= dollars on Base) or buy Ru$h with a card directly inside the app."
-            }
-          </p>
-        </div>
-      ) : connecting ? (
-        /* ── Connecting spinner ── */
-        <div className="flex flex-col items-center gap-3 py-8">
-          <div className="w-10 h-10 rounded-full border-2 border-white/10 border-t-[#D4007A] animate-spin" />
-          <p className="text-sm font-semibold text-pnp-textPrimary text-center">
-            {es ? "Creando tu billetera…" : "Creating your wallet…"}
-          </p>
-          <p className="text-xs text-pnp-textSecondary text-center max-w-[220px] leading-relaxed">
-            {es
-              ? "Puede tardar hasta 60 segundos la primera vez. No cierres esta pantalla."
-              : "This can take up to 60 seconds the first time. Don't close this screen."
-            }
-          </p>
-          <button
-            type="button"
-            onClick={handleCancel}
-            className="mt-3 min-h-[44px] px-4 rounded-lg text-sm font-semibold text-pnp-textPrimary underline hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background"
-          >
-            {es ? "Cancelar" : "Cancel"}
-          </button>
-        </div>
-      ) : (
-        /* ── Choice ── */
-        <div className="space-y-3">
-          {/* Path B — Create (recommended) */}
-          <button
-            type="button"
-            onClick={handleCreateWallet}
-            disabled={!ready}
-            className="w-full flex items-center gap-4 p-4 rounded-xl border text-left transition-all active:scale-[0.98] disabled:opacity-40 hover:brightness-110"
-            style={{ borderColor: "rgba(212,0,122,0.4)", background: "rgba(212,0,122,0.08)" }}
-          >
-            <span className="text-2xl flex-shrink-0" aria-hidden="true">✨</span>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-bold text-pnp-textPrimary">
-                {es ? "Crear mi billetera" : "Create my wallet"}
-              </p>
-              <p className="text-xs text-pnp-textSecondary mt-0.5">
-                {es ? "Gratis. Entra con Telegram o X." : "Free. Sign in with Telegram or X."}
-              </p>
-            </div>
-            <span className="text-[9px] font-bold px-2 py-1 rounded-full text-white flex-shrink-0" style={{ background: "linear-gradient(90deg,#D4007A,#E69138)" }}>
-              {es ? "RECOMENDADO" : "RECOMMENDED"}
-            </span>
-          </button>
-
-          {/* Path A — Already have wallet */}
-          <button
-            type="button"
-            onClick={handleConnectExternal}
-            disabled={!ready}
-            className="w-full flex items-center gap-4 p-4 rounded-xl border border-white/10 bg-pnp-surface text-left transition-all active:scale-[0.98] disabled:opacity-40 hover:border-white/20"
-          >
-            <span className="text-2xl flex-shrink-0" aria-hidden="true">🔗</span>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-bold text-pnp-textPrimary">
-                {es ? "Ya tengo una wallet" : "I already use crypto"}
-              </p>
-              <p className="text-xs text-pnp-textSecondary mt-0.5">
-                {es ? "Conecta MetaMask, Coinbase u otra wallet." : "Connect MetaMask, Coinbase, or any wallet."}
-              </p>
-            </div>
-          </button>
-
-          {connectError && (
-            <div className="text-[11px] leading-snug text-red-300 bg-red-500/10 border border-red-500/30 rounded-md px-3 py-2">
-              {connectError}
-            </div>
-          )}
-
-          {/* Security note */}
-          <div className="flex items-start gap-3 p-3 rounded-xl bg-pnp-surface/50 border border-pnp-border/50">
-            <span className="text-base flex-shrink-0 mt-0.5" aria-hidden="true">🔐</span>
-            <p className="text-[11px] text-pnp-textSecondary leading-relaxed">
-              {es
-                ? "Tu billetera solo te pertenece a ti. PNPtv! nunca tiene acceso a tus fondos — solo vemos las transacciones que tú firmas."
-                : "Your wallet belongs only to you. PNPtv! never has access to your funds — we only see transactions you sign."
-              }
-            </p>
-          </div>
-        </div>
-      )}
-
-      {state.error && <p role="alert" className="text-sm text-pnp-error">{state.error}</p>}
-
-      <button
-        type="button"
-        onClick={onFinish}
-        disabled={state.isSubmitting || connecting}
-        className="w-full min-h-[44px] rounded-xl font-semibold text-white transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background"
-        style={{ background: "linear-gradient(135deg,#D4007A,#E69138)" }}
-      >
-        {state.isSubmitting
-          ? (es ? "Configurando tu cuenta…" : "Setting up your account…")
-          : walletReady
-          ? (es ? "Continuar →" : "Continue →")
-          : (es ? "Saltar por ahora →" : "Skip for now →")}
-      </button>
-
-      {!walletReady && !connecting && (
-        <p className="text-center text-[11px] text-pnp-textSecondary/50">
-          {es
-            ? "Puedes configurar tu billetera después desde la app."
-            : "You can set up your wallet later from inside the app."
-          }
-        </p>
-      )}
-    </StepWrapper>
-  );
-}
-
 // ── Step 8: Follow Suggestions ────────────────────────────────────────────────
 
 function StepFollowSuggestions({ onContinue }: { onContinue: () => void }) {
@@ -918,207 +680,19 @@ function StepFollowSuggestions({ onContinue }: { onContinue: () => void }) {
   );
 }
 
-// ── Founders Upsell Screen ────────────────────────────────────────────────────
-
-function FoundersUpsellScreen({
-  foundersOfferExpiresAt,
-  onSkip,
-  onSuccess,
-}: {
-  foundersOfferExpiresAt: string | null;
-  onSkip: () => void;
-  onSuccess: () => void;
-}) {
-  const t = useI18n();
-  const es = t.lang === "es";
-  const [secsLeft, setSecsLeft] = useState(0);
-
-  useEffect(() => {
-    const exp = foundersOfferExpiresAt;
-    if (!exp) return;
-    const update = () =>
-      setSecsLeft(Math.max(0, Math.floor((new Date(exp).getTime() - Date.now()) / 1000)));
-    update();
-    const id = setInterval(update, 1000);
-    return () => clearInterval(id);
-  }, [foundersOfferExpiresAt]);
-
-  const h = Math.floor(secsLeft / 3600);
-  const m = Math.floor((secsLeft % 3600) / 60);
-  const s = secsLeft % 60;
-  const countdown = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-
-  const perks = es
-    ? [
-        "Acceso de por vida a PNPtv! — sin pagos futuros",
-        "18 meses de contenido exclusivo del Canal PRIME",
-        "Tu nombre en los créditos de fundadores",
-        "Apoyas a la primera plataforma queer PNP-aware del mundo",
-      ]
-    : [
-        "Lifetime access to PNPtv! — no future payments ever",
-        "18 months of PRIME channel exclusive content",
-        "Your name in the founders credits",
-        "Support the world's first queer PNP-aware platform",
-      ];
-
-  return (
-    <div
-      className="min-h-dvh flex flex-col"
-      style={{ background: "linear-gradient(160deg, #080008 0%, #14001e 50%, #080008 100%)" }}
-    >
-      {/* Header */}
-      <div className="px-4 pt-6 pb-2 flex items-center justify-between max-w-lg mx-auto w-full">
-        <span
-          className="text-base font-bold tracking-tight"
-          style={{
-            background: "linear-gradient(90deg,#D4007A,#E69138)",
-            WebkitBackgroundClip: "text",
-            WebkitTextFillColor: "transparent",
-          }}
-        >
-          PNPtv!
-        </span>
-        {secsLeft > 0 && (
-          <div
-            className="flex items-center gap-1.5 text-xs font-mono rounded-full px-3 py-1"
-            style={{
-              background: "rgba(255,183,0,0.10)",
-              border: "1px solid rgba(255,183,0,0.35)",
-              color: "rgba(255,183,0,0.90)",
-            }}
-          >
-            <span>⏱</span>
-            <span>{countdown}</span>
-          </div>
-        )}
-      </div>
-
-      {/* Body */}
-      <div className="flex-1 flex flex-col px-4 pt-3 pb-8 max-w-lg mx-auto w-full overflow-y-auto">
-        {/* Badge */}
-        <div
-          className="self-start px-3 py-1 rounded-full text-[11px] font-black tracking-widest mb-5"
-          style={{
-            background: "linear-gradient(90deg,rgba(212,0,122,0.18),rgba(230,145,56,0.18))",
-            border: "1px solid rgba(212,0,122,0.40)",
-            color: "#D4007A",
-          }}
-        >
-          {es ? "✦ OFERTA DE FUNDADORES" : "✦ FOUNDERS OFFER"}
-        </div>
-
-        {/* Hero headline */}
-        <h1 className="text-[2rem] font-black text-white leading-tight mb-3">
-          {es ? (
-            <>
-              Tu acceso{" "}
-              <span style={{ color: "#D4007A" }}>de por vida</span>.
-              <br />
-              Una sola vez.
-            </>
-          ) : (
-            <>
-              Your{" "}
-              <span style={{ color: "#D4007A" }}>lifetime</span>{" "}
-              access.
-              <br />
-              One shot.
-            </>
-          )}
-        </h1>
-
-        <p className="text-pnp-textSecondary text-sm leading-relaxed mb-6">
-          {es
-            ? "Eres uno de los primeros. Esta oferta existe porque creemos en construir juntos — para siempre."
-            : "You're among the first. This offer exists because we believe in building together — forever."}
-        </p>
-
-        {/* Price card */}
-        <div
-          className="rounded-2xl p-4 mb-4"
-          style={{
-            background: "rgba(212,0,122,0.08)",
-            border: "1px solid rgba(212,0,122,0.28)",
-          }}
-        >
-          <div className="flex items-end justify-between mb-1">
-            <div>
-              <span className="text-3xl font-black text-white">$99.99</span>
-              <span className="ml-2 text-xs text-pnp-textSecondary">
-                {es ? "pago único" : "one-time"}
-              </span>
-            </div>
-            <span
-              className="text-[10px] font-black px-2 py-1 rounded-full"
-              style={{
-                background: "linear-gradient(90deg,#D4007A,#E69138)",
-                color: "#fff",
-              }}
-            >
-              {es ? "FUNDADORES" : "FOUNDERS"}
-            </span>
-          </div>
-          <p className="text-xs text-pnp-textSecondary/60">
-            {es ? "vs $9.99/mes para siempre" : "vs $9.99/mo forever"}
-          </p>
-        </div>
-
-        {/* Perks */}
-        <div className="space-y-2.5 mb-7">
-          {perks.map((p, i) => (
-            <div key={i} className="flex items-start gap-3">
-              <span className="text-sm flex-shrink-0 mt-0.5" style={{ color: "#D4007A" }}>
-                ✦
-              </span>
-              <span className="text-sm text-pnp-textSecondary leading-relaxed">{p}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Payment CTAs */}
-        <div className="space-y-3 mb-4">
-          <button
-            type="button"
-            onClick={() => { window.location.href = "/checkout?plan=lifetime-pass"; }}
-            className="w-full py-4 rounded-2xl font-bold text-sm text-white transition-all active:scale-[0.98]"
-            style={{ background: "linear-gradient(135deg, #D4007A, #9B00B0)", boxShadow: "0 4px 20px rgba(212,0,122,0.4)", minHeight: 52 }}
-          >
-            Pay with card
-          </button>
-        </div>
-
-        {/* Skip */}
-        <button
-          type="button"
-          onClick={onSkip}
-          className="w-full py-3 text-sm text-pnp-textSecondary/60 hover:text-pnp-textSecondary transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/20 rounded"
-        >
-          {es ? "No, gracias — saltar esta oferta →" : "No thanks — skip this offer →"}
-        </button>
-      </div>
-
-    </div>
-  );
-}
-
 // ── Ordered step list ─────────────────────────────────────────────────────────
 
-const STEPS: StepId[] = ["tiers", "age", "terms", "privacy", "rules", "values", "crypto"];
+const STEPS: StepId[] = ["tiers", "age", "terms", "privacy", "rules", "values"];
 
 // ── Main Wizard ───────────────────────────────────────────────────────────────
 
 export default function Onboarding() {
   const navigate = useNavigate();
-  const { isAuthenticated, isLoading, refreshUser, user } = useAuth();
+  const { isAuthenticated, isLoading, refreshUser } = useAuth();
   const o = useI18n().onboarding;
-  // Stable ref for post-signup intent — consumed once on first FoundersUpsell render,
-  // immune to re-render churn from the countdown timer inside FoundersUpsellScreen.
-  const postSignupDestRef = useRef<string | null>(null);
 
   // Persist stepIndex to sessionStorage so a re-mount (Privy popup close, HMR,
   // OAuth callback bounce, etc.) doesn't reset the wizard to step 0.
-  const [showFoundersUpsell, setShowFoundersUpsell] = useState(false);
   const [stepIndex, setStepIndex] = useState(() => {
     try {
       const raw = sessionStorage.getItem("pnptv:onboarding:stepIndex");
@@ -1218,11 +792,6 @@ export default function Onboarding() {
 
   const handleValues = useCallback(async () => {
     const ok = await submit("values");
-    if (ok) goNext();
-  }, [submit, goNext]);
-
-  const handleCrypto = useCallback(async () => {
-    const ok = await submit("crypto");
     if (!ok) return;
     setSubmitting(true);
     setError(null);
@@ -1238,6 +807,7 @@ export default function Onboarding() {
     }
   }, [submit, refreshUser]);
 
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center min-h-dvh bg-pnp-background">
@@ -1247,35 +817,6 @@ export default function Onboarding() {
   }
 
   if (!isAuthenticated) return null;
-
-  // Founders upsell shown after follow step
-  if (showFoundersUpsell) {
-    const defaultDest = "/c/santinofurioso?action=subscribe&onboarding=1";
-    // Populate the ref exactly once — immune to re-renders from countdown ticks
-    if (postSignupDestRef.current === null) {
-      try {
-        const raw = sessionStorage.getItem("pnptv:postSignupIntent");
-        if (raw) sessionStorage.removeItem("pnptv:postSignupIntent");
-        postSignupDestRef.current = (raw ? sanitizeReturnTo(raw) : null) ?? defaultDest;
-      } catch {
-        postSignupDestRef.current = defaultDest;
-      }
-    }
-    const dest = postSignupDestRef.current;
-    return (
-      <FoundersUpsellScreen
-        foundersOfferExpiresAt={user?.foundersOfferExpiresAt ?? null}
-        onSkip={() => {
-          dismissFoundersPopup().catch(() => {});
-          navigate(dest, { replace: true });
-        }}
-        onSuccess={() => {
-          refreshUser().catch(() => {});
-          navigate(dest, { replace: true });
-        }}
-      />
-    );
-  }
 
   // Follow suggestions step shown after wizard completes
   if (showFollowStep) {
@@ -1300,9 +841,12 @@ export default function Onboarding() {
             <div className="animate-fade-in-up flex-1 flex flex-col overflow-hidden">
               <StepFollowSuggestions
                 onContinue={() => {
-                  refreshUser()
-                    .catch(() => {})
-                    .finally(() => setShowFoundersUpsell(true));
+                  let dest = "/c/santinofurioso?action=subscribe&onboarding=1";
+                  try {
+                    const raw = sessionStorage.getItem("pnptv:postSignupIntent");
+                    if (raw) { sessionStorage.removeItem("pnptv:postSignupIntent"); dest = sanitizeReturnTo(raw) ?? dest; }
+                  } catch {}
+                  refreshUser().catch(() => {}).finally(() => navigate(dest, { replace: true }));
                 }}
               />
             </div>
@@ -1375,9 +919,6 @@ export default function Onboarding() {
             )}
             {currentStep === "values" && (
               <StepValues onNext={handleValues} state={stepState} />
-            )}
-            {currentStep === "crypto" && (
-              <StepCrypto onFinish={handleCrypto} state={stepState} />
             )}
           </div>
         </div>

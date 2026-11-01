@@ -9398,23 +9398,9 @@ app.get('/api/webapp/stats/online', asyncHandler(async (req, res) => {
   return res.json(payload);
 }));
 
-app.post('/api/webapp/claim-trial', requireSessionAuth, asyncHandler(async (req, res) => {
-  const userId = req.session.user.id;
-  const { rows } = await query(
-    `SELECT 1 FROM user_entitlements WHERE user_id = $1 AND source_plan_id = 'prime-trial-3d' LIMIT 1`,
-    [userId]
-  );
-  if (rows.length > 0) return res.json({ success: false, alreadyUsed: true });
-
-  await EntitlementAccessService.grantTrialPrime(userId);
-
-  try {
-    const io = require('../../services/socketSingleton').get();
-    if (io) io.to(`user:${userId}`).emit('user:entitlement-change', {});
-  } catch (_) {}
-
-  return res.json({ success: true });
-}));
+app.post('/api/webapp/claim-trial', requireSessionAuth, (_req, res) => {
+  res.status(410).json({ success: false, message: 'Free trials are no longer available.' });
+});
 
 app.post('/api/webapp/subscribe-visit', requireSessionAuth, asyncHandler(async (req, res) => {
   if (req.session?.user?.tier === 'prime') return res.json({ ok: true });

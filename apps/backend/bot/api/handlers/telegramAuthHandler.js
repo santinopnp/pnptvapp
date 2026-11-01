@@ -444,11 +444,6 @@ const handleTelegramAuth = async (req, res) => {
       // 3. Default follows (idempotent)
       enforceDefaultFollows(user.id).catch(() => {});
 
-      // 4. Founders funnel — only for brand-new accounts
-      if (isNewUser) {
-        const { grantFoundersFunnel } = require('../../../services/foundersFunnelService');
-        grantFoundersFunnel(user.id).catch(() => {});
-      }
     });
 
     // Return success with full user data matching auth-status format
