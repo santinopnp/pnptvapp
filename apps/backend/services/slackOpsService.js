@@ -123,6 +123,43 @@ async function notifyPaymentSuccess(opts) {
 }
 
 /**
+ * Posts a pending payment alert (card accepted, awaiting on-chain confirm).
+ * @param {object} opts
+ * @param {string} [opts.orderId]
+ * @param {string} [opts.userId]
+ * @param {number} [opts.amount]
+ * @param {string} [opts.currency]
+ * @param {string} [opts.plan]
+ * @param {string} [opts.provider]
+ */
+async function notifyPaymentPending(opts) {
+  const channel = _paymentsChannel();
+  if (!_tok() || !channel) return;
+  try {
+    const { orderId, userId, amount = 0, currency = 'USD', plan = 'unknown', provider = 'Fiat on-ramp' } = opts || {};
+    const text = `⏳ Payment pending: ${currency} ${amount} for ${plan}`;
+    const blocks = [
+      { type: 'header', text: { type: 'plain_text', text: ':hourglass: Payment Pending (on-chain confirm)', emoji: true } },
+      {
+        type: 'section',
+        fields: [
+          { type: 'mrkdwn', text: `*Amount:*\n${currency} ${amount}` },
+          { type: 'mrkdwn', text: `*Plan:*\n${plan}` },
+          { type: 'mrkdwn', text: `*User:*\n${userId || 'N/A'}` },
+          { type: 'mrkdwn', text: `*Order ID:*\n\`${orderId || 'N/A'}\`` },
+          { type: 'mrkdwn', text: `*Provider:*\n${provider}` },
+          { type: 'mrkdwn', text: `*Status:*\nCard accepted, waiting for USDC on Base (up to ~5 min)` },
+        ],
+      },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `<!date^${Math.floor(Date.now() / 1000)}^{date_short_pretty} at {time}|${_nowTs()} ET>` }] },
+    ];
+    await _post(channel, text, blocks);
+  } catch (e) {
+    logger.warn('[slackOps] notifyPaymentPending error', { error: e.message });
+  }
+}
+
+/**
  * Posts a payment failure alert to #ops-payments.
  * @param {object} opts
  * @param {string} [opts.orderId]
@@ -993,6 +1030,7 @@ async function notifyAdsHealthFail(opts) {
 module.exports = {
   // Queued wrappers (used by callers)
   notifyPaymentSuccess: _wrap('notifyPaymentSuccess', notifyPaymentSuccess),
+  notifyPaymentPending: _wrap('notifyPaymentPending', notifyPaymentPending),
   notifyPaymentFailed: _wrap('notifyPaymentFailed', notifyPaymentFailed),
   notifyLargeRefund: _wrap('notifyLargeRefund', notifyLargeRefund),
   notifyTipPayout: _wrap('notifyTipPayout', notifyTipPayout),

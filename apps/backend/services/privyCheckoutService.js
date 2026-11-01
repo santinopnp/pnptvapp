@@ -188,13 +188,14 @@ async function _fetchUsdcTransfer(txHash) {
  * If the table doesn't exist yet, creation is guarded by a migration — this
  * function will throw and let the caller surface a 500, which is appropriate.
  */
-async function _recordPayment({ txHash, planId, pnptvUserId, privyUserId, amountUsd, recipientAddress, buyerEmail }) {
+async function _recordPayment({ txHash, planId, pnptvUserId, privyUserId, amountUsd, recipientAddress, buyerEmail, status }) {
   const email = buyerEmail && /.+@.+\..+/.test(buyerEmail) ? buyerEmail.toLowerCase().trim() : null;
+  const paymentStatus = status || 'confirmed';
   await query(
     `INSERT INTO checkout_payments
        (tx_hash, plan_id, pnptv_user_id, privy_user_id, amount_usd,
         recipient_address, chain, token, status, created_at, buyer_email)
-     VALUES ($1, $2, $3, $4, $5, $6, 'base', 'USDC', 'confirmed', NOW(), $7)`,
+     VALUES ($1, $2, $3, $4, $5, $6, 'base', 'USDC', $8, NOW(), $7)`,
     [
       txHash,
       planId,
@@ -203,8 +204,102 @@ async function _recordPayment({ txHash, planId, pnptvUserId, privyUserId, amount
       amountUsd,
       recipientAddress,
       email,
+      paymentStatus,
     ]
   );
+}
+
+/**
+ * Post-confirmation side-effects: Zoho revenue log, on-chain split, Slack notify.
+ * Called both from verifyCheckoutPayment when a payment is confirmed, and from
+ * paymentReconciliationService when a pending payment is promoted to confirmed.
+ * All work is fire-and-forget — never blocks the caller.
+ */
+function finalizeConfirmedPayment({
+  checkoutPaymentId, txHashForRecord, plan, planId,
+  pnptvUserId, privyUserId, email, receivedUsd, isOnramp,
+}) {
+  // Zoho revenue log + CRM sync.
+  setImmediate(async () => {
+    try {
+      const zohoBooks = require('./zohoBooksService');
+      if (zohoBooks.isConfigured() && receivedUsd > 0) {
+        await zohoBooks.logRevenue({
+          buyerUserId: pnptvUserId ? String(pnptvUserId) : null,
+          buyerEmail: null,
+          buyerName: null,
+          buyerUsername: null,
+          sku: `PRIME (checkout) — ${planId}`,
+          priceCents: Math.round(receivedUsd * 100),
+          provider: isOnramp ? 'privy_checkout_onramp' : 'privy_checkout_usdc',
+          reference: `checkout_payment:${checkoutPaymentId || txHashForRecord}`,
+          notes: `privyUser=${privyUserId || 'unknown'}; mode=${isOnramp ? 'onramp' : 'onchain'}`,
+        });
+      }
+    } catch (err) {
+      logger.warn('[privyCheckout] zohoBooksService.logRevenue failed', { txHash: txHashForRecord, err: err.message });
+    }
+    if (pnptvUserId) {
+      try {
+        const zohoSync = require('./zohoSyncService');
+        await zohoSync.syncOneUser(pnptvUserId);
+      } catch (err) {
+        logger.warn('[privyCheckout] zohoSyncService.syncOneUser failed', { pnptvUserId, err: err.message });
+      }
+    }
+  });
+
+  // On-chain split for onramp payments (on-chain BYOUSDC skips — Privy policy
+  // handles the split server-side via the user's wallet signing).
+  if (isOnramp) {
+    setImmediate(async () => {
+      if (process.env.PRIME_SPLIT_DISABLED === 'true') {
+        logger.info('[privyCheckout] split skipped — PRIME_SPLIT_DISABLED', { checkoutPaymentId, amountUsd: receivedUsd });
+      } else {
+        try {
+          const result = await executeSplit(receivedUsd);
+          logger.info('[privyCheckout] split executed', { checkoutPaymentId, amountUsd: receivedUsd, result });
+        } catch (err) {
+          logger.error('[privyCheckout] split failed — manual settle required', {
+            checkoutPaymentId, amountUsd: receivedUsd, err: err.message,
+          });
+        }
+      }
+      await new Promise(r => setTimeout(r, 15_000));
+      await _triggerEarnDeposits(receivedUsd).catch(err =>
+        logger.warn('[privyCheckout] earn deposit error', { err: err.message })
+      );
+    });
+  }
+
+  // Slack payment success notification.
+  setImmediate(async () => {
+    try {
+      const slackOps = require('./slackOpsService');
+      let username = null;
+      if (pnptvUserId) {
+        try {
+          const { rows: uRows } = await query(
+            'SELECT username FROM users WHERE id = $1 LIMIT 1',
+            [String(pnptvUserId)]
+          );
+          username = uRows[0]?.username || null;
+        } catch (_) {}
+      }
+      await slackOps.notifyPaymentSuccess({
+        orderId: checkoutPaymentId ? `PNP-${checkoutPaymentId}` : undefined,
+        userId: pnptvUserId ? String(pnptvUserId) : (email || privyUserId || undefined),
+        username,
+        amount: receivedUsd,
+        currency: 'USD',
+        plan: plan.display_name || plan.name || planId,
+        txId: txHashForRecord,
+        provider: isOnramp ? 'Fiat on-ramp (Privy)' : 'Crypto USDC',
+      });
+    } catch (err) {
+      logger.warn('[privyCheckout] slack payment notify failed', { err: err.message });
+    }
+  });
 }
 
 /**
@@ -479,6 +574,12 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
   }
 
   // ── Record payment ────────────────────────────────────────────────────────
+  // On-chain payments are 'confirmed' (we verified the tx receipt).
+  // On-ramp payments are 'pending' — Privy's `submitted` status only means the
+  // card was accepted; actual USDC delivery is async. The reconciliation worker
+  // (paymentReconciliationService) matches on-chain inflows and promotes to
+  // 'confirmed', granting entitlements only after real delivery.
+  const paymentStatus = isOnramp ? 'pending' : 'confirmed';
   let checkoutPaymentId = null;
   try {
     await _recordPayment({
@@ -489,6 +590,7 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
       amountUsd: receivedUsd,
       recipientAddress: recipient,
       buyerEmail: email || null,
+      status: paymentStatus,
     });
     const { rows: newRows } = await query(
       `SELECT id FROM checkout_payments WHERE tx_hash = $1 LIMIT 1`,
@@ -505,10 +607,13 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
     throw err;
   }
 
-  // ── Grant entitlements (only when pnptvUserId is known) ───────────────────
+  // ── Grant entitlements (only for confirmed on-chain payments) ─────────────
+  // Onramp payments are provisional until the reconciliation worker confirms
+  // the actual USDC inflow — we return ok=true with pending=true so the
+  // frontend can show "processing" state.
   let entitlementIds = [];
   let wasAlreadyActive = false;
-  if (pnptvUserId) {
+  if (pnptvUserId && !isOnramp) {
     const grantResult = await _grantEntitlements({
       pnptvUserId,
       plan,
@@ -589,97 +694,50 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
     });
   }
 
-  // Fire-and-forget Zoho revenue log + CRM sync — never blocks fulfillment.
-  setImmediate(async () => {
-    try {
-      const zohoBooks = require('./zohoBooksService');
-      if (zohoBooks.isConfigured() && receivedUsd > 0) {
-        await zohoBooks.logRevenue({
-          buyerUserId: pnptvUserId ? String(pnptvUserId) : null,
-          buyerEmail: null,
-          buyerName: null,
-          buyerUsername: null,
-          sku: `PRIME (checkout) — ${planId}`,
-          priceCents: Math.round(receivedUsd * 100),
-          provider: isOnramp ? 'privy_checkout_onramp' : 'privy_checkout_usdc',
-          reference: `checkout_payment:${checkoutPaymentId || txHashForRecord}`,
-          notes: `privyUser=${privyUserId || 'unknown'}; mode=${isOnramp ? 'onramp' : 'onchain'}`,
-        });
-      }
-    } catch (err) {
-      logger.warn('[privyCheckout] zohoBooksService.logRevenue failed', { txHash: txHashForRecord, err: err.message });
-    }
-    if (pnptvUserId) {
-      try {
-        const zohoSync = require('./zohoSyncService');
-        await zohoSync.syncOneUser(pnptvUserId);
-      } catch (err) {
-        logger.warn('[privyCheckout] zohoSyncService.syncOneUser failed', { pnptvUserId, err: err.message });
-      }
-    }
-  });
-
-  // Fire-and-forget on-chain split + earn deposits.
-  // On-chain BYOUSDC payments skip this — the user sent directly and
-  // Privy's spending policy handles the split server-side.
-  if (isOnramp) {
+  // ── Post-confirmation side-effects (Zoho, split, Slack) ───────────────────
+  // Only fire for confirmed payments. Pending onramp payments defer these
+  // until the reconciliation worker promotes them to confirmed, at which
+  // point finalizeConfirmedPayment() runs the same side-effects.
+  if (paymentStatus === 'confirmed') {
+    finalizeConfirmedPayment({
+      checkoutPaymentId,
+      txHashForRecord,
+      plan,
+      planId,
+      pnptvUserId,
+      privyUserId,
+      email,
+      receivedUsd,
+      isOnramp,
+    });
+  } else {
+    // Pending onramp: fire a Slack "pending" alert so Santino sees it.
     setImmediate(async () => {
-      if (process.env.PRIME_SPLIT_DISABLED === 'true') {
-        logger.info('[privyCheckout] split skipped — PRIME_SPLIT_DISABLED', { checkoutPaymentId, amountUsd: receivedUsd });
-      } else {
       try {
-        const result = await executeSplit(receivedUsd);
-        logger.info('[privyCheckout] split executed', {
-          checkoutPaymentId, amountUsd: receivedUsd, result,
-        });
+        const slackOps = require('./slackOpsService');
+        if (slackOps.notifyPaymentPending) {
+          await slackOps.notifyPaymentPending({
+            orderId: checkoutPaymentId ? `PNP-${checkoutPaymentId}` : undefined,
+            userId: pnptvUserId ? String(pnptvUserId) : (email || privyUserId || undefined),
+            amount: receivedUsd,
+            currency: 'USD',
+            plan: plan.display_name || plan.name || planId,
+            provider: 'Fiat on-ramp (Privy)',
+          });
+        }
       } catch (err) {
-        logger.error('[privyCheckout] split failed — manual settle required', {
-          checkoutPaymentId, amountUsd: receivedUsd, err: err.message,
-        });
+        logger.warn('[privyCheckout] slack pending notify failed', { err: err.message });
       }
-      }
-
-      // Earn deposits: wait 15 s for Base txs to confirm, then deposit
-      // treasury (20%) and reinversion (10%) shares into the yield vault.
-      // Silently skipped if PRIVY_EARN_VAULT_ID is not set.
-      await new Promise(r => setTimeout(r, 15_000));
-      await _triggerEarnDeposits(receivedUsd).catch(err =>
-        logger.warn('[privyCheckout] earn deposit error', { err: err.message })
-      );
     });
   }
 
-  // Fire-and-forget Slack payment notification — never blocks fulfillment.
-  setImmediate(async () => {
-    try {
-      const slackOps = require('./slackOpsService');
-      // Fetch username for nicer display if we have a pnptvUserId.
-      let username = null;
-      if (pnptvUserId) {
-        try {
-          const { rows: uRows } = await query(
-            'SELECT username FROM users WHERE id = $1 LIMIT 1',
-            [String(pnptvUserId)]
-          );
-          username = uRows[0]?.username || null;
-        } catch (_) {}
-      }
-      await slackOps.notifyPaymentSuccess({
-        orderId: checkoutPaymentId ? `PNP-${checkoutPaymentId}` : undefined,
-        userId: pnptvUserId ? String(pnptvUserId) : (email || privyUserId || undefined),
-        username,
-        amount: receivedUsd,
-        currency: 'USD',
-        plan: plan.display_name || plan.name || planId,
-        txId: txHashForRecord,
-        provider: isOnramp ? 'Fiat on-ramp (Privy)' : 'Crypto USDC',
-      });
-    } catch (err) {
-      logger.warn('[privyCheckout] slack payment notify failed', { err: err.message });
-    }
-  });
-
-  return { ok: true, entitlementIds, checkoutPaymentId, wasAlreadyActive };
+  return {
+    ok: true,
+    entitlementIds,
+    checkoutPaymentId,
+    wasAlreadyActive,
+    pending: paymentStatus === 'pending',
+  };
 }
 
 // ── Split executor ───────────────────────────────────────────────────────────
@@ -1195,4 +1253,7 @@ module.exports = {
   claimPendingCheckoutPayments,
   executeSplit,
   sendTreasuryUsdcTransfer,
+  finalizeConfirmedPayment,
+  _grantEntitlements,
+  _invalidateUserCache,
 };

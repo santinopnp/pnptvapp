@@ -24709,6 +24709,7 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
     ok: true,
     alreadyConfirmed:  result.alreadyConfirmed || false,
     wasAlreadyActive:  result.wasAlreadyActive || false,
+    pending:           result.pending || false,
     checkoutPaymentId: result.checkoutPaymentId || null,
     entitlementIds:    result.entitlementIds || [],
     pnptvUserId:       pnptvUserId || null,

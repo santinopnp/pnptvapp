@@ -86,7 +86,7 @@ function getPlanTier(plan: SubscriptionPlan): "PRIME" | "BASIC" {
 async function verifyCheckout(
   payload: { planId: string; privyUserId: string; email?: string },
   token?: string | null,
-): Promise<{ ok: boolean; wasAlreadyActive?: boolean; message?: string }> {
+): Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean; message?: string }> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token) headers["Authorization"] = `Bearer ${token}`;
   const res = await fetch("/api/checkout/verify", {
@@ -793,8 +793,8 @@ interface PayStepProps {
   email: string;
   receiverAddress: string;
   onBack: () => void;
-  onSuccess: (wasAlreadyActive?: boolean) => void;
-  verifyFn: (args: { privyUserId: string; email?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean }>;
+  onSuccess: (wasAlreadyActive?: boolean, pending?: boolean) => void;
+  verifyFn: (args: { privyUserId: string; email?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
 }
 
 function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddress, onBack, onSuccess, verifyFn }: PayStepProps) {
@@ -859,7 +859,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       if (result.method === "fiat" && (result.status === "confirmed" || result.status === "submitted")) {
         const token = await getAccessToken();
         const verifyResult = await verifyFn({ privyUserId: user.id, email: email || undefined }, token);
-        onSuccess(verifyResult?.wasAlreadyActive);
+        onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
       } else {
         throw new Error("Payment completed but the result was unexpected. Please contact support — your payment was received.");
       }
@@ -975,6 +975,7 @@ interface SuccessStepProps {
   subtitle?: string;
   ctaLabel?: string;
   returnUrl?: string;
+  pending?: boolean;
 }
 
 function SuccessStep({
@@ -982,29 +983,41 @@ function SuccessStep({
   subtitle = "Your PRIME access is now active.",
   ctaLabel = "Start watching →",
   returnUrl = "/",
+  pending = false,
 }: SuccessStepProps) {
+  const displayTitle = pending ? "Payment received!" : title;
+  const displaySubtitle = pending
+    ? "Your card was accepted. Access unlocks in a few minutes once the payment settles. You'll receive a confirmation email."
+    : subtitle;
+  const displayCta = pending ? "Back to home" : ctaLabel;
+
   return (
     <div className="text-center space-y-6 py-4">
       <div
         className="w-20 h-20 rounded-full flex items-center justify-center mx-auto"
         style={{
-          background: "linear-gradient(135deg, rgba(16,185,129,0.25), rgba(16,185,129,0.08))",
-          border: "2px solid rgba(16,185,129,0.4)",
+          background: pending
+            ? "linear-gradient(135deg, rgba(234,179,8,0.25), rgba(234,179,8,0.08))"
+            : "linear-gradient(135deg, rgba(16,185,129,0.25), rgba(16,185,129,0.08))",
+          border: pending ? "2px solid rgba(234,179,8,0.4)" : "2px solid rgba(16,185,129,0.4)",
         }}
       >
-        <CheckCircle className="w-9 h-9 text-emerald-400" aria-hidden="true" />
+        <CheckCircle
+          className={pending ? "w-9 h-9 text-yellow-400" : "w-9 h-9 text-emerald-400"}
+          aria-hidden="true"
+        />
       </div>
       <div>
-        <h2 className="text-2xl font-black text-pnp-textPrimary mb-1">{title}</h2>
-        <p className="text-sm text-pnp-textSecondary">{subtitle}</p>
+        <h2 className="text-2xl font-black text-pnp-textPrimary mb-1">{displayTitle}</h2>
+        <p className="text-sm text-pnp-textSecondary">{displaySubtitle}</p>
       </div>
       <a
         href={returnUrl}
         className="w-full h-12 rounded-xl font-bold text-sm text-white flex items-center justify-center transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
         style={{ background: "#D4007A" }}
-        aria-label={ctaLabel}
+        aria-label={displayCta}
       >
-        {ctaLabel}
+        {displayCta}
       </a>
     </div>
   );
@@ -1241,6 +1254,7 @@ function CheckoutInner() {
 
   const [step, setStep] = useState<CheckoutStep>(getInitialStep());
   const [alreadyActivePlan, setAlreadyActivePlan] = useState(false);
+  const [pendingPayment, setPendingPayment] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlan | null>(null);
   const [selectedTokenPkg, setSelectedTokenPkg] = useState<TokenPackage | null>(null);
   const [tokenPackages, setTokenPackages] = useState<TokenPackage[]>([]);
@@ -1524,11 +1538,12 @@ function CheckoutInner() {
                 if (checkoutType === "call") setStep("account");
                 else setStep("account");
               }}
-              onSuccess={(wasAlreadyActive) => {
+              onSuccess={(wasAlreadyActive, pending) => {
                 if (checkoutType === "call") {
                   try { sessionStorage.removeItem("pnptv:call_intent"); } catch {}
                 }
                 setAlreadyActivePlan(!!wasAlreadyActive);
+                setPendingPayment(!!pending);
                 setStep("success");
               }}
               verifyFn={verifyFn}
@@ -1537,7 +1552,7 @@ function CheckoutInner() {
 
           {/* Success step */}
           {step === "success" && (
-            <SuccessStep {...successProps} />
+            <SuccessStep {...successProps} pending={pendingPayment} />
           )}
 
           {/* Footer */}

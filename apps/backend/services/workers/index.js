@@ -309,6 +309,16 @@ async function cronProcessor(job) {
       return;
     }
 
+    case 'privy-checkout-reconcile': {
+      const svc = _safeRequire('../privyCheckoutReconcileService');
+      if (!svc) { logger.warn('[BullMQ] privy-checkout-reconcile: service not found'); return; }
+      const results = await svc.reconcilePendingPayments();
+      if (results.confirmed > 0 || results.failed > 0) {
+        logger.info('[BullMQ] privy-checkout-reconcile completed', results);
+      }
+      return;
+    }
+
     case 'abandoned-payment-dm': {
       const PaymentRecoveryService = _safeRequire('../paymentRecoveryService');
       if (!PaymentRecoveryService) { logger.warn('[BullMQ] abandoned-payment-dm: service not found'); return; }

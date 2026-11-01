@@ -222,6 +222,16 @@ async function initializeQueues() {
     jobId: 'cron-payment-cleanup',
   });
 
+  // Privy checkout reconciliation — every 2 minutes
+  // Matches `pending` onramp payments against actual on-chain USDC inflows,
+  // promotes to `confirmed` + grants entitlements, or marks `failed_unconfirmed`
+  // after 2h timeout.
+  await cronQueue.add('privy-checkout-reconcile', {}, {
+    repeat: { pattern: '*/2 * * * *', tz: 'UTC' },
+    attempts: 2, removeOnFail: false,
+    jobId: 'cron-privy-checkout-reconcile',
+  });
+
   // Abandonment recovery DM from SantinoFurioso — every 15 min.
   // Sends one warm "need help?" DM per user per 72h whose payment attempt
   // went abandoned/expired/failed 15min-24h ago. Kill switch: Redis
