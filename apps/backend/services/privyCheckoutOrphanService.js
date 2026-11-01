@@ -55,6 +55,25 @@ function _splitWallets() {
 }
 
 /**
+ * Owner-controlled wallets that may transfer USDC to split wallets for
+ * operational reasons (topping up, reinvesting, treasury moves). These are
+ * NOT user payments and must be excluded from the orphan sweep.
+ *
+ * The list combines:
+ *   - CRYPTO_RECEIVING_ADDRESS (current Santino personal wallet)
+ *   - Historical personal/owner wallets that have sent to Carlos split
+ *     before rotation. Add new ones here when the ignore filter misses a
+ *     true-negative (an inflow that the sweep flags but isn't a user payment).
+ */
+function _internalFromWallets() {
+  const envAddr = (process.env.CRYPTO_RECEIVING_ADDRESS || '').toLowerCase();
+  const historical = [
+    '0xd74b4d6b535676dadbcbf4efd0572871de032cc8', // Santino personal, pre-rotation
+  ];
+  return [envAddr, ...historical].filter(Boolean);
+}
+
+/**
  * Fetch all USDC inflows to a given address on Base in the last `hours`.
  * Filters out intra-split transfers (one of our wallets sending to another).
  */
@@ -62,7 +81,7 @@ async function _fetchInflows(address, hours = SWEEP_LOOKBACK_HOURS) {
   const apiKey = process.env.ALCHEMY_API_KEY;
   if (!apiKey) return { ok: false, reason: 'alchemy_not_configured', transfers: [] };
   const url = `https://base-mainnet.g.alchemy.com/v2/${apiKey}`;
-  const splits = new Set(_splitWallets());
+  const ignore = new Set([..._splitWallets(), ..._internalFromWallets()]);
   try {
     const r = await fetch(url, {
       method: 'POST',
@@ -92,7 +111,7 @@ async function _fetchInflows(address, hours = SWEEP_LOOKBACK_HOURS) {
         timestamp: Date.parse(t.metadata?.blockTimestamp || 0),
       }))
       .filter(t => t.timestamp >= cutoff)
-      .filter(t => !splits.has(t.from)); // ignore split distributions
+      .filter(t => !ignore.has(t.from)); // ignore internal split moves and owner topups
     return { ok: true, transfers };
   } catch (err) {
     logger.warn('[privyCheckoutOrphan] alchemy fetch failed', { err: err.message, address });
@@ -286,14 +305,23 @@ async function sweepOrphans() {
       const pnptvUser = userRows[0] || null;
       const planGuess = _guessPlanFromAmount(inflow.amount);
 
-      // Create a checkout_payments row (idempotent on tx_hash)
+      // Create a checkout_payments row. The unique constraint is on
+      // lower(tx_hash::text) (an expression index), which ON CONFLICT can't
+      // reference directly — pre-check with a SELECT instead.
       try {
+        const { rows: dup } = await query(
+          `SELECT 1 FROM checkout_payments WHERE lower(tx_hash::text) = lower($1) LIMIT 1`,
+          [inflow.tx_hash]
+        );
+        if (dup.length > 0) {
+          logger.info('[privyCheckoutOrphan] tx_hash already recorded — skipping', { tx: inflow.tx_hash });
+          continue;
+        }
         await query(
           `INSERT INTO checkout_payments
              (tx_hash, plan_id, pnptv_user_id, privy_user_id, amount_usd,
               recipient_address, chain, token, status, created_at, buyer_email)
-           VALUES ($1, $2, $3, $4, $5, $6, 'base', 'USDC', 'confirmed', $7, $8)
-           ON CONFLICT (tx_hash) DO NOTHING`,
+           VALUES ($1, $2, $3, $4, $5, $6, 'base', 'USDC', 'confirmed', $7, $8)`,
           [
             inflow.tx_hash,
             planGuess,
@@ -310,17 +338,41 @@ async function sweepOrphans() {
         continue;
       }
 
-      // If linked user exists — fire the claim flow immediately.
+      // If linked user exists — grant entitlements directly.
+      // We can't call claimPendingCheckoutPayments here because that function
+      // only picks up rows WHERE pnptv_user_id IS NULL (the "legacy orphan
+      // adopted on login" path). Our row already has pnptv_user_id set.
       if (pnptvUser) {
         try {
-          const svc = require('./privyCheckoutService');
-          await svc.claimPendingCheckoutPayments(pnptvUser.id, pnptvUser.email);
-          autoClaimed++;
-          logger.info('[privyCheckoutOrphan] auto-claimed for linked user', {
-            pnptvUserId: pnptvUser.id, email: pnptvUser.email, amount: inflow.amount, tx: inflow.tx_hash,
-          });
+          const PlanModel = require('../models/planModel');
+          const plan = await PlanModel.getById(planGuess);
+          if (plan && plan.active && Array.isArray(plan.addOns) && plan.addOns.length > 0) {
+            const svc = require('./privyCheckoutService');
+            // Fetch the row id we just inserted
+            const { rows: insertedRows } = await query(
+              `SELECT id FROM checkout_payments WHERE lower(tx_hash::text) = lower($1) LIMIT 1`,
+              [inflow.tx_hash]
+            );
+            const paymentId = insertedRows[0]?.id || null;
+            await svc._grantEntitlements({
+              pnptvUserId: pnptvUser.id,
+              plan,
+              txHash: inflow.tx_hash,
+              checkoutPaymentId: paymentId,
+            });
+            await svc._invalidateUserCache(pnptvUser.id);
+            autoClaimed++;
+            logger.info('[privyCheckoutOrphan] auto-granted for linked user', {
+              pnptvUserId: pnptvUser.id, email: pnptvUser.email,
+              amount: inflow.amount, tx: inflow.tx_hash, plan: planGuess,
+            });
+          } else {
+            logger.warn('[privyCheckoutOrphan] cannot auto-grant — plan unknown', {
+              planGuess, email: pnptvUser.email, tx: inflow.tx_hash,
+            });
+          }
         } catch (err) {
-          logger.error('[privyCheckoutOrphan] auto-claim failed', { err: err.message });
+          logger.error('[privyCheckoutOrphan] auto-grant failed', { err: err.message, stack: err.stack });
         }
       }
 
