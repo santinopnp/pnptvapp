@@ -89,17 +89,34 @@ async function verifyCheckout(
 ): Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean; message?: string }> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token) headers["Authorization"] = `Bearer ${token}`;
-  const res = await fetch("/api/checkout/verify", {
-    method: "POST",
-    credentials: "include",
-    headers,
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body?.error || `Verification failed (${res.status})`);
+  // Retry up to 3 times with backoff — network blips here used to drop
+  // payments silently (orphan on-chain receipts with no DB record).
+  const delays = [0, 1500, 4000];
+  let lastErr: Error | null = null;
+  for (const delay of delays) {
+    if (delay) await new Promise((r) => setTimeout(r, delay));
+    try {
+      const res = await fetch("/api/checkout/verify", {
+        method: "POST",
+        credentials: "include",
+        headers,
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        // Don't retry on 4xx validation errors — only on 5xx / network.
+        if (res.status >= 400 && res.status < 500) {
+          throw new Error(body?.error || `Verification failed (${res.status})`);
+        }
+        lastErr = new Error(body?.error || `Verification failed (${res.status})`);
+        continue;
+      }
+      return res.json();
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+    }
   }
-  return res.json();
+  throw lastErr || new Error("Verification failed after retries");
 }
 
 async function verifyTokenCheckout(

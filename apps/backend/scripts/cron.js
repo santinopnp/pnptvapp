@@ -149,6 +149,25 @@ const startCronJobs = async (bot = null) => {
       }
     });
 
+    // Privy checkout orphan sweep — every 30 minutes
+    // Scans on-chain inflows to all 4 split wallets, detects "orphans" (money
+    // received without a matching checkout_payment), identifies the Privy user
+    // via login-time proximity, creates a checkout_payments row + fires the
+    // claim flow if the PNPtv user exists. If no PNPtv account, emails the
+    // Privy email with linking instructions. The existing claim flow on
+    // register / login / email-change auto-grants once the user links up.
+    const PrivyCheckoutOrphanService = require(path.join(backendPath, 'services/privyCheckoutOrphanService'));
+    cron.schedule(process.env.PRIVY_CHECKOUT_ORPHAN_CRON || '7,37 * * * *', async () => {
+      try {
+        const results = await PrivyCheckoutOrphanService.sweepOrphans();
+        if (results.orphans > 0) {
+          logger.info('[privyCheckoutOrphan] sweep results', results);
+        }
+      } catch (error) {
+        logger.error('Error in privy-checkout-orphan cron:', error);
+      }
+    });
+
     // Private call booking expiry — every hour at :30
     // Expires bookings stuck in 'awaiting_payment' for > 2 hours (ePayco/BTCPay
     // checkouts the user abandoned without paying). Frees the calendar slot and
