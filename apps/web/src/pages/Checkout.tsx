@@ -9,7 +9,7 @@ import {
 import { base } from "viem/chains";
 import { Skeleton } from "@pnptv/ui-kit";
 import type { SubscriptionPlan, TokenPackage } from "@/lib/api";
-import { getTokenPackages } from "@/lib/api";
+import { getTokenPackages, getProfile } from "@/lib/api";
 import {
   CheckCircle,
   AlertTriangle,
@@ -21,6 +21,8 @@ import {
   ChevronUp,
   RefreshCw,
   Zap,
+  Copy,
+  X as XIcon,
 } from "lucide-react";
 import { shouldUseMeld, markStripeRateLimited } from "@/lib/browserEnv";
 
@@ -28,7 +30,7 @@ import { shouldUseMeld, markStripeRateLimited } from "@/lib/browserEnv";
 
 // Fallback receiver address — overridden at runtime by /api/checkout/config receiverAddress
 const DEFAULT_RECEIVER = (import.meta.env.VITE_PRIVY_CHECKOUT_RECEIVER ||
-  "0x5d213FDDa92B5F9A78bf09cB360838cDa1eF7ED8") as string;
+  "0x870A146a6183AAf7e56773AD7C7E5223BB56E003") as string;
 
 // Meld/Swapped charges ~3.9% on LATAM credit cards.
 // We gross-up so the platform receives the full plan price after the fee.
@@ -928,7 +930,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
         <button
           type="button"
           onClick={handlePay}
-          disabled={paying}
+          disabled={paying || !receiverAddress}
           className="w-full h-12 rounded-xl font-bold text-base text-white transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
           style={{ background: "#D4007A" }}
           aria-label={`Pay ${fmt(gross)}`}
@@ -1052,6 +1054,143 @@ function CallSummaryBanner({ intent }: { intent: CallIntent }) {
   );
 }
 
+// ── Crypto education modal ────────────────────────────────────────────────────
+
+function CryptoInfoModal({ userEmail, onConfirm, onClose }: {
+  userEmail: string | null;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    if (!userEmail) return;
+    navigator.clipboard.writeText(userEmail).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }).catch(() => {});
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      style={{ background: "rgba(0,0,0,0.72)" }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="crypto-modal-title"
+    >
+      <div
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl overflow-hidden flex flex-col"
+        style={{ background: "#141414", border: "1px solid rgba(255,255,255,0.08)", maxHeight: "92dvh" }}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 pt-5 pb-3 flex-shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0"
+              style={{ background: "rgba(212,0,122,0.12)", border: "1px solid rgba(212,0,122,0.25)" }}
+            >
+              <Shield className="w-4.5 h-4.5" style={{ color: "#D4007A" }} aria-hidden="true" />
+            </div>
+            <h2 id="crypto-modal-title" className="text-base font-bold text-pnp-textPrimary leading-tight">
+              Before we open checkout
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-pnp-textSecondary hover:text-pnp-textPrimary transition-colors"
+          >
+            <XIcon className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Body — scrollable */}
+        <div className="overflow-y-auto px-5 pb-2 space-y-4 text-sm text-pnp-textSecondary flex-1">
+          <p className="text-pnp-textPrimary text-[15px] leading-relaxed">
+            PNPtv! is brought to you by <span className="font-semibold text-white">Amplify Insights LLC</span>, a California-based company. We process memberships through a licensed crypto payment partner — which means your PNPtv! identity stays completely separate from your transaction.
+          </p>
+
+          {/* How it works */}
+          <div className="space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-pnp-textTertiary">How it works</p>
+            <div className="flex gap-3">
+              <span
+                className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 mt-0.5"
+                style={{ background: "rgba(212,0,122,0.15)", color: "#D4007A" }}
+              >1</span>
+              <p className="leading-relaxed">You'll receive a <span className="text-pnp-textPrimary font-medium">crypto invoice</span> for the exact amount of your membership — simple and secure.</p>
+            </div>
+            <div className="flex gap-3">
+              <span
+                className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 mt-0.5"
+                style={{ background: "rgba(212,0,122,0.15)", color: "#D4007A" }}
+              >2</span>
+              <p className="leading-relaxed">Our system creates a <span className="text-pnp-textPrimary font-medium">temporary wallet linked to your account</span> — your membership fee routes from there to PNPtv!, keeping everything clean and private.</p>
+            </div>
+          </div>
+
+          {/* Email confirmation */}
+          {userEmail && (
+            <div
+              className="rounded-xl p-3.5 space-y-2"
+              style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}
+            >
+              <p className="text-xs font-semibold uppercase tracking-wider text-pnp-textTertiary">Your account email</p>
+              <p className="text-xs leading-relaxed">Use this email during checkout so we can match your payment to your account.</p>
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 transition-colors"
+                style={{ background: "rgba(212,0,122,0.08)", border: "1px solid rgba(212,0,122,0.20)" }}
+                aria-label={copied ? "Copied!" : "Tap to copy email"}
+              >
+                <span className="font-medium text-white text-sm truncate">{userEmail}</span>
+                <span className="flex items-center gap-1.5 text-xs flex-shrink-0" style={{ color: copied ? "#30D158" : "#D4007A" }}>
+                  {copied ? <CheckCircle className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                  {copied ? "Copied" : "Copy"}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* Privacy */}
+          <div
+            className="rounded-xl p-3.5 space-y-1.5"
+            style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}
+          >
+            <p className="text-xs font-semibold uppercase tracking-wider text-pnp-textTertiary">Your privacy</p>
+            <p className="leading-relaxed">Our payment partner only knows you bought crypto — not what it's for. Your PNPtv! activity, your public life, your private life — all separate environments, all yours. PNPtv! never stores any payment identity data.</p>
+            <p className="leading-relaxed mt-1">Depending on your location, the payment vendor may ask to verify your identity per local crypto regulations. That information stays between you and them.</p>
+          </div>
+
+          {/* Refunds */}
+          <p className="leading-relaxed pb-1">
+            Crypto checkout doesn't mean we skip the fine print — our full satisfaction and refund policies apply.{" "}
+            <a href="/terms" target="_blank" rel="noopener noreferrer" className="underline text-pnp-textPrimary hover:opacity-80">Terms & Conditions</a>
+            {" "}or{" "}
+            <a href="mailto:support@pnptv.app" className="underline text-pnp-textPrimary hover:opacity-80">contact support</a>
+            {" "}if you have questions.
+          </p>
+        </div>
+
+        {/* Footer CTA */}
+        <div className="px-5 py-4 flex-shrink-0" style={{ borderTop: "1px solid rgba(255,255,255,0.07)" }}>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="w-full h-12 rounded-xl font-bold text-sm text-white flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.98]"
+            style={{ background: "#D4007A" }}
+          >
+            Got it, let's go →
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Inner checkout shell ──────────────────────────────────────────────────────
 
 function CheckoutInner() {
@@ -1110,15 +1249,28 @@ function CheckoutInner() {
   const [callIntentError, setCallIntentError] = useState(false);
   const [email, setEmail] = useState("");
   const [receiverAddress, setReceiverAddress] = useState<string>(DEFAULT_RECEIVER);
+  const [configReady, setConfigReady] = useState(false);
+  const [showCryptoModal, setShowCryptoModal] = useState(false);
+  const [pendingPlan, setPendingPlan] = useState<SubscriptionPlan | null>(null);
+  const [profileEmail, setProfileEmail] = useState<string | null>(null);
 
-  // Load receiver address from backend config (overrides env default)
+  // Pre-fetch the user's email so the crypto info modal can display it
+  useEffect(() => {
+    getProfile()
+      .then((r) => { if (r.profile?.email) setProfileEmail(r.profile.email); })
+      .catch(() => {});
+  }, []);
+
+  // Load receiver address from backend config (overrides env default).
+  // configReady gates the Pay step so depositFunds never fires with a stale address.
   useEffect(() => {
     fetch("/api/checkout/config")
       .then((r) => r.json())
       .then((data) => {
         if (data?.receiverAddress) setReceiverAddress(data.receiverAddress as string);
       })
-      .catch(() => {/* keep default */});
+      .catch(() => {/* keep default */})
+      .finally(() => setConfigReady(true));
   }, []);
 
   // Fetch token packages from backend (single source of truth)
@@ -1145,8 +1297,8 @@ function CheckoutInner() {
   }, [checkoutType]);
 
   const handlePlanSelect = useCallback((plan: SubscriptionPlan) => {
-    setSelectedPlan(plan);
-    setStep("account");
+    setPendingPlan(plan);
+    setShowCryptoModal(true);
   }, []);
 
   const handleTokenPkgSelect = useCallback((pkg: TokenPackage) => {
@@ -1297,6 +1449,23 @@ function CheckoutInner() {
         <meta name="robots" content="noindex,nofollow" />
       </Helmet>
 
+      {/* Crypto education modal — shown once when a plan is selected */}
+      {showCryptoModal && (
+        <CryptoInfoModal
+          userEmail={profileEmail}
+          onConfirm={() => {
+            if (pendingPlan) setSelectedPlan(pendingPlan);
+            setPendingPlan(null);
+            setShowCryptoModal(false);
+            setStep("account");
+          }}
+          onClose={() => {
+            setPendingPlan(null);
+            setShowCryptoModal(false);
+          }}
+        />
+      )}
+
       {CheckoutHeader}
 
       <main className="flex-1 overflow-y-auto">
@@ -1350,7 +1519,7 @@ function CheckoutInner() {
               amountUsd={payStepProps.amountUsd}
               durationDays={selectedPlan?.duration_days || selectedPlan?.duration || 0}
               email={email}
-              receiverAddress={receiverAddress}
+              receiverAddress={configReady ? receiverAddress : ""}
               onBack={() => {
                 if (checkoutType === "call") setStep("account");
                 else setStep("account");
