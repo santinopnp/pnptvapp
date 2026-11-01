@@ -133,6 +133,22 @@ const startCronJobs = async (bot = null) => {
       }
     });
 
+    // Privy checkout on-chain reconciliation — every 2 minutes
+    // Matches `pending` on-ramp payments against actual USDC inflows to the
+    // Carlos split wallet (via Alchemy). Promotes to `confirmed` + grants
+    // entitlements, or marks `failed_unconfirmed` after a 2h timeout.
+    const PrivyCheckoutReconcileService = require(path.join(backendPath, 'services/privyCheckoutReconcileService'));
+    cron.schedule(process.env.PRIVY_CHECKOUT_RECONCILE_CRON || '*/2 * * * *', async () => {
+      try {
+        const results = await PrivyCheckoutReconcileService.reconcilePendingPayments();
+        if (results.confirmed > 0 || results.failed > 0) {
+          logger.info('[privyCheckoutReconcile] pass results', results);
+        }
+      } catch (error) {
+        logger.error('Error in privy-checkout-reconcile cron:', error);
+      }
+    });
+
     // Private call booking expiry — every hour at :30
     // Expires bookings stuck in 'awaiting_payment' for > 2 hours (ePayco/BTCPay
     // checkouts the user abandoned without paying). Frees the calendar slot and
