@@ -191,7 +191,12 @@ function _guessPlanFromAmount(amount) {
  * reconcile worker would eventually promote) and already-confirmed rows.
  */
 async function _hasMatchingPayment(inflow) {
-  const createdWindow = `interval '${Math.floor(MATCH_TIME_WINDOW_MS / 60000)} minutes'`;
+  // Primary match: exact tx_hash. On-chain hashes are unique globally.
+  // Secondary match: amount+time within a TIGHT 10-min window — this catches
+  // legacy_unverified rows (synthetic tx_hash from pre-reconcile era) whose
+  // amount+time align with a real inflow. We deliberately keep the window
+  // short so that two real same-amount payments by one user minutes apart
+  // (e.g. 2× prime-week-pass) are NOT collapsed into one.
   const inflowDate = new Date(inflow.timestamp).toISOString();
   const amtLow  = inflow.amount * (1 - MATCH_AMOUNT_TOLERANCE);
   const amtHigh = inflow.amount * (1 + MATCH_AMOUNT_TOLERANCE);
@@ -199,11 +204,11 @@ async function _hasMatchingPayment(inflow) {
     `SELECT id FROM checkout_payments
        WHERE status IN ('confirmed','pending','legacy_unverified')
          AND (
-           tx_hash = $1
+           lower(tx_hash::text) = lower($1)
            OR (
              amount_usd BETWEEN $2 AND $3
-             AND created_at BETWEEN $4::timestamptz - ${createdWindow}
-                                 AND $4::timestamptz + ${createdWindow}
+             AND created_at BETWEEN $4::timestamptz - interval '10 minutes'
+                                 AND $4::timestamptz + interval '10 minutes'
            )
          )
        LIMIT 1`,
