@@ -1063,11 +1063,20 @@ function CheckoutInner() {
 
   // If ?promo=CODE but no ?plan=, resolve the promo's base plan from the API
   // and hard-redirect so the PlanStep gets a clean ?plan= param.
+  // For unauthenticated users (401), fall back to the public /promo/:code
+  // server-side redirect which works without a session.
   useEffect(() => {
     if (!promoCode || params.get("plan")) return;
     fetch(`/api/webapp/promos/${encodeURIComponent(promoCode)}`, { credentials: "include" })
-      .then((r) => r.json())
+      .then((r) => {
+        if (r.status === 401) {
+          window.location.replace(`/promo/${encodeURIComponent(promoCode)}`);
+          return null;
+        }
+        return r.json();
+      })
       .then((d) => {
+        if (!d) return;
         const planId = d?.promo?.basePlanId || d?.promo?.base_plan_id;
         if (planId) {
           const next = new URLSearchParams(window.location.search);

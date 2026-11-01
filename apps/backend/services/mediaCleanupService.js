@@ -18,11 +18,13 @@ async function cleanupOldDmMedia(days = 7) {
   let deleted = 0;
   let freed = 0;
 
+  if (!fs.existsSync(chatDir)) return { deleted, freed };
+
   let files;
   try {
     files = fs.readdirSync(chatDir);
   } catch (err) {
-    logger.error('[MediaCleanup] Cannot read chat dir', { error: err.message });
+    logger.warn('[MediaCleanup] Cannot read chat dir', { error: err.message });
     return { deleted, freed };
   }
 
