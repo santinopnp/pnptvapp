@@ -4,8 +4,8 @@ const path = require('path');
 const logger = require('../utils/logger');
 const { query } = require('../config/postgres');
 
-const UPLOADS_BASE = path.resolve(__dirname, '../../public/uploads');
-const PUBLIC_BASE = path.resolve(__dirname, '../../public');
+const UPLOADS_BASE = path.resolve(__dirname, '../../../public/uploads');
+const PUBLIC_BASE = path.resolve(__dirname, '../../../public');
 
 // Resolve a stored URL path like "/uploads/posts/foo.webp" to an absolute
 // filesystem path, refusing anything that escapes PUBLIC_BASE. Returns null
