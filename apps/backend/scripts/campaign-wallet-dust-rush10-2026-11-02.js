@@ -102,16 +102,16 @@ async function sendEmail({ to, firstName, usd, rush, bonus, total }) {
   });
 }
 
-const CAMPAIGN_TAG = 'walletdust2026-11-02'; // appears in DM + email body for dedup
+const CAMPAIGN_TAG = 'walletdust2026-11-02-v2'; // v2 = resend with CTA button; old sends used URL-in-body
 
 async function hasAlreadyBeenDmd(recipientId) {
-  // Covers both old format (URL in content) and new format (campaign in meta).
+  // v2 only checks meta.campaign — body no longer carries the URL so content LIKE is useless here.
   const { rows } = await query(
     `SELECT 1 FROM direct_messages
       WHERE sender_id = $1 AND recipient_id = $2
-        AND (content LIKE $3 OR meta->>'campaign' = $4)
+        AND meta->>'campaign' = $3
       LIMIT 1`,
-    [SANTINO_ID, String(recipientId), `%${CAMPAIGN_TAG}%`, CAMPAIGN_TAG]
+    [SANTINO_ID, String(recipientId), CAMPAIGN_TAG]
   );
   return rows.length > 0;
 }
