@@ -24,20 +24,31 @@ const SANTINO_ID = '8599671840';
 const BCC = 'CARLOSJIMENEZMANRIQUE@gmail.com';
 const FROM = 'PNPtv! <noreply@pnptv.app>';
 const REPLY_TO = 'support@pnptv.app';
-const DEEP_LINK = 'https://pnptv.app/?openWallet=1&walletBonus=rush10&utm_source=walletdust2026-11-02';
+// ?buy_rush=1 opens BuyTokensModal directly (sweep pill lives there).
+// Old ?openWallet=1 opened WalletHomeSheet instead — Layout.tsx now handles
+// both via the walletBonus detection fix, but new sends should use buy_rush=1.
+const DEEP_LINK = 'https://pnptv.app/?buy_rush=1&walletBonus=rush10&utm_source=walletdust2026-11-02';
 
 function dmText(usd, rush, bonus) {
+  const total = rush + bonus;
   return [
     `Oye — tenés $${usd.toFixed(2)} USDC sin usar en tu wallet PNPtv.`,
     ``,
-    `Hoy nomás: canjéalos y te doy ${rush} Ru$h base + ${bonus} Ru$h bonus (+10%).`,
-    ``,
-    `${DEEP_LINK}`,
-    ``,
-    `Un click, firmás con tu wallet, y los Ru$h caen en tu balance.`,
+    `Canjéalos y te doy ${rush} Ru$h base + ${bonus} bonus (+10%) = ${total} Ru$h total.`,
     ``,
     `— Santino`,
   ].join('\n');
+}
+
+function dmMeta(usd, rush, bonus) {
+  const total = rush + bonus;
+  return {
+    action: {
+      type: 'buy-rush',
+      amountUsd: usd,
+      label: `Canjear ${total} Ru$h 💎`,
+    },
+  };
 }
 
 function emailHtml(firstName, usd, rush, bonus, total) {
@@ -94,25 +105,26 @@ async function sendEmail({ to, firstName, usd, rush, bonus, total }) {
 const CAMPAIGN_TAG = 'walletdust2026-11-02'; // appears in DM + email body for dedup
 
 async function hasAlreadyBeenDmd(recipientId) {
+  // Covers both old format (URL in content) and new format (campaign in meta).
   const { rows } = await query(
     `SELECT 1 FROM direct_messages
       WHERE sender_id = $1 AND recipient_id = $2
-        AND content LIKE $3
+        AND (content LIKE $3 OR meta->>'campaign' = $4)
       LIMIT 1`,
-    [SANTINO_ID, String(recipientId), `%${CAMPAIGN_TAG}%`]
+    [SANTINO_ID, String(recipientId), `%${CAMPAIGN_TAG}%`, CAMPAIGN_TAG]
   );
   return rows.length > 0;
 }
 
-async function sendDm({ recipientId, content }) {
+async function sendDm({ recipientId, content, meta }) {
   if (await hasAlreadyBeenDmd(recipientId)) {
     return { id: null, skipped: 'already_dmd' };
   }
   const { rows } = await query(
-    `INSERT INTO direct_messages (sender_id, recipient_id, content, is_read, created_at)
-     VALUES ($1, $2, $3, false, NOW())
+    `INSERT INTO direct_messages (sender_id, recipient_id, content, is_read, created_at, meta)
+     VALUES ($1, $2, $3, false, NOW(), $4::jsonb)
      RETURNING id`,
-    [SANTINO_ID, String(recipientId), content]
+    [SANTINO_ID, String(recipientId), content, JSON.stringify(meta || null)]
   );
   return { id: rows[0].id, skipped: null };
 }
@@ -145,6 +157,7 @@ async function main() {
     const bonus = Math.floor(rush * 0.10);
     const total = rush + bonus;
     const dm = dmText(usd, rush, bonus);
+    const meta = { ...dmMeta(usd, rush, bonus), campaign: CAMPAIGN_TAG };
 
     console.log(`\n--- ${t.username} (${t.id}) | $${usd} → ${total} Ru$h`);
     console.log(`  email: ${t.email || '(none)'}`);
@@ -159,7 +172,7 @@ async function main() {
         console.log(`  [DM] skipped — already contacted`);
       } else {
         try {
-          const dmResult = await sendDm({ recipientId: t.id, content: dm });
+          const dmResult = await sendDm({ recipientId: t.id, content: dm, meta });
           summary.dmSent++;
           console.log(`  [DM] sent id=${dmResult.id}`);
         } catch (err) {
