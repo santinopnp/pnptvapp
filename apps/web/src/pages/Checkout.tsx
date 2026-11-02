@@ -74,15 +74,13 @@ const FX_RATES: Record<string, { currency: string; rate: number; locale: string 
   CL: { currency: "CLP", rate: 940,   locale: "es-CL" },
 };
 
-function fmtLocalCurrency(amountUsd: number): string | null {
+function fmtLocalCurrency(amountUsd: number, geoCountry?: string | null, geoRate?: number | null): string | null {
   try {
-    const country = sessionStorage.getItem("pnptv_geo_country");
+    const country = geoCountry || null;
     if (!country) return null;
     const fx = FX_RATES[country.toUpperCase()];
     if (!fx) return null;
-    // Prefer live rate fetched from geo API, fall back to static table.
-    const liveRate = parseFloat(sessionStorage.getItem("pnptv_geo_rate") || "");
-    const rate = (liveRate > 0) ? liveRate : fx.rate;
+    const rate = (geoRate && geoRate > 0) ? geoRate : fx.rate;
     const local = amountUsd * rate;
     const formatted = new Intl.NumberFormat(fx.locale, {
       style: "currency",
@@ -843,12 +841,14 @@ interface PayStepProps {
   durationDays?: number;
   email: string;
   receiverAddress: string;
+  geoCountry?: string | null;
+  geoRate?: number | null;
   onBack: () => void;
   onSuccess: (wasAlreadyActive?: boolean, pending?: boolean) => void;
   verifyFn: (args: { privyUserId: string; email?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
 }
 
-function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddress, onBack, onSuccess, verifyFn }: PayStepProps) {
+function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddress, geoCountry, geoRate, onBack, onSuccess, verifyFn }: PayStepProps) {
   const { user, getAccessToken } = usePrivy();
   const { depositFunds } = useDepositFunds();
   const [paying, setPaying] = useState(false);
@@ -860,7 +860,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
   const monthlyEq = durationDays && durationDays >= 365
     ? (amountUsd / 12).toFixed(2)
     : null;
-  const localEq = fmtLocalCurrency(gross);
+  const localEq = fmtLocalCurrency(gross, geoCountry, geoRate);
 
   const isUserCancel = (err: unknown): boolean => {
     const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
@@ -1215,6 +1215,8 @@ function CheckoutInner() {
   const [showCryptoModal, setShowCryptoModal] = useState(false);
   const [pendingPlan, setPendingPlan] = useState<SubscriptionPlan | null>(null);
   const [profileEmail, setProfileEmail] = useState<string | null>(null);
+  const [geoCountry, setGeoCountry] = useState<string | null>(null);
+  const [geoRate, setGeoRate] = useState<number | null>(null);
 
   // Pre-fetch the user's email so the crypto info modal can display it
   useEffect(() => {
@@ -1223,14 +1225,13 @@ function CheckoutInner() {
       .catch(() => {});
   }, []);
 
-  // Fetch geo so fmtLocalCurrency can show indicative local-currency equivalent.
+  // Fetch geo and store in component state so PayStep re-renders with local currency.
   useEffect(() => {
-    if (sessionStorage.getItem("pnptv_geo_country")) return; // already cached this session
     fetch("/api/webapp/geo", { credentials: "include" })
       .then((r) => r.json())
       .then((d) => {
-        if (d?.countryCode) sessionStorage.setItem("pnptv_geo_country", d.countryCode);
-        if (d?.exchangeRateUSD) sessionStorage.setItem("pnptv_geo_rate", String(d.exchangeRateUSD));
+        if (d?.countryCode) setGeoCountry(d.countryCode);
+        if (d?.exchangeRateUSD) setGeoRate(Number(d.exchangeRateUSD));
       })
       .catch(() => {});
   }, []);
@@ -1542,6 +1543,8 @@ function CheckoutInner() {
               durationDays={selectedPlan?.duration_days || selectedPlan?.duration || 0}
               email={email}
               receiverAddress={configReady ? receiverAddress : ""}
+              geoCountry={geoCountry}
+              geoRate={geoRate}
               onBack={() => {
                 if (checkoutType === "call") setStep("account");
                 else setStep("account");
