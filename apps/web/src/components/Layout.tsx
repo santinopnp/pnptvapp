@@ -22,6 +22,7 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { FeaturedModelInterstitial, PnpFamWelcomeGate } from "@/components/badges/PnpFamWelcomeGate";
 import { MenPageBanner } from "@/components/AdSlot";
 import { Toast } from "@/components/Toast";
+import { FaceMatchConsentHost } from "@/components/safety/FaceMatchConsentHost";
 import { PolicyUpdateModal } from "@/components/safety/PolicyUpdateModal";
 import { ContentReviewNotice } from "@/components/safety/ContentReviewNotice";
 import { useNearbyToggle } from "@/components/NearbyBadge";
@@ -2209,6 +2210,7 @@ export function Layout() {
         <>
           <PolicyUpdateModal />
           <ContentReviewNotice />
+          <FaceMatchConsentHost />
         </>
       )}
 
@@ -3102,7 +3104,13 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (params.get("openWallet") === "1") {
-      setOpen(true);
+      // When ?walletBonus is also present (wallet-dust campaign DMs), open
+      // BuyTokensModal directly — the sweep pill lives there, not in the sheet.
+      if (params.get("walletBonus")) {
+        setLiveBuyOpen(true);
+      } else {
+        setOpen(true);
+      }
       // Clean the query so a subsequent Back button press doesn't re-open it.
       const cleaned = new URLSearchParams(location.search);
       cleaned.delete("openWallet");

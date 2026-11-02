@@ -731,6 +731,15 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
         await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x2105" }] });
       } catch (_) {}
 
+      // Seed ETH for gas — embedded wallets holding only USDC have 0 ETH.
+      // Same pattern as _executeIntent. Best-effort: still attempt tx on failure.
+      const topupResult = await requestGasTopup(embeddedWallet.address);
+      if (!topupResult.ok && !topupResult.skipped) {
+        reportWalletClientError("gasTopup", new Error(topupResult.reason || "topup_failed"), {
+          surface: "sweep", address: embeddedWallet.address,
+        });
+      }
+
       const data = encodeFunctionData({
         abi: USDC_TRANSFER_ABI,
         functionName: "transfer",
