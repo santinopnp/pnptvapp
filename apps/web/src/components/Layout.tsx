@@ -2211,6 +2211,7 @@ export function Layout() {
           <PolicyUpdateModal />
           <ContentReviewNotice />
           <FaceMatchConsentHost />
+          <ContentReviewNotice />
         </>
       )}
 
