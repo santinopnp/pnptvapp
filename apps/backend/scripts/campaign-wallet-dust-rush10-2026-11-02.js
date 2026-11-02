@@ -91,14 +91,30 @@ async function sendEmail({ to, firstName, usd, rush, bonus, total }) {
   });
 }
 
+const CAMPAIGN_TAG = 'walletdust2026-11-02'; // appears in DM + email body for dedup
+
+async function hasAlreadyBeenDmd(recipientId) {
+  const { rows } = await query(
+    `SELECT 1 FROM direct_messages
+      WHERE sender_id = $1 AND recipient_id = $2
+        AND content LIKE $3
+      LIMIT 1`,
+    [SANTINO_ID, String(recipientId), `%${CAMPAIGN_TAG}%`]
+  );
+  return rows.length > 0;
+}
+
 async function sendDm({ recipientId, content }) {
+  if (await hasAlreadyBeenDmd(recipientId)) {
+    return { id: null, skipped: 'already_dmd' };
+  }
   const { rows } = await query(
     `INSERT INTO direct_messages (sender_id, recipient_id, content, is_read, created_at)
      VALUES ($1, $2, $3, false, NOW())
      RETURNING id`,
     [SANTINO_ID, String(recipientId), content]
   );
-  return rows[0].id;
+  return { id: rows[0].id, skipped: null };
 }
 
 async function main() {
@@ -121,7 +137,7 @@ async function main() {
   `);
 
   console.log(`targets: ${targets.length}`);
-  const summary = { dmSent: 0, emailSent: 0, emailSkipped: 0, errors: [] };
+  const summary = { dmSent: 0, dmSkipped: 0, emailSent: 0, emailSkipped: 0, errors: [] };
 
   for (const t of targets) {
     const usd = Number(t.usd);
@@ -133,31 +149,45 @@ async function main() {
     console.log(`\n--- ${t.username} (${t.id}) | $${usd} → ${total} Ru$h`);
     console.log(`  email: ${t.email || '(none)'}`);
 
+    // DM dedup is the single source of truth: if we DM'd already, we also
+    // emailed in the same run — skip both on re-execute.
+    const alreadyContacted = await hasAlreadyBeenDmd(t.id);
+
     if (EXECUTE) {
-      try {
-        const dmId = await sendDm({ recipientId: t.id, content: dm });
-        summary.dmSent++;
-        console.log(`  [DM] sent id=${dmId}`);
-      } catch (err) {
-        summary.errors.push({ user: t.id, kind: 'dm', error: err.message });
-        console.error(`  [DM][FAIL] ${err.message}`);
+      if (alreadyContacted) {
+        summary.dmSkipped++;
+        console.log(`  [DM] skipped — already contacted`);
+      } else {
+        try {
+          const dmResult = await sendDm({ recipientId: t.id, content: dm });
+          summary.dmSent++;
+          console.log(`  [DM] sent id=${dmResult.id}`);
+        } catch (err) {
+          summary.errors.push({ user: t.id, kind: 'dm', error: err.message });
+          console.error(`  [DM][FAIL] ${err.message}`);
+        }
       }
     } else {
-      console.log(`  [DM] would send:\n    ${dm.replace(/\n/g, '\n    ')}`);
+      console.log(`  [DM] ${alreadyContacted ? 'would SKIP (already contacted)' : 'would send'}`);
     }
 
     if (t.email) {
       if (EXECUTE) {
-        try {
-          const info = await sendEmail({ to: t.email, firstName: t.first_name, usd, rush, bonus, total });
-          summary.emailSent++;
-          console.log(`  [email] sent ${info.messageId}`);
-        } catch (err) {
-          summary.errors.push({ user: t.id, kind: 'email', error: err.message });
-          console.error(`  [email][FAIL] ${err.message}`);
+        if (alreadyContacted) {
+          summary.emailSkipped++;
+          console.log(`  [email] skipped — DM dedup caught re-run`);
+        } else {
+          try {
+            const info = await sendEmail({ to: t.email, firstName: t.first_name, usd, rush, bonus, total });
+            summary.emailSent++;
+            console.log(`  [email] sent ${info.messageId}`);
+          } catch (err) {
+            summary.errors.push({ user: t.id, kind: 'email', error: err.message });
+            console.error(`  [email][FAIL] ${err.message}`);
+          }
         }
       } else {
-        console.log(`  [email] would send to ${t.email}`);
+        console.log(`  [email] ${alreadyContacted ? 'would SKIP (dedup)' : `would send to ${t.email}`}`);
       }
     } else {
       summary.emailSkipped++;

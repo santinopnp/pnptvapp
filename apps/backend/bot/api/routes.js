@@ -13961,21 +13961,31 @@ app.post('/api/wallet/sweep-to-rush', walletStatusLimiter, requireSessionAuth, a
 
   // Optional campaign param for bonus multipliers. Unknown codes = no bonus,
   // not an error (future-proofs the endpoint for client-side defaults).
+  // hasOwnProperty guard prevents prototype-key lookups (`constructor` etc)
+  // from returning truthy garbage that cascades to NaN downstream.
   const campaignCode = typeof req.body?.campaign === 'string' ? req.body.campaign.trim() : '';
-  const bonusCfg = SWEEP_BONUS_CAMPAIGNS[campaignCode] || null;
+  const bonusCfg = Object.prototype.hasOwnProperty.call(SWEEP_BONUS_CAMPAIGNS, campaignCode)
+    ? SWEEP_BONUS_CAMPAIGNS[campaignCode]
+    : null;
 
-  // Idempotency — if this tx_hash was already processed, return the cached result
+  // Idempotency — if this tx_hash was already processed, return the cached result.
+  // Also re-read the campaign + bonus from metadata so the replay response is
+  // behaviorally identical to the fresh one (frontend reads bonus_credited for
+  // the confirmation copy).
   const dupCheck = await dbQuery(
-    `SELECT delta_balance, balance_after FROM token_ledger
+    `SELECT delta_balance, balance_after, metadata FROM token_ledger
      WHERE reason = 'wallet_sweep' AND source_id = $1
      LIMIT 1`,
     [txHash]
   );
   if (dupCheck.rows.length > 0) {
     const dup = dupCheck.rows[0];
+    const meta = dup.metadata || {};
     return res.json({
       ok: true,
       rush_credited: Number(dup.delta_balance),
+      bonus_credited: Number(meta.rushBonus || 0),
+      campaign: meta.campaign || null,
       new_balance: Number(dup.balance_after),
       idempotent: true,
     });
@@ -14063,31 +14073,46 @@ app.post('/api/wallet/sweep-to-rush', walletStatusLimiter, requireSessionAuth, a
   const rushBonus = bonusCfg ? Math.floor(rushBase * bonusCfg.rate) : 0;
   const rushTotal = rushBase + rushBonus;
 
-  // Credit Rush tokens (base + bonus together into spendable balance)
-  const creditResult = await tokenLedger.credit({
-    userId: String(userId),
-    balanceDelta: rushTotal,
-    reason: 'wallet_sweep',
-    sourceType: 'wallet_sweep',
-    sourceId: txHash,
-    actorId: String(userId),
-    metadata: {
-      usdc: usdcFloat, txHash, fromWallet: userWallet, treasury,
-      ...(bonusCfg ? { campaign: campaignCode, bonusRate: bonusCfg.rate, bonusLabel: bonusCfg.label, rushBase, rushBonus } : {}),
-    },
-  });
-
-  // Clear the embedded wallet record — user has swept, wallet is now retired
-  await dbQuery(
-    `UPDATE users
-       SET wallet_address = NULL,
-           privy_id = NULL,
-           previous_wallet_address = $2,
-           wallet_linked_at = NULL,
-           wallet_lock_reason = 'swept_to_rush'
-     WHERE id = $1`,
-    [String(userId), userWallet]
-  );
+  // Wrap credit + wallet-clear in a single DB transaction so neither can land
+  // without the other. Prior non-atomic version could strand a user if credit
+  // succeeded but the UPDATE threw (tokens credited, wallet not cleared, idemp
+  // check blocks retry).
+  const pool = getPool();
+  const client = await pool.connect();
+  let creditResult;
+  try {
+    await client.query('BEGIN');
+    creditResult = await tokenLedger.credit({
+      userId: String(userId),
+      balanceDelta: rushTotal,
+      reason: 'wallet_sweep',
+      sourceType: 'wallet_sweep',
+      sourceId: txHash,
+      actorId: String(userId),
+      metadata: {
+        usdc: usdcFloat, txHash, fromWallet: userWallet, treasury,
+        ...(bonusCfg ? { campaign: campaignCode, bonusRate: bonusCfg.rate, bonusLabel: bonusCfg.label, rushBase, rushBonus } : {}),
+      },
+      externalClient: client,
+    });
+    await client.query(
+      `UPDATE users
+         SET wallet_address = NULL,
+             privy_id = NULL,
+             previous_wallet_address = $2,
+             wallet_linked_at = NULL,
+             wallet_lock_reason = 'swept_to_rush'
+       WHERE id = $1`,
+      [String(userId), userWallet]
+    );
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    logger.error('[wallet/sweep-to-rush] transaction rollback', { userId, txHash, err: err.message });
+    return res.status(500).json({ ok: false, error: 'CREDIT_FAILED', detail: 'sweep rolled back; retry safe' });
+  } finally {
+    client.release();
+  }
 
   logger.info('[wallet/sweep-to-rush] sweep credited', {
     userId, txHash, usdcFloat, rushBase, rushBonus, campaign: campaignCode || null,
