@@ -2210,7 +2210,13 @@ const xLoginCallback = async (req, res) => {
     }
 
     const stored = req.session.xOAuth;
-    if (!stored || stored.state !== state) {
+    let stateOk = false;
+    if (stored && typeof stored.state === 'string' && typeof state === 'string' && stored.state.length === state.length) {
+      try {
+        stateOk = crypto.timingSafeEqual(Buffer.from(stored.state), Buffer.from(state));
+      } catch { stateOk = false; }
+    }
+    if (!stateOk) {
       logger.warn('X OAuth state mismatch or session expired');
       return redirectToCanonicalAuthError(res);
     }

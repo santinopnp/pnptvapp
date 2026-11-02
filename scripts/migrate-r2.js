@@ -8,10 +8,14 @@ const fs = require('fs');
 const path = require('path');
 const { S3Client, PutObjectCommand, HeadObjectCommand } = require('@aws-sdk/client-s3');
 
-const ENDPOINT = 'https://b86d184ecfe0599f13ec794a74714d14.r2.cloudflarestorage.com';
-const ACCESS_KEY = 'REDACTED_R2_ACCESS_KEY';
-const SECRET_KEY = 'REDACTED_R2_SECRET_KEY';
-const BUCKET = 'pnptv-videos-prod';
+const ENDPOINT = process.env.R2_ENDPOINT || 'https://b86d184ecfe0599f13ec794a74714d14.r2.cloudflarestorage.com';
+const ACCESS_KEY = process.env.R2_ACCESS_KEY;
+const SECRET_KEY = process.env.R2_SECRET_KEY;
+const BUCKET = process.env.R2_BUCKET || 'pnptv-videos-prod';
+if (!ACCESS_KEY || !SECRET_KEY) {
+  console.error('R2_ACCESS_KEY and R2_SECRET_KEY must be set in env');
+  process.exit(1);
+}
 const LOCAL_DIR = '/app/public/uploads/posts';
 const CONCURRENCY = 5;
 

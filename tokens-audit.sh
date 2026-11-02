@@ -4,7 +4,7 @@
 # Usage: bash tokens-audit.sh
 
 QA_DOMAIN="easybots"
-QA_TOKEN="REDACTED_QA_TOKEN"
+QA_TOKEN="${QA_TOKEN:?QA_TOKEN env var must be set (export QA_TOKEN=... before running)}"
 PROJECT="Gl5X"
 TEST_RUN="xmN1m"
 BASE="https://pnptv.app"

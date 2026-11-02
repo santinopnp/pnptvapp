@@ -2476,7 +2476,15 @@ const startBot = async () => {
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('Content-Type', 'application/json');
 
-        // Validate webhook secret token
+        // Validate webhook secret token.
+        // In production the secret MUST be set — fail closed, not open.
+        if (!webhookSecretToken) {
+          if (process.env.NODE_ENV === 'production') {
+            logger.error('Webhook rejected: WEBHOOK_SECRET_TOKEN unset in production — refusing update');
+            return res.status(500).end();
+          }
+          // dev-only passthrough handled below (webhookSecretToken is falsy, skip comparison)
+        }
         if (webhookSecretToken) {
           const token = req.headers['x-telegram-bot-api-secret-token'];
           if (token !== webhookSecretToken) {
