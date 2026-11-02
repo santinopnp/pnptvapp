@@ -82,6 +82,7 @@ const mainStageController = require('./controllers/mainStageController');
 const SoundCloudService = require('../../services/soundCloudService');
 const AuthentikService = require('../../services/authentikService');
 const { enforceDefaultFollows } = require('../../services/followService');
+const fxRateService = require('../../services/fxRateService');
 
 const PNPTV_SYSTEM_ACCOUNT = '8552451957';
 
@@ -929,6 +930,24 @@ app.get('/api/webapp/geo', asyncHandler(async (req, res) => {
       logger.warn('[geo] pnp-col entitlement check failed', { userId, error: err.message });
     }
   }
+
+  // Country → local currency mapping. Defaults to USD for unmapped countries.
+  const COUNTRY_CURRENCY_MAP = {
+    AR: 'ARS', BO: 'USD', BR: 'BRL', CL: 'CLP', CO: 'COP',
+    CR: 'USD', CU: 'USD', DO: 'USD', EC: 'USD', GT: 'USD',
+    HN: 'USD', MX: 'MXN', NI: 'USD', PA: 'USD', PY: 'USD',
+    PE: 'PEN', PR: 'USD', SV: 'USD', UY: 'USD', VE: 'USD',
+  };
+  const countryCurrency = (country && COUNTRY_CURRENCY_MAP[country]) || 'USD';
+  let exchangeRateUSD = null;
+  if (countryCurrency !== 'USD') {
+    try {
+      exchangeRateUSD = await fxRateService.getRateForCurrency(countryCurrency);
+    } catch (err) {
+      logger.warn('[geo] fxRateService failed', { countryCurrency, error: err.message });
+    }
+  }
+
   return res.json({
     country,
     suggestedLang,
@@ -937,6 +956,9 @@ app.get('/api/webapp/geo', asyncHandler(async (req, res) => {
     isColombia,
     hasPnpCol,
     requiresPnpCol: isColombia && !hasPnpCol,
+    countryCode: country,
+    countryCurrency,
+    exchangeRateUSD,
   });
 }));
 

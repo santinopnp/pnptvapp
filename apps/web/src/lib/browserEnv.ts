@@ -69,8 +69,7 @@ export function smsVerifLikelyBlocked(): boolean {
 }
 
 // True for Safari on desktop and ALL iOS browsers (Chrome/Firefox on iOS still
-// use WebKit under the hood). WebKit's ITP blocks third-party iframes which
-// breaks Stripe's onramp modal — route these straight to Meld.
+// use WebKit under the hood). Kept for callers that use it directly.
 export function isWebKitBrowser(): boolean {
   if (typeof navigator === "undefined") return false;
   if (isIOS()) return true; // every iOS browser is WebKit
@@ -78,17 +77,18 @@ export function isWebKitBrowser(): boolean {
   return /Safari/i.test(ua) && !/Chrome|CriOS|FxiOS|EdgA|OPR/i.test(ua);
 }
 
-// Returns true when Stripe onramp should be skipped and Meld used directly.
-// Covers: Safari/WebKit (iframe blocked by ITP), prior rate-limits, embedded
-// webviews, Telegram WebApp, and LATAM where Stripe failure rates are high.
-export function shouldUseMeld(): boolean {
+// Returns true ONLY when Stripe popup literally cannot open at all —
+// TG webview and other in-app browsers that block window.open entirely.
+// Stripe → Meld skip should only fire here; Safari/iOS gets Stripe first
+// (they can show Stripe's modal fine in recent versions).
+export function shouldSkipToMeld(): boolean {
   if (typeof window === "undefined") return false;
-  if (isWebKitBrowser()) return true;
-  if (isStripeRateLimited()) return true;
-  if (isInAppBrowser()) return true;
-  if (isTelegramWebApp()) return true;
-  if (isLatamUserCached()) return true;
-  return false;
+  return isInAppBrowser() || isTelegramWebApp();
+}
+
+/** @deprecated use shouldSkipToMeld() for pre-emptive skip; let callsite handle rate-limit fallback */
+export function shouldUseMeld(): boolean {
+  return shouldSkipToMeld();
 }
 
 /** @deprecated renamed to shouldUseMeld */
@@ -99,7 +99,7 @@ export const shouldUseMoonPay = shouldUseMeld;
 // Stripe Link rate-limit cache. When Privy's addFunds returns
 // "rate_limited" (Stripe SMS OTP throttled on the user's phone), we persist
 // a flag with 4h TTL so subsequent visits skip Stripe entirely and go
-// straight to MoonPay. Previously each new session re-tried Stripe → got
+// straight to Meld. Previously each new session re-tried Stripe → got
 // rate-limited again → auto-switched → user still waited through the whole
 // SMS OTP timeout. Now we never hit Stripe again until the window clears.
 const STRIPE_RL_KEY = "pnp:stripe_rate_limited_until";
@@ -124,6 +124,30 @@ export function isStripeRateLimited(): boolean {
   } catch { return false; }
 }
 
+// Meld failure cache. When Meld fails (non-cancel) we set a 30-min TTL so
+// the cascade can skip Meld and go straight to MoonPay on the next attempt.
+const MELD_FAILED_KEY = "pnp:meld_failed_until";
+const MELD_FAILED_MS = 30 * 60 * 1000; // 30min
+
+export function markMeldFailed(_reason?: string): void {
+  if (typeof localStorage === "undefined") return;
+  try { localStorage.setItem(MELD_FAILED_KEY, String(Date.now() + MELD_FAILED_MS)); } catch { /* private */ }
+}
+
+export function isMeldFailed(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  try {
+    const raw = localStorage.getItem(MELD_FAILED_KEY);
+    if (!raw) return false;
+    const until = Number(raw);
+    if (!Number.isFinite(until) || until <= Date.now()) {
+      localStorage.removeItem(MELD_FAILED_KEY);
+      return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
 // Apple Pay available in this browser. Reads synchronously — if the user's
 // iPhone has Apple Pay cards registered AND they're in Safari, MoonPay's
 // Apple Pay flow is one tap (no SMS OTP), far better UX than Stripe Link.
@@ -136,35 +160,18 @@ export function hasApplePay(): boolean {
 }
 
 // Reads the LATAM flag the useLatam() hook writes to sessionStorage after
-// hitting /api/webapp/geo. If the fetch hasn't resolved yet (first page
-// load before App bootstrap), returns false → falls back to current
-// Stripe-default behavior. No regression; eventual-consistency is fine
-// because `shouldPreferMoonPay()` is re-evaluated on every Pay click.
+// hitting /api/webapp/geo. Used for local currency display — NOT for routing
+// users away from Stripe (all users get Stripe first now).
 export function isLatamUserCached(): boolean {
   if (typeof sessionStorage === "undefined") return false;
   try { return sessionStorage.getItem("pnptv_geo_latam") === "1"; } catch { return false; }
 }
 
+// Returns true only when BOTH Stripe AND Meld have already been tried and
+// failed on this device. Used as the third-tier escalation condition.
+// Callers should still check shouldSkipToMeld() first for the zero-tier bypass.
 export function shouldPreferMoonPay(): boolean {
   if (typeof window === "undefined") return false;
   if (import.meta.env.VITE_MOONPAY_ONRAMP_ENABLED === "false") return false;
-  const ua = navigator.userAgent || "";
-  // Prior Stripe rate-limit on this device → skip Stripe for 4h
-  if (isStripeRateLimited()) return true;
-  // Android Telegram WebApp
-  if (/Android/i.test(ua) && isTelegramWebApp()) return true;
-  // iOS Telegram WebApp
-  if (isIOS() && isTelegramWebApp()) return true;
-  // iOS social webviews (Instagram/TikTok/Snapchat)
-  if (isIOS() && /Instagram|TikTok|musical_ly|Snapchat/i.test(ua)) return true;
-  // Android social webviews (Instagram/TikTok/Facebook)
-  if (isAndroidSocialWebview()) return true;
-  // iOS Safari with Apple Pay registered → MoonPay's Apple Pay tap is
-  // better UX than Stripe Link's forced SMS OTP first step.
-  if (isIOS() && hasApplePay()) return true;
-  // LATAM users → MoonPay supports local currency rails (COP/MXN/BRL) and
-  // Stripe Link OTP has a much higher failure rate on LATAM phone numbers.
-  if (isLatamUserCached()) return true;
-  return false;
+  return isStripeRateLimited() && isMeldFailed();
 }
-

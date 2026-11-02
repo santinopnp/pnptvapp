@@ -21,7 +21,7 @@ import { createWalletClient, custom, encodeFunctionData, parseUnits } from "viem
 import { base } from "viem/chains";
 import { OpenInBrowserButton } from "@/components/telegram/OpenInBrowserButton";
 import { WalletCheckoutHero, grossUpForOnramp, getPreferredWallet, setPreferredWallet, classifyOnrampError, onrampErrorMessage, shouldOfferOpenInBrowser, popupsUnsupported } from "@/components/payments/PayInWalletChips";
-import { shouldPreferMoonPay, markStripeRateLimited } from "@/lib/browserEnv";
+import { markStripeRateLimited, markMeldFailed, isMeldFailed } from "@/lib/browserEnv";
 
 const USDC_BASE_ADDRESS = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const BASE_CAIP2 = "eip155:8453" as const;
@@ -114,6 +114,9 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
   // below resets it on close — must exist before that effect or React TDZ fires
   // in concurrent-mode renders where effects run before the full hook list.
   const autoSwitchedMoonPayRef = useRef(false);
+  // Tracks whether we have already auto-cascaded to Meld this session so we
+  // don't cascade twice into Meld before escalating to MoonPay.
+  const autoSwitchedMeldRef = useRef(false);
   // Set to true when a Stripe-specific error is caught so the button label
   // changes to signal a different action ("Try another method") on re-tap.
   const [stripeHasFailed, setStripeHasFailed] = useState(false);
@@ -142,9 +145,9 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
       // isn't blocked by a stale true value from the previous session.
       fundInFlightRef.current = false;
       setFundingInFlight(false);
-      // Reset the Stripe→MoonPay auto-switch latch so a fresh modal open can
-      // auto-rescue again if the user is rate-limited next session too.
+      // Reset auto-switch latches so a fresh modal open can cascade again.
       autoSwitchedMoonPayRef.current = false;
+      autoSwitchedMeldRef.current = false;
       return;
     }
     setError(null);
@@ -394,7 +397,7 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
   };
 
 
-  const handleFundForPackage = async (pkg: TokenPackage, opts?: { forceMoonPay?: boolean }) => {
+  const handleFundForPackage = async (pkg: TokenPackage, opts?: { forceMeld?: boolean; forceMoonPay?: boolean }) => {
     if (!activeWallet) return;
     // Guard: Privy throws "Existing fiat onramp flow in progress" if a call is
     // still open. Early-return so we never surface that error to users.
@@ -405,10 +408,10 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
     setError(null);
     setOfferOpenInBrowser(false);
     setPayingPackageId(pkg.id);
+
     try {
-      // grossUpForOnramp adds a fee buffer so USDC that arrives ≥ pack price; enforces $15 minimum.
       const grossed = grossUpForOnramp(price);
-      if (opts?.forceMoonPay === true || shouldPreferMoonPay()) {
+      if (opts?.forceMoonPay === true || opts?.forceMeld === true) {
         await fundWallet({
           address: activeWallet.address,
           options: {
@@ -419,6 +422,7 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
           },
         });
       } else {
+        // Default first tier: Stripe
         await addFunds({
           destination: {
             address: activeWallet.address,
@@ -428,10 +432,8 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
           fiat: { defaultAmount: grossed, source: { defaultAsset: "usd" } },
         });
       }
-      // Poll balance until USDC covers the pack, then auto-trigger the on-chain
-      // Ru$h purchase. MoonPay LATAM (COP/MXN/BRL) can take 3–5min to clear local
-      // PSP, so give it a longer window on that branch; Stripe keeps 120s.
-      const pollTimeoutMs = shouldPreferMoonPay() ? 300_000 : 120_000;
+      // Poll balance until USDC covers the pack, then auto-trigger on-chain Ru$h purchase.
+      const pollTimeoutMs = 120_000;
       const deadline = Date.now() + pollTimeoutMs;
       let bal = walletUsdc ?? 0;
       while (Date.now() < deadline && bal < price) {
@@ -458,12 +460,28 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
       const msg = err instanceof Error ? err.message : String(err);
       const kind = classifyOnrampError(msg);
       if (kind === "cancel") return;
-      // Stripe Link "Too many attempts" — silently retry the same package via
-      // MoonPay (card → card hop). One-shot via autoSwitchedMoonPayRef.
-      if (kind === "rate_limited" && !autoSwitchedMoonPayRef.current && !opts?.forceMoonPay) {
+
+      // Stripe rate-limit or failure → cascade to Meld (one-shot per session).
+      if ((kind === "rate_limited" || kind === "stripe_failed" || kind === "card_blocked") &&
+          !autoSwitchedMeldRef.current && !opts?.forceMeld && !opts?.forceMoonPay) {
+        autoSwitchedMeldRef.current = true;
+        if (kind === "rate_limited") markStripeRateLimited();
+        reportWalletClientError("buyTokensFundWallet_stripe_switch_to_meld", err, {
+          surface: "rush", packageId: pkg.id, amountUsd: price,
+          address: activeWallet?.address, walletType: activeWallet?.walletClientType,
+        });
+        fundInFlightRef.current = false;
+        setFundingInFlight(false);
+        setPayingPackageId(null);
+        setTimeout(() => { handleFundForPackage(pkg, { forceMeld: true }); }, 50);
+        return;
+      }
+
+      // Meld failure → cascade to MoonPay (one-shot per session).
+      if (opts?.forceMeld && !autoSwitchedMoonPayRef.current) {
         autoSwitchedMoonPayRef.current = true;
-        markStripeRateLimited();
-        reportWalletClientError("buyTokensFundWallet_rate_limited_switch_to_moonpay", err, {
+        markMeldFailed();
+        reportWalletClientError("buyTokensFundWallet_meld_switch_to_moonpay", err, {
           surface: "rush", packageId: pkg.id, amountUsd: price,
           address: activeWallet?.address, walletType: activeWallet?.walletClientType,
         });
@@ -473,11 +491,10 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
         setTimeout(() => { handleFundForPackage(pkg, { forceMoonPay: true }); }, 50);
         return;
       }
-      // MoonPay popup blocked or provider error → next tap uses Stripe
+
       if (!stripeHasFailed && (kind === "popup_blocked" || kind === "provider_failed" || kind === "provider_region" || kind === "status_timeout")) {
         setStripeHasFailed(true);
       }
-      // Card decline / Stripe failure
       if (kind === "stripe_failed" || kind === "card_blocked") {
         setStripeHasFailed(true);
       }
@@ -498,7 +515,7 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
   // Card onramp → auto-buy flow for custom amounts and preset packages.
   // Mirrors handleFundForPackage. When pkgId is provided, actualTokens uses
   // the package's real token count (including bonus) instead of the flat rate.
-  const handleFundForCustomAmount = async (usd: number, tokens?: number, pkgId?: string, closeOnCancel = false, opts?: { forceMoonPay?: boolean }) => {
+  const handleFundForCustomAmount = async (usd: number, tokens?: number, pkgId?: string, closeOnCancel = false, opts?: { forceMeld?: boolean; forceMoonPay?: boolean }) => {
     if (!activeWallet) return;
     // Same guard as handleFundForPackage — prevents the "Existing fiat onramp
     // flow in progress" Privy error on multi-tap before the modal opens.
@@ -511,7 +528,17 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
     setPayingCustom(true);
     try {
       const grossed = grossUpForOnramp(usd);
-      if (opts?.forceMoonPay === true || shouldPreferMoonPay()) {
+      if (opts?.forceMoonPay === true) {
+        await fundWallet({
+          address: activeWallet.address,
+          options: {
+            chain: base,
+            amount: grossed,
+            asset: { erc20: USDC_BASE_ADDRESS as `0x${string}` },
+            card: { preferredProvider: "moonpay" },
+          },
+        });
+      } else if (opts?.forceMeld === true) {
         await fundWallet({
           address: activeWallet.address,
           options: {
@@ -522,6 +549,7 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
           },
         });
       } else {
+        // Default: Stripe first
         await addFunds({
           destination: {
             address: activeWallet.address,
@@ -531,8 +559,7 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
           fiat: { defaultAmount: grossed, source: { defaultAsset: "usd" } },
         });
       }
-      // 5min window on MoonPay for LATAM PSP settlement; 120s on Stripe.
-      const pollTimeoutMs = shouldPreferMoonPay() ? 300_000 : 120_000;
+      const pollTimeoutMs = 120_000;
       const deadline = Date.now() + pollTimeoutMs;
       let bal = walletUsdc ?? 0;
       while (Date.now() < deadline && bal < usd) {
@@ -543,7 +570,6 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
       if (bal >= usd) {
         await _executeIntent("usdc", { tokens: actualTokens, ...(pkgId ? { packageId: pkgId } : {}) }, actualTokens, usd);
       } else if (closeOnCancel) {
-        // Auto-trigger mode: user closed Privy onramp (or it resolved silently).
         onClose();
       } else {
         setError(es
@@ -557,11 +583,28 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
         if (closeOnCancel) onClose();
         return;
       }
-      // Stripe Link "Too many attempts" → silently retry same amount via MoonPay.
-      if (kind === "rate_limited" && !autoSwitchedMoonPayRef.current && !opts?.forceMoonPay) {
+
+      // Stripe rate-limit or failure → cascade to Meld (one-shot per session).
+      if ((kind === "rate_limited" || kind === "stripe_failed" || kind === "card_blocked") &&
+          !autoSwitchedMeldRef.current && !opts?.forceMeld && !opts?.forceMoonPay) {
+        autoSwitchedMeldRef.current = true;
+        if (kind === "rate_limited") markStripeRateLimited();
+        reportWalletClientError("buyTokensFundWallet_stripe_switch_to_meld", err, {
+          surface: "rush", packageId: pkgId, amountUsd: usd,
+          address: activeWallet?.address, walletType: activeWallet?.walletClientType,
+        });
+        fundInFlightRef.current = false;
+        setFundingInFlight(false);
+        setPayingCustom(false);
+        setTimeout(() => { handleFundForCustomAmount(usd, tokens, pkgId, closeOnCancel, { forceMeld: true }); }, 50);
+        return;
+      }
+
+      // Meld failure → cascade to MoonPay (one-shot per session).
+      if (opts?.forceMeld && !autoSwitchedMoonPayRef.current) {
         autoSwitchedMoonPayRef.current = true;
-        markStripeRateLimited();
-        reportWalletClientError("buyTokensFundWallet_rate_limited_switch_to_moonpay", err, {
+        markMeldFailed();
+        reportWalletClientError("buyTokensFundWallet_meld_switch_to_moonpay", err, {
           surface: "rush", packageId: pkgId, amountUsd: usd,
           address: activeWallet?.address, walletType: activeWallet?.walletClientType,
         });
@@ -571,25 +614,22 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
         setTimeout(() => { handleFundForCustomAmount(usd, tokens, pkgId, closeOnCancel, { forceMoonPay: true }); }, 50);
         return;
       }
+
       reportWalletClientError("buyTokensFundWallet", err, {
         surface: "rush", packageId: pkgId, amountUsd: usd,
         address: activeWallet?.address, walletType: activeWallet?.walletClientType,
         onrampErrorKind: kind,
       });
       if (closeOnCancel && kind === "other") {
-        // Auto-trigger mode: close on generic errors rather than flashing the UI.
         onClose();
         return;
       }
-      // MoonPay popup blocked or provider failure → next tap uses Stripe
       if (!stripeHasFailed && (kind === "popup_blocked" || kind === "provider_failed" || kind === "provider_region" || kind === "status_timeout")) {
         setStripeHasFailed(true);
       }
       if (kind === "stripe_failed" || kind === "card_blocked") {
         setStripeHasFailed(true);
       }
-      // Known onramp failures need an explanation and a next step (other
-      // provider / open in browser) — unlock the UI instead of closing.
       setAutoTriggerDone(true);
       setError(onrampErrorMessage(kind, es, msg));
       setOfferOpenInBrowser(shouldOfferOpenInBrowser(kind));

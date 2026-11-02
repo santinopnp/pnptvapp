@@ -24,7 +24,7 @@ import {
   Copy,
   X as XIcon,
 } from "lucide-react";
-import { shouldUseMeld, markStripeRateLimited } from "@/lib/browserEnv";
+import { shouldSkipToMeld, markStripeRateLimited, markMeldFailed, isMeldFailed } from "@/lib/browserEnv";
 import { grossUpForOnramp } from "@/components/payments/PayInWalletChips";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -63,6 +63,34 @@ interface CallIntent {
 
 function fmt(amount: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
+}
+
+// Indicative local-currency equivalents for LATAM countries.
+// Rates are approximate hard-coded values — display only, never passed to Privy.
+const FX_RATES: Record<string, { currency: string; rate: number; locale: string }> = {
+  CO: { currency: "COP", rate: 4200,  locale: "es-CO" },
+  MX: { currency: "MXN", rate: 17.5,  locale: "es-MX" },
+  BR: { currency: "BRL", rate: 5.2,   locale: "pt-BR" },
+  AR: { currency: "ARS", rate: 950,   locale: "es-AR" },
+  CL: { currency: "CLP", rate: 940,   locale: "es-CL" },
+};
+
+function fmtLocalCurrency(amountUsd: number): string | null {
+  try {
+    const country = sessionStorage.getItem("pnptv_geo_country");
+    if (!country) return null;
+    const fx = FX_RATES[country.toUpperCase()];
+    if (!fx) return null;
+    const local = amountUsd * fx.rate;
+    const formatted = new Intl.NumberFormat(fx.locale, {
+      style: "currency",
+      currency: fx.currency,
+      maximumFractionDigits: fx.currency === "CLP" ? 0 : 0,
+    }).format(local);
+    return `~${formatted}`;
+  } catch {
+    return null;
+  }
 }
 
 
@@ -546,17 +574,24 @@ interface AccountStepProps {
   onEmailCapture: (email: string) => void;
 }
 
-// Returns true (account exists), false (confirmed no account), or null (network/server error — uncertain)
+// Returns true (account exists), false (confirmed no account), or null (network/server error — uncertain).
+// Aborts after 5s and treats that as uncertain (null) rather than blocking the user.
 async function checkPnptvAccount(email: string): Promise<boolean | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(`/api/checkout/account-check?email=${encodeURIComponent(email)}`, {
       credentials: "include",
+      signal: controller.signal,
     });
     if (!res.ok) return null;
     const data = await res.json();
     return data.hasAccount === true;
-  } catch {
+  } catch (e) {
+    if (e instanceof Error && e.name === "AbortError") return null;
     return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -816,12 +851,14 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
   const { depositFunds } = useDepositFunds();
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [switchingMsg, setSwitchingMsg] = useState<string | null>(null);
 
   const gross = Number(grossUpForOnramp(amountUsd));
   const fee = +(gross - amountUsd).toFixed(2);
   const monthlyEq = durationDays && durationDays >= 365
     ? (amountUsd / 12).toFixed(2)
     : null;
+  const localEq = fmtLocalCurrency(gross);
 
   const isUserCancel = (err: unknown): boolean => {
     const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
@@ -829,9 +866,9 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       msg.includes("user_exited") || msg.includes("user closed");
   };
 
-  const tryPay = async (provider: "stripe" | "meld") => {
-    // "meld" is not a valid FiatOnrampProviderHint — Privy only knows "stripe",
-    // "moonpay", "coinbase". Meld routes through moonpay in the Privy aggregator.
+  const tryPay = async (provider: "stripe" | "meld" | "moonpay") => {
+    // Privy only accepts "stripe", "moonpay", "coinbase" as provider hints.
+    // Meld routes through "moonpay" in the Privy aggregator; MoonPay as 3rd tier also uses "moonpay".
     const hint = provider === "stripe" ? "stripe" : "moonpay";
     return await depositFunds({
       destination: { wallet: receiverAddress, asset: USDC_BASE_ADDRESS, chain: "eip155:8453" },
@@ -848,27 +885,39 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
     if (paying) return;
     setPaying(true);
     setError(null);
+    setSwitchingMsg(null);
 
     try {
-      // Safari/iOS WebKit blocks Stripe's iframe via ITP — go straight to Meld.
-      // Also skip Stripe when rate-limited, in a webview, or LATAM (high failure rate).
-      const useMeld = shouldUseMeld();
       let result;
 
-      if (useMeld) {
+      if (shouldSkipToMeld()) {
+        // Popup-blocked environment — go straight to Meld.
         result = await tryPay("meld");
       } else {
+        // Tier 1: Stripe Link
         try {
           result = await tryPay("stripe");
         } catch (stripeErr) {
           if (isUserCancel(stripeErr)) throw stripeErr;
-          // Persist rate-limit flag so we skip Stripe for 4h on this device
+          // Rate-limit or any Stripe failure → persist flag, cascade to Meld.
           const msg = (stripeErr instanceof Error ? stripeErr.message : String(stripeErr)).toLowerCase();
           if (msg.includes("rate") || msg.includes("too many")) markStripeRateLimited();
-          // Silent automatic fallback — user never sees the error
-          result = await tryPay("meld");
+          setSwitchingMsg("Switching payment method…");
+          // Tier 2: Meld
+          try {
+            result = await tryPay("meld");
+          } catch (meldErr) {
+            if (isUserCancel(meldErr)) throw meldErr;
+            // Meld failed — record it and try MoonPay.
+            markMeldFailed();
+            setSwitchingMsg("Trying another option…");
+            // Tier 3: MoonPay
+            result = await tryPay("moonpay");
+          }
         }
       }
+
+      setSwitchingMsg(null);
 
       if (!user) {
         throw new Error("Session expired. Please refresh the page and try again.");
@@ -881,8 +930,9 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
         throw new Error("Payment completed but the result was unexpected. Please contact support — your payment was received.");
       }
     } catch (err: unknown) {
+      setSwitchingMsg(null);
       if (!isUserCancel(err)) {
-        setError(err instanceof Error ? err.message : "Payment could not be completed. Please try again.");
+        setError(err instanceof Error ? err.message : "Payment unavailable, please try again later.");
       }
     } finally {
       setPaying(false);
@@ -926,6 +976,9 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
             {monthlyEq && (
               <p className="text-[11px] text-pnp-textSecondary/60 mt-0.5">= ${monthlyEq}/mo</p>
             )}
+            {localEq && (
+              <p className="text-[11px] text-pnp-textSecondary/60 mt-0.5">{localEq}</p>
+            )}
           </div>
           <span className="text-xl font-black text-pnp-textPrimary">{fmt(gross)}</span>
         </div>
@@ -940,6 +993,18 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
         >
           <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-pnp-error" aria-hidden="true" />
           <p className="text-sm text-pnp-textSecondary">{error}</p>
+        </div>
+      )}
+
+      {switchingMsg && (
+        <div
+          className="flex items-center gap-2.5 px-4 py-3 rounded-xl border text-sm"
+          style={{ background: "rgba(212,0,122,0.07)", borderColor: "rgba(212,0,122,0.25)" }}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="w-3.5 h-3.5 border-2 border-pnp-accent border-t-transparent rounded-full animate-spin flex-shrink-0" aria-hidden="true" />
+          <span className="text-pnp-textSecondary">{switchingMsg}</span>
         </div>
       )}
 
@@ -1281,6 +1346,7 @@ function CheckoutInner() {
   const [email, setEmail] = useState("");
   const [receiverAddress, setReceiverAddress] = useState<string>("");
   const [configReady, setConfigReady] = useState(false);
+  const [configRetrying, setConfigRetrying] = useState(false);
   const [showCryptoModal, setShowCryptoModal] = useState(false);
   const [pendingPlan, setPendingPlan] = useState<SubscriptionPlan | null>(null);
   const [profileEmail, setProfileEmail] = useState<string | null>(null);
@@ -1294,15 +1360,37 @@ function CheckoutInner() {
 
   // Load receiver address from backend config. configReady + a non-empty
   // address gate the Pay step so depositFunds never fires without it.
+  // Retries 3× (2s / 4s / 8s backoff) before giving up and showing the
+  // "Checkout temporarily unavailable" banner.
   useEffect(() => {
-    fetch("/api/checkout/config")
-      .then((r) => r.json())
-      .then((data) => {
-        const addr = typeof data?.receiverAddress === "string" ? data.receiverAddress : "";
-        if (/^0x[a-fA-F0-9]{40}$/.test(addr)) setReceiverAddress(addr);
-      })
-      .catch(() => {/* Pay stays disabled; see configError banner */})
-      .finally(() => setConfigReady(true));
+    let cancelled = false;
+    const delays = [0, 2000, 4000, 8000];
+    const attempt = async () => {
+      for (let i = 0; i < delays.length; i++) {
+        if (cancelled) return;
+        if (delays[i] > 0) {
+          setConfigRetrying(true);
+          await new Promise((r) => setTimeout(r, delays[i]));
+        }
+        if (cancelled) return;
+        try {
+          const r = await fetch("/api/checkout/config");
+          const data = await r.json();
+          const addr = typeof data?.receiverAddress === "string" ? data.receiverAddress : "";
+          if (/^0x[a-fA-F0-9]{40}$/.test(addr)) {
+            setReceiverAddress(addr);
+            setConfigRetrying(false);
+            setConfigReady(true);
+            return;
+          }
+        } catch { /* continue to next attempt */ }
+      }
+      // All attempts exhausted — configReady=true with empty address triggers the error banner.
+      setConfigRetrying(false);
+      setConfigReady(true);
+    };
+    void attempt();
+    return () => { cancelled = true; };
   }, []);
 
   // Fetch token packages from backend (single source of truth)
@@ -1546,7 +1634,18 @@ function CheckoutInner() {
           )}
 
           {/* Pay step */}
-          {step === "pay" && configReady && !receiverAddress && (
+          {step === "pay" && configRetrying && !receiverAddress && (
+            <div
+              className="flex items-center gap-3 p-4 mb-4 rounded-xl border"
+              style={{ background: "rgba(212,0,122,0.07)", borderColor: "rgba(212,0,122,0.25)" }}
+              role="status"
+              aria-live="polite"
+            >
+              <div className="w-4 h-4 border-2 border-pnp-accent border-t-transparent rounded-full animate-spin flex-shrink-0" aria-hidden="true" />
+              <p className="text-sm text-pnp-textSecondary">Retrying…</p>
+            </div>
+          )}
+          {step === "pay" && configReady && !configRetrying && !receiverAddress && (
             <div
               className="flex items-start gap-3 p-4 mb-4 rounded-xl border"
               style={{ background: "rgba(255,69,58,0.08)", borderColor: "rgba(255,69,58,0.25)" }}
