@@ -372,7 +372,26 @@ async function _slackNeedsReview(inflow, why) {
  *      (fulfilled now if their PNPtv account exists, else claimable on login).
  *   3. Anything else → needs_review row + Slack; an admin attributes it.
  */
+// In-flight guard: prevents concurrent sweeps when a tick runs longer than
+// the cron cadence (now */10 — 3× tighter than the previous 7,37). Duplicate
+// inflow processing is already guarded at the row level (23505 on insert),
+// but overlapping sweeps still double Alchemy spend on slow sweeps.
+let _sweepInFlight = false;
+
 async function sweepOrphans() {
+  if (_sweepInFlight) {
+    logger.warn('[privyCheckoutOrphan] sweep already in flight — skipping this tick');
+    return { scanned: 0, orphans: 0, auto_claimed: 0, emailed: 0, unmatchable: 0, review: 0, revived: 0, skipped: 'already_in_flight' };
+  }
+  _sweepInFlight = true;
+  try {
+    return await _sweepOrphansInner();
+  } finally {
+    _sweepInFlight = false;
+  }
+}
+
+async function _sweepOrphansInner() {
   const started = Date.now();
   const splits = _splitWallets();
   if (splits.length === 0) {
