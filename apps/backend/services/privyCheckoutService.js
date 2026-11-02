@@ -328,19 +328,20 @@ async function _grantEntitlements({ pnptvUserId, plan, txHash, checkoutPaymentId
     const entitlementIds = [];
     let newGrantCount = 0;
     for (const addOn of addOns) {
-      // Pre-check: if user already has a lifetime or still-active entitlement
-      // for this add-on, the DB trigger will block any UPDATE attempt.
-      // Reuse the existing row and skip the insert entirely.
+      // Only skip when the user already holds a LIFETIME entitlement — nothing
+      // left to upgrade. For non-lifetime active rows (incl. trials), fall
+      // through to the ON CONFLICT UPDATE which correctly extends time and
+      // flips is_lifetime when the new grant upgrades the existing coverage.
       const { rows: existing } = await client.query(
         `SELECT id FROM user_entitlements
            WHERE user_id = $1 AND add_on_id = $2
              AND creator_id IS NULL
-             AND (is_lifetime = true OR expires_at > NOW())
+             AND is_lifetime = true
            LIMIT 1`,
         [String(pnptvUserId), addOn.id]
       );
       if (existing.length > 0) {
-        logger.info('[privyCheckout] user already has active/lifetime entitlement — skipping grant', {
+        logger.info('[privyCheckout] user already has lifetime entitlement — skipping grant', {
           pnptvUserId, addOnId: addOn.id, existingId: existing[0].id,
         });
         entitlementIds.push(Number(existing[0].id));
