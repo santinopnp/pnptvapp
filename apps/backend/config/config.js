@@ -11,8 +11,6 @@ module.exports = {
   // ==================== URLS ====================
   BOT_WEBHOOK_DOMAIN: process.env.BOT_WEBHOOK_DOMAIN || 'https://pnptv.app',
   BOT_WEBHOOK_PATH: process.env.BOT_WEBHOOK_PATH || '/webhook/telegram',
-  EPAYCO_WEBHOOK_PATH: process.env.EPAYCO_WEBHOOK_PATH || '/api/webhooks/epayco',
-  DAIMO_WEBHOOK_PATH: process.env.DAIMO_WEBHOOK_PATH || '/api/webhooks/daimo',
 
   // ==================== ADMIN & CHANNELS ====================
   ADMIN_USER_IDS: process.env.ADMIN_USER_IDS?.split(',').map(id => id.trim()) || [],
@@ -57,21 +55,6 @@ module.exports = {
   // ==================== SENTRY ====================
   SENTRY_DSN: process.env.SENTRY_DSN,
   SENTRY_ENVIRONMENT: process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV,
-
-  // ==================== PAYMENT PROVIDERS ====================
-  // ePayco
-  EPAYCO_PUBLIC_KEY: process.env.EPAYCO_PUBLIC_KEY,
-  EPAYCO_PRIVATE_KEY: process.env.EPAYCO_PRIVATE_KEY,
-  EPAYCO_P_CUST_ID: process.env.EPAYCO_P_CUST_ID,
-  EPAYCO_P_KEY: process.env.EPAYCO_P_KEY,
-  EPAYCO_TEST_MODE: process.env.EPAYCO_TEST_MODE === 'true',
-
-  // Daimo
-  DAIMO_API_KEY: process.env.DAIMO_API_KEY,
-  DAIMO_APP_ID: process.env.DAIMO_APP_ID,
-  DAIMO_TREASURY_ADDRESS: process.env.DAIMO_TREASURY_ADDRESS,
-  DAIMO_REFUND_ADDRESS: process.env.DAIMO_REFUND_ADDRESS,
-  DAIMO_WEBHOOK_SECRET: process.env.DAIMO_WEBHOOK_SECRET,
 
   // ==================== EMAIL CONFIGURATION ====================
   // SendGrid

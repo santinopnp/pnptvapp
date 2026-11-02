@@ -13829,8 +13829,6 @@ app.post('/api/proxy/live/tips/callback', webhookLimiter, asyncHandler(async (re
 // DASH TOKEN WALLET ROUTES
 // ==========================================
 const DashTokenService = require('../../services/dashTokenService');
-// Note: btcpay config require removed 2026-07-31 — BTCPay/Dash retired.
-// config/btcpay.js still exists for the /api/webhooks/btcpay tombstone route.
 
 // GET /api/wallet/balance — get current user's token balance + DPNS
 app.get('/api/wallet/balance', requireSessionAuth, asyncHandler(async (req, res) => {
@@ -15760,17 +15758,6 @@ app.get('/api/webapp/payments/history', requireSessionAuth, asyncHandler(async (
   return res.json({ success: true, payments });
 }));
 
-// POST /api/webhooks/btcpay — BTCPay Server webhook (Dash payment confirmed)
-// Full handler extracted to btcpayWebhookController for maintainability.
-const btcpayWebhookController = require('./controllers/btcpayWebhookController');
-app.post('/api/webhooks/btcpay', webhookLimiter, asyncHandler(btcpayWebhookController.handleBtcpayWebhook));
-
-// POST /api/webhooks/epayco (legacy webhook endpoint stub for health/compatibility checks)
-app.post('/api/webhooks/epayco', webhookLimiter, express.json(), (req, res) => res.json({ status: 'deprecated', provider: 'epayco' }));
-
-// POST /api/webhooks/daimo (legacy webhook endpoint stub for health/compatibility checks)
-app.post('/api/webhooks/daimo', webhookLimiter, express.json(), (req, res) => res.json({ status: 'deprecated', provider: 'daimo' }));
-
 // ── Crypto on-chain payments (Privy / Wagmi / USDC on Base) ──────────────────
 
 // Rate limiter: 5 payment intents per user per minute to prevent intent flooding
@@ -15895,8 +15882,7 @@ app.post('/api/webhooks/alchemy-base', webhookLimiter, asyncHandler(async (req, 
 // literal string "[object Object]", which can never match Mux's real
 // HMAC. Every single webhook call 401'd as a result (confirmed in prod
 // logs: Mux retrying indefinitely, no upload ever finishing processing).
-// Fixed to use req.rawBody, mirroring the working BTCPay webhook
-// (btcpayWebhookController.js).
+// Fixed to use req.rawBody.
 app.post('/api/webhooks/mux',
   webhookLimiter,
   asyncHandler(async (req, res) => {

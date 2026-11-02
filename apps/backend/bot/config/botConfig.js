@@ -20,19 +20,6 @@ const config = {
   nodeEnv: process.env.NODE_ENV || 'development',
   webDomain: process.env.WEB_DOMAIN || 'https://pnptv.app',
 
-  // Payment configuration
-  payments: {
-    epayco: {
-      publicKey: process.env.EPAYCO_PUBLIC_KEY,
-      privateKey: process.env.EPAYCO_PRIVATE_KEY,
-      testMode: process.env.EPAYCO_TEST_MODE === 'true',
-    },
-    daimoPay: {
-      apiKey: process.env.DAIMO_PAY_API_KEY,
-      webhookSecret: process.env.DAIMO_PAY_WEBHOOK_SECRET,
-    },
-  },
-
   // Sentry configuration
   sentry: {
     dsn: process.env.SENTRY_DSN,

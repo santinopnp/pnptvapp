@@ -62,3 +62,5 @@ apps/web/public/broadcast/*.mp4
 
 # Local tutorial media — not for git (101MB, belongs on CDN)
 /static/
+.env.production.bak*
+.env.production.pre-rotation.*
