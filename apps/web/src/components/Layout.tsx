@@ -22,7 +22,6 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { FeaturedModelInterstitial, PnpFamWelcomeGate } from "@/components/badges/PnpFamWelcomeGate";
 import { MenPageBanner } from "@/components/AdSlot";
 import { Toast } from "@/components/Toast";
-import { FaceMatchConsentHost } from "@/components/safety/FaceMatchConsentHost";
 import { PolicyUpdateModal } from "@/components/safety/PolicyUpdateModal";
 import { ContentReviewNotice } from "@/components/safety/ContentReviewNotice";
 import { useNearbyToggle } from "@/components/NearbyBadge";
@@ -2209,8 +2208,6 @@ export function Layout() {
       {isAuthenticated && user?.ageVerified && user?.termsAccepted && (
         <>
           <PolicyUpdateModal />
-          <ContentReviewNotice />
-          <FaceMatchConsentHost />
           <ContentReviewNotice />
         </>
       )}
