@@ -8,18 +8,12 @@ import {
 import { base } from "viem/chains";
 import { AlertTriangle, CheckCircle, ArrowLeft, Shield, Lock } from "lucide-react";
 import { shouldUseMeld, markStripeRateLimited } from "@/lib/browserEnv";
+import { grossUpForOnramp } from "@/components/payments/PayInWalletChips";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const PRESET_AMOUNTS = [5, 10, 25, 50, 100] as const;
-
-// Meld charges ~3.9% on LATAM credit cards. Gross up so the platform
-// receives the full amount after the fee (same logic as Checkout.tsx).
-const MELD_FEE_PCT = 0.039;
-
-function grossPrice(net: number): number {
-  return Math.ceil((net / (1 - MELD_FEE_PCT)) * 100) / 100;
-}
+const USDC_BASE_ADDRESS = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 
 function fmt(amount: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
@@ -84,12 +78,13 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
 
   const tryPay = useCallback(
     async (provider: "stripe" | "meld", gross: number) => {
+      const hint = provider === "stripe" ? "stripe" : "moonpay";
       return await depositFunds({
-        destination: { wallet: config.receiverAddress as `0x${string}`, asset: "usdc", chain: "base" },
+        destination: { wallet: config.receiverAddress as `0x${string}`, asset: USDC_BASE_ADDRESS, chain: "eip155:8453" },
         fiat: {
           environment: "production",
-          defaultAmount: gross.toFixed(2),
-          preferredProvider: provider as any,
+          defaultAmount: String(gross),
+          preferredProvider: hint,
           source: { defaultAsset: "usd" },
         },
       });
@@ -103,7 +98,7 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
     setPayError(null);
 
     const amount = resolvedAmount;
-    const gross = grossPrice(amount);
+    const gross = Number(grossUpForOnramp(amount));
 
     try {
       const useMeld = shouldUseMeld();
@@ -196,7 +191,7 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
 
   // ── Step 1: Amount selection ───────────────────────────────────────────────
   if (step === "amount") {
-    const gross = grossPrice(resolvedAmount);
+    const gross = Number(grossUpForOnramp(resolvedAmount));
     const fee = +(gross - resolvedAmount).toFixed(2);
 
     return (
@@ -317,7 +312,7 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
 
   // ── Step 2: Pay ────────────────────────────────────────────────────────────
   if (step === "pay") {
-    const gross = grossPrice(donatedAmount);
+    const gross = Number(grossUpForOnramp(donatedAmount));
     const fee = +(gross - donatedAmount).toFixed(2);
 
     return (
