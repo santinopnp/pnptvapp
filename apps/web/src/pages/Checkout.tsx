@@ -65,7 +65,7 @@ function fmt(amount: number): string {
 }
 
 // Indicative local-currency equivalents for LATAM countries.
-// Rates are approximate hard-coded values — display only, never passed to Privy.
+// Rates are approximate fallback values — live rate from geo API takes precedence.
 const FX_RATES: Record<string, { currency: string; rate: number; locale: string }> = {
   CO: { currency: "COP", rate: 4200,  locale: "es-CO" },
   MX: { currency: "MXN", rate: 17.5,  locale: "es-MX" },
@@ -80,11 +80,14 @@ function fmtLocalCurrency(amountUsd: number): string | null {
     if (!country) return null;
     const fx = FX_RATES[country.toUpperCase()];
     if (!fx) return null;
-    const local = amountUsd * fx.rate;
+    // Prefer live rate fetched from geo API, fall back to static table.
+    const liveRate = parseFloat(sessionStorage.getItem("pnptv_geo_rate") || "");
+    const rate = (liveRate > 0) ? liveRate : fx.rate;
+    const local = amountUsd * rate;
     const formatted = new Intl.NumberFormat(fx.locale, {
       style: "currency",
       currency: fx.currency,
-      maximumFractionDigits: fx.currency === "CLP" ? 0 : 0,
+      maximumFractionDigits: 0,
     }).format(local);
     return `~${formatted}`;
   } catch {
@@ -1217,6 +1220,18 @@ function CheckoutInner() {
   useEffect(() => {
     getProfile()
       .then((r) => { if (r.profile?.email) setProfileEmail(r.profile.email); })
+      .catch(() => {});
+  }, []);
+
+  // Fetch geo so fmtLocalCurrency can show indicative local-currency equivalent.
+  useEffect(() => {
+    if (sessionStorage.getItem("pnptv_geo_country")) return; // already cached this session
+    fetch("/api/webapp/geo", { credentials: "include" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.countryCode) sessionStorage.setItem("pnptv_geo_country", d.countryCode);
+        if (d?.exchangeRateUSD) sessionStorage.setItem("pnptv_geo_rate", String(d.exchangeRateUSD));
+      })
       .catch(() => {});
   }, []);
 
