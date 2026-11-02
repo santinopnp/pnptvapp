@@ -86,11 +86,7 @@ const registerAgeVerificationHandlers = (bot) => {
   });
 
   // age_confirm_yes and age_confirm_no are handled by onboarding.js which is
-  // registered first — handlers here would be unreachable dead code.
-      const lang = getLanguage(ctx);
-      await ctx.reply(t('error', lang));
-    }
-  });
+  // registered first — registering them here would be unreachable dead code.
 };
 
 /**

@@ -163,7 +163,7 @@ const startCronJobs = async (bot = null) => {
     // Privy email with linking instructions. The existing claim flow on
     // register / login / email-change auto-grants once the user links up.
     const PrivyCheckoutOrphanService = require(path.join(backendPath, 'services/privyCheckoutOrphanService'));
-    cron.schedule(process.env.PRIVY_CHECKOUT_ORPHAN_CRON || '7,37 * * * *', async () => {
+    cron.schedule(process.env.PRIVY_CHECKOUT_ORPHAN_CRON || '*/10 * * * *', async () => {
       try {
         const results = await PrivyCheckoutOrphanService.sweepOrphans();
         if (results.orphans > 0) {

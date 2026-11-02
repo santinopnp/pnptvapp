@@ -6,8 +6,15 @@ const logger = require('../utils/logger');
 const USDC_BASE   = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const USDC_DECIMALS = 6;
 const SLIPPAGE_TOLERANCE = 0.05; // 5% — on-ramp fees eat 2-4%
-const PENDING_TIMEOUT_MS = 2 * 60 * 60 * 1000; // 2 hours → mark failed
+const PENDING_TIMEOUT_MS = 30 * 60 * 1000; // 30 min → mark failed. Legit
+// on-ramps settle in 5–10 min; a longer wait only delays the retry email
+// without recovering more real payments.
 const MATCH_WINDOW_MS = 2 * 60 * 60 * 1000; // match inflows within 2h of record
+
+// Alerting state for the retry pass. We only want a loud log when the retry
+// query starts failing REPEATEDLY — typically a schema drift (bit us 2026-11-02
+// when migration 443 lagged behind the deploy).
+let _retryFailureStreak = 0;
 
 /**
  * Query Alchemy for USDC inflows to a receiver on Base.
@@ -305,8 +312,22 @@ async function reconcilePendingPayments() {
   }
 
   let retried = 0;
-  try { retried = await _retryUnfulfilled(); } catch (err) {
-    logger.warn('[privyCheckoutReconcile] retry pass failed', { err: err.message });
+  try {
+    retried = await _retryUnfulfilled();
+    if (_retryFailureStreak > 0) {
+      logger.info('[privyCheckoutReconcile] retry pass recovered', { previousStreak: _retryFailureStreak });
+      _retryFailureStreak = 0;
+    }
+  } catch (err) {
+    _retryFailureStreak++;
+    const line = { err: err.message, streak: _retryFailureStreak };
+    // Escalate to ERROR after 5 consecutive failures so any log-level alert
+    // routing fires exactly once per outage, not every 2 minutes.
+    if (_retryFailureStreak === 5) {
+      logger.error('[privyCheckoutReconcile] retry pass failing — 5 consecutive misses, likely schema drift', line);
+    } else {
+      logger.warn('[privyCheckoutReconcile] retry pass failed', line);
+    }
   }
 
   const { rows: pending } = await query(
