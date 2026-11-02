@@ -25,6 +25,7 @@ import {
   X as XIcon,
 } from "lucide-react";
 import { shouldUseMeld, markStripeRateLimited } from "@/lib/browserEnv";
+import { grossUpForOnramp } from "@/components/payments/PayInWalletChips";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -32,9 +33,8 @@ import { shouldUseMeld, markStripeRateLimited } from "@/lib/browserEnv";
 // hard-coded fallback: a stale address would send real money to a wallet the
 // reconciler does not watch, so Pay stays disabled until the config loads.
 
-// Meld/Swapped charges ~3.9% on LATAM credit cards.
-// We gross-up so the platform receives the full plan price after the fee.
-const MELD_FEE_PCT = 0.039;
+// USDC contract on Base — explicit address avoids symbol-resolution ambiguity in the widget.
+const USDC_BASE_ADDRESS = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 
 const HIDDEN_PLAN_IDS = new Set([
   "prime-trial-3d",
@@ -65,9 +65,6 @@ function fmt(amount: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
 }
 
-function grossPrice(net: number): number {
-  return Math.ceil((net / (1 - MELD_FEE_PCT)) * 100) / 100;
-}
 
 function durationLabel(days: number): string {
   if (days >= 36500) return "Lifetime";
@@ -820,7 +817,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const gross = grossPrice(amountUsd);
+  const gross = Number(grossUpForOnramp(amountUsd));
   const fee = +(gross - amountUsd).toFixed(2);
   const monthlyEq = durationDays && durationDays >= 365
     ? (amountUsd / 12).toFixed(2)
@@ -833,12 +830,15 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
   };
 
   const tryPay = async (provider: "stripe" | "meld") => {
+    // "meld" is not a valid FiatOnrampProviderHint — Privy only knows "stripe",
+    // "moonpay", "coinbase". Meld routes through moonpay in the Privy aggregator.
+    const hint = provider === "stripe" ? "stripe" : "moonpay";
     return await depositFunds({
-      destination: { wallet: receiverAddress, asset: "usdc", chain: "base" },
+      destination: { wallet: receiverAddress, asset: USDC_BASE_ADDRESS, chain: "eip155:8453" },
       fiat: {
         environment: "production",
-        defaultAmount: gross.toFixed(2),
-        preferredProvider: provider as any,
+        defaultAmount: String(gross),
+        preferredProvider: hint,
         source: { defaultAsset: "usd" },
       },
     });
