@@ -84,14 +84,37 @@ async function _promoteToConfirmed(payment, inflow) {
   // Update row: swap synthetic tx_hash for real one, mark confirmed.
   // We keep the ORIGINAL tx_hash in a notes column if present; for now,
   // just overwrite — the amount + recipient + time still identify the row.
-  await query(
-    `UPDATE checkout_payments
-       SET tx_hash = $1,
-           status  = 'confirmed',
-           amount_usd = $2
-     WHERE id = $3 AND status = 'pending'`,
-    [inflow.tx_hash, inflow.amount, payment.id]
-  );
+  // Only the pass that actually flips pending → confirmed may grant. Two
+  // schedulers (node-cron + BullMQ) can run this concurrently; without the
+  // rowCount check both would grant and double-extend the entitlement.
+  let rowCount = 0;
+  try {
+    ({ rowCount } = await query(
+      `UPDATE checkout_payments
+         SET tx_hash = $1,
+             status  = 'confirmed',
+             amount_usd = $2
+       WHERE id = $3 AND status = 'pending'`,
+      [inflow.tx_hash, inflow.amount, payment.id]
+    ));
+  } catch (err) {
+    if (err.code === '23505') {
+      // Real tx hash already recorded on another row (orphan sweep or a
+      // direct on-chain verify). Leave this row pending; it will time out
+      // and surface in Slack for manual review instead of double-granting.
+      logger.warn('[privyCheckoutReconcile] inflow tx already recorded on another row — skipping', {
+        paymentId: payment.id, txHash: inflow.tx_hash,
+      });
+      return false;
+    }
+    throw err;
+  }
+  if (!rowCount) {
+    logger.info('[privyCheckoutReconcile] payment no longer pending — another pass promoted it', {
+      paymentId: payment.id,
+    });
+    return false;
+  }
 
   // Grant entitlements (if pnptv user is known).
   let entitlementIds = [];
@@ -171,6 +194,7 @@ async function _promoteToConfirmed(payment, inflow) {
     amount: inflow.amount,
     entitlementIds,
   });
+  return true;
 }
 
 /**
@@ -256,17 +280,23 @@ async function reconcilePendingPayments() {
   const now = Date.now();
 
   for (const payment of pending) {
-    const inflow = _findMatchingInflow(payment, transfers, consumed);
-    if (inflow) {
-      await _promoteToConfirmed(payment, inflow);
-      consumed.add(inflow.tx_hash);
-      confirmed++;
-      continue;
-    }
-    const age = now - new Date(payment.created_at).getTime();
-    if (age > PENDING_TIMEOUT_MS) {
-      await _markTimedOut(payment);
-      failed++;
+    // Isolate each payment so one bad row cannot abort the whole pass.
+    try {
+      const inflow = _findMatchingInflow(payment, transfers, consumed);
+      if (inflow) {
+        consumed.add(inflow.tx_hash);
+        if (await _promoteToConfirmed(payment, inflow)) confirmed++;
+        continue;
+      }
+      const age = now - new Date(payment.created_at).getTime();
+      if (age > PENDING_TIMEOUT_MS) {
+        await _markTimedOut(payment);
+        failed++;
+      }
+    } catch (err) {
+      logger.error('[privyCheckoutReconcile] payment reconcile failed', {
+        paymentId: payment.id, err: err.message,
+      });
     }
   }
 
@@ -279,4 +309,5 @@ async function reconcilePendingPayments() {
 
 module.exports = {
   reconcilePendingPayments,
+  _findMatchingInflow,
 };

@@ -24627,15 +24627,24 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
   const isOnramp    = !txHash;
   const privyUserId = req.checkoutPrivy.userId;
 
-  // Fallback: if the frontend didn't send an email (e.g. passkey-only checkout),
-  // fetch it from the Privy CHECKOUT app so buyer_email is always recorded.
-  if (!email && privyUserId) {
+  // The body email is client-supplied and unverified. Prefer the email that
+  // Privy verified (OTP) for the authenticated checkout user, so a caller
+  // cannot attach a payment row to someone else's account/email. The body
+  // email is only used when the Privy user has no linked email (passkey-only).
+  if (privyUserId) {
     try {
       const { getCheckoutUserEmail } = require('../../services/privyCheckoutService');
-      const fetched = await getCheckoutUserEmail(privyUserId);
-      if (fetched) email = fetched;
+      const verifiedEmail = await getCheckoutUserEmail(privyUserId);
+      if (verifiedEmail) {
+        if (email && email !== verifiedEmail) {
+          logger.warn('[checkout/verify] body email differs from privy-verified email — using verified', {
+            privyUserId,
+          });
+        }
+        email = verifiedEmail;
+      }
     } catch (err) {
-      logger.warn('[checkout/verify] privy email fallback failed', { err: err.message });
+      logger.warn('[checkout/verify] privy email lookup failed', { err: err.message });
     }
   }
 
@@ -24699,6 +24708,7 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
       tx_reverted:                 422,
       no_usdc_transfer_log:        422,
       recipient_not_whitelisted:   403,
+      sender_not_linked_to_user:   403,
       amount_mismatch:             422,
     };
     const status = statusMap[result.reason] || 500;

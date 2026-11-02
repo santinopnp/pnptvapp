@@ -181,6 +181,27 @@ async function _fetchUsdcTransfer(txHash) {
 }
 
 /**
+ * Return the lowercased wallet addresses linked to a Privy CHECKOUT-app user
+ * (embedded + external). Returns [] on any error so callers fail closed.
+ *
+ * @param {string} privyUserId
+ * @returns {Promise<string[]>}
+ */
+async function _getCheckoutUserWallets(privyUserId) {
+  if (!privyUserId) return [];
+  try {
+    const privyUser = await getCheckoutClient().getUserById(privyUserId);
+    const accounts = privyUser?.linkedAccounts || privyUser?.linked_accounts || [];
+    return accounts
+      .filter(a => a && a.type === 'wallet' && typeof a.address === 'string')
+      .map(a => a.address.toLowerCase());
+  } catch (err) {
+    logger.warn('[privyCheckout] getUserById failed while resolving wallets', { privyUserId, err: err.message });
+    return [];
+  }
+}
+
+/**
  * Record the payment in `checkout_payments` (a lightweight receipts table
  * for the checkout experiment; separate from `checkout_intents` used by the
  * main wallet flow so the two are fully isolated).
@@ -529,6 +550,23 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
         txHash, recipient, whitelist: whitelisted,
       });
       return { ok: false, reason: 'recipient_not_whitelisted' };
+    }
+
+    // The sender must be a wallet linked to the authenticated Privy checkout
+    // user. Without this, anyone could claim someone else's USDC transfer to a
+    // split wallet (another buyer's on-ramp deposit, or our own split legs)
+    // simply by submitting its tx hash.
+    const sender = String(txResult.from || '').toLowerCase();
+    if (whitelisted.includes(sender)) {
+      logger.error('[privyCheckout] SECURITY: tx sender is an internal split wallet', { txHash, sender });
+      return { ok: false, reason: 'sender_not_linked_to_user' };
+    }
+    const userWallets = await _getCheckoutUserWallets(privyUserId);
+    if (!userWallets.includes(sender)) {
+      logger.error('[privyCheckout] SECURITY: tx sender not linked to privy user', {
+        txHash, sender, privyUserId,
+      });
+      return { ok: false, reason: 'sender_not_linked_to_user' };
     }
 
     const delta = Math.abs(receivedUsd - expectedAmountUsd) / expectedAmountUsd;
@@ -1135,6 +1173,7 @@ async function claimPendingCheckoutPayments(pnptvUserId, email) {
       `SELECT id, plan_id, amount_usd
          FROM checkout_payments
         WHERE pnptv_user_id IS NULL
+          AND status = 'confirmed'
           AND lower(buyer_email) = $1
           AND created_at > NOW() - INTERVAL '90 days'
         LIMIT 10`,
@@ -1239,7 +1278,8 @@ async function getCheckoutUserEmail(privyUserId) {
   try {
     const client = getCheckoutClient();
     const privyUser = await client.getUserById(privyUserId);
-    const emailAccount = (privyUser?.linked_accounts || []).find(a => a.type === 'email');
+    const accounts = privyUser?.linkedAccounts || privyUser?.linked_accounts || [];
+    const emailAccount = accounts.find(a => a.type === 'email');
     return emailAccount?.address ? emailAccount.address.toLowerCase().trim() : null;
   } catch (err) {
     logger.warn('[privyCheckout] getCheckoutUserEmail failed', { privyUserId, err: err.message });
@@ -1257,4 +1297,5 @@ module.exports = {
   finalizeConfirmedPayment,
   _grantEntitlements,
   _invalidateUserCache,
+  _getCheckoutUserWallets,
 };
