@@ -702,7 +702,9 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
         { sponsor: false, address: embeddedWallet.address, uiOptions: { showWalletUIs: true } }
       );
 
-      const result = await sweepEmbeddedToRush(tx.hash);
+      const bonusCampaign = new URLSearchParams(window.location.search).get("walletBonus");
+      const campaignCode = bonusCampaign === "rush10" ? "walletdust2026-11-10" : null;
+      const result = await sweepEmbeddedToRush(tx.hash, campaignCode);
       setSweepData(null);
       if (onSuccess) onSuccess(result.new_balance);
     } catch (err: unknown) {
@@ -780,18 +782,28 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
           {/* ── Embedded-wallet sweep pill ──────────────────────────────────────
               Shown when the user has ≥ $0.10 USDC stranded in their deprecated
               Privy embedded wallet. Disappears instantly after a successful
-              sweep; uses amber/gold palette — distinct from PRIME pink. */}
-          {sweepData !== null && (
+              sweep; uses amber/gold palette — distinct from PRIME pink.
+              When ?walletBonus=rush10 is in URL, shows +10% bonus Ru$h. */}
+          {sweepData !== null && (() => {
+            const bonusActive = typeof window !== "undefined" &&
+              new URLSearchParams(window.location.search).get("walletBonus") === "rush10";
+            const bonusRush = bonusActive ? Math.floor(sweepData.rush * 0.10) : 0;
+            const totalRush = sweepData.rush + bonusRush;
+            return (
             <div
               className="rounded-xl p-3 flex items-center gap-3"
               style={{ background: "rgba(245,158,11,0.12)", border: "1px solid rgba(245,158,11,0.35)" }}
             >
-              <span className="text-xl leading-none flex-shrink-0">⚡</span>
+              <span className="text-xl leading-none flex-shrink-0">{bonusActive ? "🎁" : "⚡"}</span>
               <div className="flex-1 min-w-0">
                 <p className="text-[13px] font-bold leading-snug" style={{ color: "#FCD34D" }}>
-                  {es
-                    ? `Tenés $${sweepData.usdc.toFixed(2)} en tu wallet PNPtv — obtené ${sweepData.rush} Ru$h`
-                    : `You have $${sweepData.usdc.toFixed(2)} in your PNPtv wallet — get ${sweepData.rush} Ru$h`}
+                  {bonusActive
+                    ? (es
+                        ? `Tenés $${sweepData.usdc.toFixed(2)} — obtené ${totalRush} Ru$h (${sweepData.rush} + ${bonusRush} bonus +10%)`
+                        : `You have $${sweepData.usdc.toFixed(2)} — get ${totalRush} Ru$h (${sweepData.rush} + ${bonusRush} bonus +10%)`)
+                    : (es
+                        ? `Tenés $${sweepData.usdc.toFixed(2)} en tu wallet PNPtv — obtené ${sweepData.rush} Ru$h`
+                        : `You have $${sweepData.usdc.toFixed(2)} in your PNPtv wallet — get ${sweepData.rush} Ru$h`)}
                 </p>
                 {sweepError && (
                   <p className="text-[11px] mt-0.5" style={{ color: "#FCA5A5" }}>{sweepError}</p>
@@ -814,7 +826,8 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
                   : (es ? "Canjear" : "Claim")}
               </button>
             </div>
-          )}
+            );
+          })()}
 
           {/* Auto-trigger loading screen — shown briefly while Privy checkout launches */}
           {isAutoTriggerMode && usdcMainnet == null && (

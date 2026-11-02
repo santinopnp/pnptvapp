@@ -13941,9 +13941,14 @@ app.get('/api/wallet/embedded-usdc', walletStatusLimiter, requireSessionAuth, as
 // Rush tokens at 1 USDC = 6 Rush. Clears wallet_address/privy_id once
 // credited so the sweep cannot be repeated.
 //
-// Body: { tx_hash: string }  (0x-prefixed, 66 hex chars)
-// Returns: { ok: true, rush_credited, new_balance }
+// Body: { tx_hash: string, campaign?: string }  (0x-prefixed, 66 hex chars)
+//   campaign == 'walletdust2026-11-10' → +10% bonus Ru$h credited as spendable
+// Returns: { ok: true, rush_credited, bonus_credited, new_balance, campaign }
 // Idempotent: repeated calls with the same tx_hash return the cached result.
+const SWEEP_BONUS_CAMPAIGNS = {
+  'walletdust2026-11-10': { rate: 0.10, label: 'Nov-2026 wallet dust +10%' },
+};
+
 app.post('/api/wallet/sweep-to-rush', walletStatusLimiter, requireSessionAuth, asyncHandler(async (req, res) => {
   const userId = req.session?.user?.id;
   const { query: dbQuery } = require('../../config/postgres');
@@ -13953,6 +13958,11 @@ app.post('/api/wallet/sweep-to-rush', walletStatusLimiter, requireSessionAuth, a
   if (!/^0x[a-f0-9]{64}$/.test(txHash)) {
     return res.status(400).json({ ok: false, error: 'TX_INVALID', detail: 'tx_hash must be a 0x-prefixed 66-char hex string' });
   }
+
+  // Optional campaign param for bonus multipliers. Unknown codes = no bonus,
+  // not an error (future-proofs the endpoint for client-side defaults).
+  const campaignCode = typeof req.body?.campaign === 'string' ? req.body.campaign.trim() : '';
+  const bonusCfg = SWEEP_BONUS_CAMPAIGNS[campaignCode] || null;
 
   // Idempotency — if this tx_hash was already processed, return the cached result
   const dupCheck = await dbQuery(
@@ -14049,17 +14059,22 @@ app.post('/api/wallet/sweep-to-rush', walletStatusLimiter, requireSessionAuth, a
   }
 
   const usdcFloat = Number(usdcAmount) / 1_000_000;
-  const rush = Math.max(1, Math.floor(usdcFloat * 6));
+  const rushBase = Math.max(1, Math.floor(usdcFloat * 6));
+  const rushBonus = bonusCfg ? Math.floor(rushBase * bonusCfg.rate) : 0;
+  const rushTotal = rushBase + rushBonus;
 
-  // Credit Rush tokens
+  // Credit Rush tokens (base + bonus together into spendable balance)
   const creditResult = await tokenLedger.credit({
     userId: String(userId),
-    balanceDelta: rush,
+    balanceDelta: rushTotal,
     reason: 'wallet_sweep',
     sourceType: 'wallet_sweep',
     sourceId: txHash,
     actorId: String(userId),
-    metadata: { usdc: usdcFloat, txHash, fromWallet: userWallet, treasury },
+    metadata: {
+      usdc: usdcFloat, txHash, fromWallet: userWallet, treasury,
+      ...(bonusCfg ? { campaign: campaignCode, bonusRate: bonusCfg.rate, bonusLabel: bonusCfg.label, rushBase, rushBonus } : {}),
+    },
   });
 
   // Clear the embedded wallet record — user has swept, wallet is now retired
@@ -14075,12 +14090,15 @@ app.post('/api/wallet/sweep-to-rush', walletStatusLimiter, requireSessionAuth, a
   );
 
   logger.info('[wallet/sweep-to-rush] sweep credited', {
-    userId, txHash, usdcFloat, rush, newBalance: creditResult.balance_after,
+    userId, txHash, usdcFloat, rushBase, rushBonus, campaign: campaignCode || null,
+    newBalance: creditResult.balance_after,
   });
 
   return res.json({
     ok: true,
-    rush_credited: rush,
+    rush_credited: rushTotal,
+    bonus_credited: rushBonus,
+    campaign: bonusCfg ? campaignCode : null,
     new_balance: creditResult.balance_after + creditResult.gifted_after,
   });
 }));

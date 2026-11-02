@@ -1385,12 +1385,15 @@ export async function getEmbeddedWalletUsdc(): Promise<{ usdc: number; rush: num
   return r.json();
 }
 
-export async function sweepEmbeddedToRush(tx_hash: string): Promise<{ ok: boolean; rush_credited: number; new_balance: number }> {
+export async function sweepEmbeddedToRush(
+  tx_hash: string,
+  campaign?: string | null
+): Promise<{ ok: boolean; rush_credited: number; bonus_credited?: number; campaign?: string | null; new_balance: number }> {
   const r = await fetch('/api/wallet/sweep-to-rush', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tx_hash }),
+    body: JSON.stringify(campaign ? { tx_hash, campaign } : { tx_hash }),
   });
   if (!r.ok) throw new Error(await r.text());
   return r.json();
