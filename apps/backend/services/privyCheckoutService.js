@@ -181,6 +181,27 @@ async function _fetchUsdcTransfer(txHash) {
 }
 
 /**
+ * Return the lowercased wallet addresses linked to a Privy CHECKOUT-app user
+ * (embedded + external). Returns [] on any error so callers fail closed.
+ *
+ * @param {string} privyUserId
+ * @returns {Promise<string[]>}
+ */
+async function _getCheckoutUserWallets(privyUserId) {
+  if (!privyUserId) return [];
+  try {
+    const privyUser = await getCheckoutClient().getUserById(privyUserId);
+    const accounts = privyUser?.linkedAccounts || privyUser?.linked_accounts || [];
+    return accounts
+      .filter(a => a && a.type === 'wallet' && typeof a.address === 'string')
+      .map(a => a.address.toLowerCase());
+  } catch (err) {
+    logger.warn('[privyCheckout] getUserById failed while resolving wallets', { privyUserId, err: err.message });
+    return [];
+  }
+}
+
+/**
  * Record the payment in `checkout_payments` (a lightweight receipts table
  * for the checkout experiment; separate from `checkout_intents` used by the
  * main wallet flow so the two are fully isolated).
@@ -188,14 +209,14 @@ async function _fetchUsdcTransfer(txHash) {
  * If the table doesn't exist yet, creation is guarded by a migration — this
  * function will throw and let the caller surface a 500, which is appropriate.
  */
-async function _recordPayment({ txHash, planId, pnptvUserId, privyUserId, amountUsd, recipientAddress, buyerEmail, status }) {
+async function _recordPayment({ txHash, planId, pnptvUserId, privyUserId, amountUsd, recipientAddress, buyerEmail, status, kind = 'plan', metadata = {} }) {
   const email = buyerEmail && /.+@.+\..+/.test(buyerEmail) ? buyerEmail.toLowerCase().trim() : null;
   const paymentStatus = status || 'confirmed';
   await query(
     `INSERT INTO checkout_payments
        (tx_hash, plan_id, pnptv_user_id, privy_user_id, amount_usd,
-        recipient_address, chain, token, status, created_at, buyer_email)
-     VALUES ($1, $2, $3, $4, $5, $6, 'base', 'USDC', $8, NOW(), $7)`,
+        recipient_address, chain, token, status, created_at, buyer_email, kind, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6, 'base', 'USDC', $8, NOW(), $7, $9, $10::jsonb)`,
     [
       txHash,
       planId,
@@ -205,6 +226,8 @@ async function _recordPayment({ txHash, planId, pnptvUserId, privyUserId, amount
       recipientAddress,
       email,
       paymentStatus,
+      kind,
+      JSON.stringify(metadata || {}),
     ]
   );
 }
@@ -443,30 +466,335 @@ async function _invalidateUserCache(userId) {
 // ── Public API ────────────────────────────────────────────────────────────────
 
 /**
- * Verify a checkout payment and grant entitlements.
- *
- * Two modes:
- *   • On-chain (txHash provided): legacy BYOUSDC path — fetches the Base USDC
- *     Transfer log, verifies recipient is whitelisted + amount matches, records
- *     via unique tx_hash.
- *   • On-ramp (no txHash): Stripe-like fiat-card flow via Privy useDepositFunds.
- *     The on-ramp provider sends USDC directly to our server wallet; we trust
- *     Privy's completion signal and record the payment with a synthetic
- *     `onramp:<privyUserId>:<planId>:<ts>` reference. Idempotency within a
- *     5-minute window on (privy_user_id, plan_id) prevents duplicate grants
- *     from double-clicks.
+ * Max open (pending / needs_review) on-ramp payments one buyer may hold at a
+ * time. Pending rows cost nothing to create, so without a cap a single
+ * account could flood the reconciler with decoy rows for common price points.
+ */
+const MAX_OPEN_PENDING_PER_BUYER = 3;
+
+function _syntheticTxHash(privyUserId, ref) {
+  const crypto = require('crypto');
+  return '0x' + crypto
+    .createHash('sha256')
+    .update(`onramp:${privyUserId}:${ref}:${Date.now()}:${crypto.randomBytes(8).toString('hex')}`)
+    .digest('hex');
+}
+
+/**
+ * Record a `pending` on-ramp payment. Nothing is granted here: the card was
+ * only accepted by the on-ramp provider. The reconciliation worker promotes
+ * the row to `confirmed` once a matching USDC inflow lands on-chain, and only
+ * then fulfils it (fulfillCheckoutPayment).
  *
  * @param {object} opts
- * @param {string} [opts.txHash]       — 0x-prefixed hex transaction hash (on-chain mode)
- * @param {string} opts.planId         — plan id
- * @param {string} opts.privyUserId    — did:privy:xxx from the checkout app
- * @param {string|null} opts.pnptvUserId — users.id for entitlement grant
- * @returns {Promise<{
- *   ok: boolean,
- *   entitlementIds?: number[],
- *   alreadyConfirmed?: boolean,
- *   reason?: string
- * }>}
+ * @param {'plan'|'tokens'|'call'} opts.kind
+ * @param {string} opts.refId          — plan id, `tokens:<pkg>` or `call:<pkg>`
+ * @param {string} opts.privyUserId
+ * @param {string|null} opts.pnptvUserId
+ * @param {string|null} opts.email
+ * @param {number} opts.amountUsd      — expected net amount (catalog price)
+ * @param {object} [opts.metadata]     — fulfilment args
+ * @param {string} [opts.label]        — human label for Slack
+ */
+async function createPendingCheckoutPayment({ kind, refId, privyUserId, pnptvUserId, email, amountUsd, metadata = {}, label }) {
+  if (!privyUserId || typeof privyUserId !== 'string') return { ok: false, reason: 'invalid_privy_user_id' };
+  if (!amountUsd || amountUsd <= 0) return { ok: false, reason: 'price_invalid' };
+
+  const recipient = (process.env.PRIVY_SPLIT_CARLOS_ADDRESS || '').toLowerCase();
+  if (!recipient) {
+    logger.error('[privyCheckout] onramp: PRIVY_SPLIT_CARLOS_ADDRESS not configured');
+    return { ok: false, reason: 'receiver_not_configured' };
+  }
+
+  // Idempotency: a double-click / retry for the same item within the window
+  // returns the row already created instead of a second one.
+  const { rows: dupRows } = await query(
+    `SELECT id, status FROM checkout_payments
+       WHERE privy_user_id = $1 AND plan_id = $2
+         AND created_at > NOW() - INTERVAL '${ONRAMP_IDEMPOTENCY_WINDOW_MINUTES} minutes'
+       ORDER BY created_at DESC LIMIT 1`,
+    [privyUserId, refId]
+  );
+  if (dupRows.length > 0) {
+    logger.info('[privyCheckout] onramp duplicate within window — returning existing row', {
+      refId, privyUserId, existingId: dupRows[0].id,
+    });
+    return { ok: true, alreadyConfirmed: true, pending: dupRows[0].status === 'pending', checkoutPaymentId: dupRows[0].id };
+  }
+
+  const { rows: openRows } = await query(
+    `SELECT count(*)::int AS n FROM checkout_payments
+       WHERE status IN ('pending', 'needs_review')
+         AND (privy_user_id = $1 OR ($2::text IS NOT NULL AND pnptv_user_id = $2::text))`,
+    [privyUserId, pnptvUserId ? String(pnptvUserId) : null]
+  );
+  if ((openRows[0]?.n || 0) >= MAX_OPEN_PENDING_PER_BUYER) {
+    logger.warn('[privyCheckout] too many open pending payments for buyer', { privyUserId, pnptvUserId });
+    return { ok: false, reason: 'too_many_pending' };
+  }
+
+  const txHash = _syntheticTxHash(privyUserId, refId);
+  let checkoutPaymentId = null;
+  try {
+    await _recordPayment({
+      txHash,
+      planId: refId,
+      pnptvUserId: pnptvUserId || null,
+      privyUserId,
+      amountUsd,
+      recipientAddress: recipient,
+      buyerEmail: email || null,
+      status: 'pending',
+      kind,
+      metadata: { ...metadata, mode: 'onramp' },
+    });
+    const { rows } = await query(`SELECT id FROM checkout_payments WHERE tx_hash = $1 LIMIT 1`, [txHash]);
+    checkoutPaymentId = rows[0]?.id || null;
+  } catch (err) {
+    if (err.code === '23505') return { ok: true, alreadyConfirmed: true, pending: true };
+    throw err;
+  }
+
+  setImmediate(async () => {
+    try {
+      const slackOps = require('./slackOpsService');
+      if (slackOps.notifyPaymentPending) {
+        await slackOps.notifyPaymentPending({
+          orderId: checkoutPaymentId ? `PNP-${checkoutPaymentId}` : undefined,
+          userId: pnptvUserId ? String(pnptvUserId) : (email || privyUserId || undefined),
+          amount: amountUsd,
+          currency: 'USD',
+          plan: label || refId,
+          provider: 'Fiat on-ramp (Privy)',
+        });
+      }
+    } catch (err) {
+      logger.warn('[privyCheckout] slack pending notify failed', { err: err.message });
+    }
+  });
+
+  return { ok: true, pending: true, checkoutPaymentId, entitlementIds: [], wasAlreadyActive: false };
+}
+
+async function _sendPlanReceipt({ pnptvUserId, plan, amountUsd, txHash, provider }) {
+  try {
+    const { rows } = await query(
+      'SELECT email, username, language FROM users WHERE id = $1 LIMIT 1',
+      [String(pnptvUserId)]
+    );
+    const u = rows[0];
+    if (!u?.email) return;
+    const emailSvc = require('./emailservice');
+    if (await emailSvc.isSuppressed(u.email)) return;
+    const addOns = Array.isArray(plan.addOns) ? plan.addOns : [];
+    const isLifetime = addOns.some(a => a.is_lifetime === true);
+    const durationDays = isLifetime ? null : (addOns[0]?.duration_days || plan.duration_days || plan.duration || 30);
+    const expiryDate = (!isLifetime && durationDays)
+      ? new Date(Date.now() + Number(durationDays) * 86400 * 1000)
+      : null;
+    await emailSvc.sendPurchaseConfirmationEmail({
+      to: u.email,
+      customerName: u.username || 'Member',
+      planName: plan.name,
+      amount: amountUsd,
+      currency: 'USD',
+      transactionId: txHash,
+      provider,
+      language: u.language || 'en',
+      expiryDate,
+      isLifetime,
+    });
+  } catch (err) {
+    logger.warn('[privyCheckout] purchase email failed', { err: err.message });
+  }
+}
+
+async function _fulfillPlan(row, { sendReceipt }) {
+  const PlanModel = require('../models/planModel');
+  const mode = row.metadata?.mode;
+  let plan = null;
+  try { plan = await PlanModel.getById(row.plan_id); } catch (err) {
+    logger.warn('[privyCheckout] plan load failed during fulfilment', { planId: row.plan_id, err: err.message });
+  }
+
+  if (!plan || !Array.isArray(plan.addOns) || plan.addOns.length === 0) {
+    // Plan missing / retired — conservative pnp-member grant proportional to
+    // what was paid so the buyer gets something; flagged in logs for review.
+    const amount = Number(row.amount_usd) || 0;
+    const safeDays = amount >= 40 ? 365 : amount >= 15 ? 30 : 14;
+    await query(
+      `INSERT INTO user_entitlements
+         (user_id, add_on_id, is_lifetime, expires_at, source_plan_id,
+          source_payment_id, auto_renew, grant_source)
+       VALUES ($1, 'pnp-member', false, NOW() + ($2::int * INTERVAL '1 day'),
+               $3, $4, true, 'checkout_claim:fallback')
+       ON CONFLICT (user_id, add_on_id, creator_id) DO UPDATE
+         SET expires_at = GREATEST(user_entitlements.expires_at, NOW()) + ($2::int * INTERVAL '1 day'),
+             is_consumed = false,
+             grant_source = 'checkout_claim:fallback',
+             updated_at  = NOW()`,
+      [String(row.pnptv_user_id), safeDays, row.plan_id, `checkout_payment:${row.id}`]
+    );
+    await _invalidateUserCache(row.pnptv_user_id);
+    logger.warn('[privyCheckout] plan unavailable — used fallback grant', {
+      checkoutPaymentId: row.id, planId: row.plan_id, amountUsd: amount, safeDays,
+    });
+    return { entitlementIds: [], wasAlreadyActive: false };
+  }
+
+  const grant = await _grantEntitlements({
+    pnptvUserId: row.pnptv_user_id, plan, txHash: row.tx_hash, checkoutPaymentId: row.id,
+  });
+  await _invalidateUserCache(row.pnptv_user_id);
+
+  const provider = mode === 'onramp' ? 'privy_checkout_onramp' : 'privy_checkout_usdc';
+  if (sendReceipt) {
+    setImmediate(() => _sendPlanReceipt({
+      pnptvUserId: row.pnptv_user_id, plan, amountUsd: Number(row.amount_usd), txHash: row.tx_hash, provider,
+    }));
+  }
+
+  // Zoho / split / Slack. The on-chain split only runs for on-ramp rows (the
+  // deposit lands entirely in Carlos's wallet); legacy and orphan rows keep
+  // their previous behaviour of no automatic split.
+  finalizeConfirmedPayment({
+    checkoutPaymentId: row.id,
+    txHashForRecord: row.tx_hash,
+    plan,
+    planId: row.plan_id,
+    pnptvUserId: row.pnptv_user_id,
+    privyUserId: row.privy_user_id,
+    email: row.buyer_email,
+    receivedUsd: Number(row.amount_usd),
+    isOnramp: mode === 'onramp',
+  });
+
+  return { entitlementIds: grant.ids, wasAlreadyActive: grant.newGrantCount === 0 };
+}
+
+async function _fulfillTokens(row) {
+  const { TOKEN_PACKAGES } = require('./dashTokenService');
+  const tokenLedgerService = require('./tokenLedgerService');
+  const packageId = row.metadata?.packageId;
+  const pkg = TOKEN_PACKAGES.find(p => p.id === packageId);
+  if (!pkg) throw new Error(`unknown token package ${packageId}`);
+
+  const sourceKey = `checkout_payment:${row.id}`;
+  const { rowCount } = await query(
+    `INSERT INTO token_purchases
+       (user_id, tokens_credited, usd_amount, btcpay_invoice_id, status, payment_method)
+     VALUES ($1, $2, $3, $4, 'settled', 'usdc')
+     ON CONFLICT (btcpay_invoice_id) DO NOTHING`,
+    [String(row.pnptv_user_id), pkg.tokens, pkg.usd, sourceKey]
+  );
+  if (rowCount === 0) return { alreadyProcessed: true };
+
+  const credit = await tokenLedgerService.credit({
+    userId: String(row.pnptv_user_id),
+    reason: 'purchase',
+    balanceDelta: pkg.tokens,
+    sourceType: 'checkout_meld',
+    sourceId: sourceKey,
+    actorId: 'user',
+    metadata: { packageId, source: 'meld_checkout', privyUserId: row.privy_user_id, checkoutPaymentId: row.id },
+  });
+  return { tokensCredited: pkg.tokens, newBalance: credit?.balance_after ?? null };
+}
+
+async function _fulfillCall(row) {
+  const { fulfillMeldCallBooking } = require('./walletCheckoutService');
+  const m = row.metadata || {};
+  return fulfillMeldCallBooking({
+    pnptvUserId: row.pnptv_user_id,
+    privyUserId: row.privy_user_id,
+    packageId: m.packageId,
+    creatorId: m.creatorId,
+    startAt: m.startAt || null,
+    endAt: m.endAt || null,
+    clientNotes: m.clientNotes || null,
+    email: row.buyer_email,
+    sourceKey: `checkout_payment:${row.id}`,
+  });
+}
+
+/**
+ * Deliver what a CONFIRMED checkout payment bought. Idempotent: the row is
+ * claimed via `fulfilled_at` before any side-effect, so concurrent callers
+ * (reconciler, claim-on-login, admin resolve) cannot double-deliver. On
+ * failure the claim is released so a later pass can retry.
+ *
+ * @param {number|string} checkoutPaymentId
+ * @param {{ sendReceipt?: boolean }} [opts]
+ * @returns {Promise<{ fulfilled: boolean, reason?: string, [k: string]: any }>}
+ */
+async function fulfillCheckoutPayment(checkoutPaymentId, { sendReceipt = true } = {}) {
+  const { rows } = await query(
+    `UPDATE checkout_payments
+        SET fulfilled_at = NOW()
+      WHERE id = $1
+        AND status = 'confirmed'
+        AND pnptv_user_id IS NOT NULL
+        AND fulfilled_at IS NULL
+      RETURNING id, kind, plan_id, pnptv_user_id, privy_user_id, amount_usd,
+                tx_hash, buyer_email, metadata`,
+    [checkoutPaymentId]
+  );
+  const row = rows[0];
+  if (!row) return { fulfilled: false, reason: 'not_fulfillable_or_already_fulfilled' };
+
+  try {
+    let result;
+    const kind = row.kind || 'plan';
+    if (kind === 'tokens') result = await _fulfillTokens(row);
+    else if (kind === 'call') result = await _fulfillCall(row);
+    else result = await _fulfillPlan(row, { sendReceipt });
+
+    if (kind !== 'plan') {
+      setImmediate(async () => {
+        try {
+          const slackOps = require('./slackOpsService');
+          await slackOps.notifyPaymentSuccess({
+            orderId: `PNP-${row.id}`,
+            userId: String(row.pnptv_user_id),
+            amount: Number(row.amount_usd),
+            currency: 'USD',
+            plan: row.plan_id,
+            txId: row.tx_hash,
+            provider: 'Fiat on-ramp (Privy)',
+          });
+        } catch (err) {
+          logger.warn('[privyCheckout] slack payment notify failed', { err: err.message });
+        }
+      });
+    }
+
+    logger.info('[privyCheckout] checkout payment fulfilled', {
+      checkoutPaymentId: row.id, kind, refId: row.plan_id, pnptvUserId: row.pnptv_user_id,
+    });
+    return { fulfilled: true, kind, ...result };
+  } catch (err) {
+    await query(
+      `UPDATE checkout_payments SET fulfilled_at = NULL WHERE id = $1`,
+      [row.id]
+    ).catch(() => {});
+    logger.error('[privyCheckout] fulfilment failed — will retry', {
+      checkoutPaymentId: row.id, err: err.message,
+    });
+    throw err;
+  }
+}
+
+/**
+ * Verify a checkout plan payment.
+ *
+ * Two modes:
+ *   • On-chain (txHash provided): BYOUSDC path — fetches the Base USDC
+ *     Transfer log, verifies the recipient is a split wallet, the sender is a
+ *     wallet linked to the authenticated Privy user, and the amount matches.
+ *     Recorded as `confirmed` and fulfilled immediately.
+ *   • On-ramp (no txHash): fiat-card flow via Privy useDepositFunds. Recorded
+ *     as `pending`; NOTHING is granted until the reconciliation worker matches
+ *     a real USDC inflow (see privyCheckoutReconcileService).
  */
 async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId, email }) {
   const isOnramp = !txHash;
@@ -475,16 +803,13 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
     if (typeof txHash !== 'string' || !/^0x[a-fA-F0-9]{64}$/.test(txHash)) {
       return { ok: false, reason: 'invalid_tx_hash' };
     }
-  } else {
-    if (!privyUserId || typeof privyUserId !== 'string') {
-      return { ok: false, reason: 'invalid_privy_user_id' };
-    }
+  } else if (!privyUserId || typeof privyUserId !== 'string') {
+    return { ok: false, reason: 'invalid_privy_user_id' };
   }
   if (!planId || typeof planId !== 'string') {
     return { ok: false, reason: 'invalid_plan_id' };
   }
 
-  // ── Load plan ─────────────────────────────────────────────────────────────
   const PlanModel = require('../models/planModel');
   const plan = await PlanModel.getById(planId);
   if (!plan) return { ok: false, reason: 'plan_not_found' };
@@ -495,249 +820,115 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
     return { ok: false, reason: 'plan_price_invalid' };
   }
 
-  // ── Resolve the record identifiers + idempotency ──────────────────────────
-  let txHashForRecord;
-  let receivedUsd;
-  let recipient;
-
-  if (!isOnramp) {
-    // ── On-chain mode: idempotency on tx_hash, verify log on-chain ──────────
-    const { rows: existingRows } = await query(
-      `SELECT id, status FROM checkout_payments WHERE tx_hash = $1 LIMIT 1`,
-      [txHash]
-    );
-    if (existingRows.length > 0) {
-      logger.info('[privyCheckout] tx already processed — returning idempotent ok', {
-        txHash, existingId: existingRows[0].id,
-      });
-      return { ok: true, alreadyConfirmed: true, checkoutPaymentId: existingRows[0].id };
-    }
-
-    const txResult = await _fetchUsdcTransfer(txHash);
-    if (!txResult.ok) {
-      logger.warn('[privyCheckout] on-chain verification failed', { txHash, reason: txResult.reason });
-      return { ok: false, reason: txResult.reason };
-    }
-
-    recipient = txResult.recipient;
-    receivedUsd = txResult.amount;
-
-    const splits = _splitAddresses();
-    const whitelisted = Object.values(splits);
-    if (!whitelisted.includes(recipient.toLowerCase())) {
-      logger.error('[privyCheckout] SECURITY: tx recipient not in split wallet whitelist', {
-        txHash, recipient, whitelist: whitelisted,
-      });
-      return { ok: false, reason: 'recipient_not_whitelisted' };
-    }
-
-    const delta = Math.abs(receivedUsd - expectedAmountUsd) / expectedAmountUsd;
-    if (delta > SLIPPAGE_TOLERANCE) {
-      logger.error('[privyCheckout] amount mismatch', {
-        txHash, planId, expectedAmountUsd, receivedUsd, delta,
-      });
-      return { ok: false, reason: 'amount_mismatch', expected: expectedAmountUsd, received: receivedUsd };
-    }
-
-    txHashForRecord = txHash;
-  } else {
-    // ── On-ramp mode: idempotency on (privy_user_id, plan_id) 5-min window ──
-    const { rows: existingRows } = await query(
-      `SELECT id, status FROM checkout_payments
-         WHERE privy_user_id = $1 AND plan_id = $2
-           AND created_at > NOW() - INTERVAL '${ONRAMP_IDEMPOTENCY_WINDOW_MINUTES} minutes'
-         ORDER BY created_at DESC LIMIT 1`,
-      [privyUserId, planId]
-    );
-    if (existingRows.length > 0) {
-      logger.info('[privyCheckout] onramp duplicate within window — returning idempotent ok', {
-        planId, privyUserId, existingId: existingRows[0].id,
-      });
-      return { ok: true, alreadyConfirmed: true, checkoutPaymentId: existingRows[0].id };
-    }
-
-    // We trust Privy's completion signal: amount = plan price.
-    receivedUsd = expectedAmountUsd;
-    // The on-ramp provider deposits to the server wallet (Carlos's 35% EOA).
-    recipient = (process.env.PRIVY_SPLIT_CARLOS_ADDRESS || '').toLowerCase();
-    if (!recipient) {
-      logger.error('[privyCheckout] onramp: PRIVY_SPLIT_CARLOS_ADDRESS not configured');
-      return { ok: false, reason: 'receiver_not_configured' };
-    }
-    // Synthetic tx_hash so the UNIQUE index catches rapid duplicates. 66 chars
-    // total ("0x" + 64) to fit the column; we pad a sha256-like token.
-    const crypto = require('crypto');
-    const tag = crypto
-      .createHash('sha256')
-      .update(`onramp:${privyUserId}:${planId}:${Date.now()}:${crypto.randomBytes(8).toString('hex')}`)
-      .digest('hex');
-    txHashForRecord = '0x' + tag;
+  if (isOnramp) {
+    return createPendingCheckoutPayment({
+      kind: 'plan',
+      refId: planId,
+      privyUserId,
+      pnptvUserId,
+      email,
+      amountUsd: expectedAmountUsd,
+      label: plan.display_name || plan.name || planId,
+    });
   }
 
-  // ── Record payment ────────────────────────────────────────────────────────
-  // On-chain payments are 'confirmed' (we verified the tx receipt).
-  // On-ramp payments are 'pending' — Privy's `submitted` status only means the
-  // card was accepted; actual USDC delivery is async. The reconciliation worker
-  // (paymentReconciliationService) matches on-chain inflows and promotes to
-  // 'confirmed', granting entitlements only after real delivery.
-  const paymentStatus = isOnramp ? 'pending' : 'confirmed';
+  // ── On-chain mode ─────────────────────────────────────────────────────────
+  const { rows: existingRows } = await query(
+    `SELECT id, status FROM checkout_payments WHERE lower(tx_hash) = lower($1) LIMIT 1`,
+    [txHash]
+  );
+  if (existingRows.length > 0) {
+    logger.info('[privyCheckout] tx already processed — returning idempotent ok', {
+      txHash, existingId: existingRows[0].id,
+    });
+    return { ok: true, alreadyConfirmed: true, checkoutPaymentId: existingRows[0].id };
+  }
+
+  const txResult = await _fetchUsdcTransfer(txHash);
+  if (!txResult.ok) {
+    logger.warn('[privyCheckout] on-chain verification failed', { txHash, reason: txResult.reason });
+    return { ok: false, reason: txResult.reason };
+  }
+
+  const recipient = txResult.recipient;
+  const receivedUsd = txResult.amount;
+
+  const splits = _splitAddresses();
+  const whitelisted = Object.values(splits);
+  if (!whitelisted.includes(recipient.toLowerCase())) {
+    logger.error('[privyCheckout] SECURITY: tx recipient not in split wallet whitelist', {
+      txHash, recipient, whitelist: whitelisted,
+    });
+    return { ok: false, reason: 'recipient_not_whitelisted' };
+  }
+
+  // The sender must be a wallet linked to the authenticated Privy checkout
+  // user. Without this, anyone could claim someone else's USDC transfer to a
+  // split wallet (another buyer's on-ramp deposit, or our own split legs)
+  // simply by submitting its tx hash.
+  const sender = String(txResult.from || '').toLowerCase();
+  if (whitelisted.includes(sender)) {
+    logger.error('[privyCheckout] SECURITY: tx sender is an internal split wallet', { txHash, sender });
+    return { ok: false, reason: 'sender_not_linked_to_user' };
+  }
+  const userWallets = await _getCheckoutUserWallets(privyUserId);
+  if (!userWallets.includes(sender)) {
+    logger.error('[privyCheckout] SECURITY: tx sender not linked to privy user', {
+      txHash, sender, privyUserId,
+    });
+    return { ok: false, reason: 'sender_not_linked_to_user' };
+  }
+
+  const delta = Math.abs(receivedUsd - expectedAmountUsd) / expectedAmountUsd;
+  if (delta > SLIPPAGE_TOLERANCE) {
+    logger.error('[privyCheckout] amount mismatch', {
+      txHash, planId, expectedAmountUsd, receivedUsd, delta,
+    });
+    return { ok: false, reason: 'amount_mismatch', expected: expectedAmountUsd, received: receivedUsd };
+  }
+
   let checkoutPaymentId = null;
   try {
     await _recordPayment({
-      txHash: txHashForRecord,
+      txHash,
       planId,
       pnptvUserId: pnptvUserId || null,
       privyUserId: privyUserId || null,
       amountUsd: receivedUsd,
       recipientAddress: recipient,
       buyerEmail: email || null,
-      status: paymentStatus,
+      status: 'confirmed',
+      kind: 'plan',
+      metadata: { mode: 'onchain', sender },
     });
     const { rows: newRows } = await query(
       `SELECT id FROM checkout_payments WHERE tx_hash = $1 LIMIT 1`,
-      [txHashForRecord]
+      [txHash]
     );
     checkoutPaymentId = newRows[0]?.id || null;
   } catch (err) {
     if (err.code === '23505') {
-      logger.info('[privyCheckout] payment insert race — treating as already confirmed', {
-        txHash: txHashForRecord,
-      });
+      logger.info('[privyCheckout] payment insert race — treating as already confirmed', { txHash });
       return { ok: true, alreadyConfirmed: true };
     }
     throw err;
   }
 
-  // ── Grant entitlements (only for confirmed on-chain payments) ─────────────
-  // Onramp payments are provisional until the reconciliation worker confirms
-  // the actual USDC inflow — we return ok=true with pending=true so the
-  // frontend can show "processing" state.
-  let entitlementIds = [];
-  let wasAlreadyActive = false;
-  if (pnptvUserId && !isOnramp) {
-    const grantResult = await _grantEntitlements({
-      pnptvUserId,
-      plan,
-      txHash: txHashForRecord,
-      checkoutPaymentId,
+  if (!pnptvUserId) {
+    // Linked later by claimPendingCheckoutPayments (email match on login).
+    logger.warn('[privyCheckout] payment recorded but no pnptv user — fulfilment deferred', {
+      txHash, planId, privyUserId,
     });
-    entitlementIds = grantResult.ids;
-    wasAlreadyActive = grantResult.newGrantCount === 0;
-
-    await _invalidateUserCache(pnptvUserId);
-
-    // Fire-and-forget purchase confirmation email — never blocks fulfillment.
-    setImmediate(async () => {
-      try {
-        let recipientEmail = email || null;
-        let customerName = 'Member';
-        let userLanguage = 'en';
-        if (!recipientEmail) {
-          const { rows: uRows } = await query(
-            'SELECT email, username, language FROM users WHERE id = $1 LIMIT 1',
-            [String(pnptvUserId)]
-          );
-          const uRow = uRows[0];
-          if (uRow) {
-            recipientEmail = uRow.email || null;
-            customerName = uRow.username || 'Member';
-            userLanguage = uRow.language || 'en';
-          }
-        } else {
-          const { rows: uRows2 } = await query(
-            'SELECT username, language FROM users WHERE id = $1 LIMIT 1',
-            [String(pnptvUserId)]
-          );
-          const uRow2 = uRows2[0];
-          if (uRow2) {
-            customerName = uRow2.username || 'Member';
-            userLanguage = uRow2.language || 'en';
-          }
-        }
-        if (!recipientEmail) return;
-        const emailSvc = require('./emailservice');
-        if (await emailSvc.isSuppressed(recipientEmail)) return;
-        const addOns = Array.isArray(plan.addOns) ? plan.addOns : [];
-        const isLifetime = addOns.some(a => a.is_lifetime === true);
-        const durationDays = isLifetime
-          ? null
-          : (addOns[0]?.duration_days || plan.duration_days || plan.duration || 30);
-        const expiryDate = (!isLifetime && durationDays)
-          ? new Date(Date.now() + Number(durationDays) * 86400 * 1000)
-          : null;
-        await emailSvc.sendPurchaseConfirmationEmail({
-          to: recipientEmail,
-          customerName,
-          planName: plan.name,
-          amount: receivedUsd,
-          currency: 'USD',
-          transactionId: txHashForRecord,
-          provider: isOnramp ? 'privy_checkout_onramp' : 'privy_checkout_usdc',
-          language: userLanguage,
-          expiryDate,
-          isLifetime,
-        });
-      } catch (err) {
-        logger.warn('[privyCheckout] purchase email failed', { err: err.message });
-      }
-    });
-
-    logger.info('[privyCheckout] entitlements granted', {
-      txHash: txHashForRecord, planId, pnptvUserId, privyUserId, entitlementIds,
-      mode: isOnramp ? 'onramp' : 'onchain',
-    });
-  } else {
-    // Payment recorded without a pnptv user — the frontend should call a
-    // separate "claim" endpoint once the user completes onboarding and links
-    // their pnptv account to the privyUserId. For now, log and move on.
-    logger.warn('[privyCheckout] payment recorded but no pnptv user — entitlements deferred', {
-      txHash: txHashForRecord, planId, privyUserId,
-    });
+    return { ok: true, entitlementIds: [], checkoutPaymentId, wasAlreadyActive: false, pending: false };
   }
 
-  // ── Post-confirmation side-effects (Zoho, split, Slack) ───────────────────
-  // Only fire for confirmed payments. Pending onramp payments defer these
-  // until the reconciliation worker promotes them to confirmed, at which
-  // point finalizeConfirmedPayment() runs the same side-effects.
-  if (paymentStatus === 'confirmed') {
-    finalizeConfirmedPayment({
-      checkoutPaymentId,
-      txHashForRecord,
-      plan,
-      planId,
-      pnptvUserId,
-      privyUserId,
-      email,
-      receivedUsd,
-      isOnramp,
-    });
-  } else {
-    // Pending onramp: fire a Slack "pending" alert so Santino sees it.
-    setImmediate(async () => {
-      try {
-        const slackOps = require('./slackOpsService');
-        if (slackOps.notifyPaymentPending) {
-          await slackOps.notifyPaymentPending({
-            orderId: checkoutPaymentId ? `PNP-${checkoutPaymentId}` : undefined,
-            userId: pnptvUserId ? String(pnptvUserId) : (email || privyUserId || undefined),
-            amount: receivedUsd,
-            currency: 'USD',
-            plan: plan.display_name || plan.name || planId,
-            provider: 'Fiat on-ramp (Privy)',
-          });
-        }
-      } catch (err) {
-        logger.warn('[privyCheckout] slack pending notify failed', { err: err.message });
-      }
-    });
-  }
-
+  const result = await fulfillCheckoutPayment(checkoutPaymentId);
   return {
     ok: true,
-    entitlementIds,
+    entitlementIds: result.entitlementIds || [],
     checkoutPaymentId,
-    wasAlreadyActive,
-    pending: paymentStatus === 'pending',
+    wasAlreadyActive: !!result.wasAlreadyActive,
+    pending: false,
   };
 }
 
@@ -1117,12 +1308,12 @@ async function sendTreasuryUsdcTransfer({ toAddress, amountUsd, reference, trigg
 }
 
 /**
- * Scan checkout_payments for unlinked payments (pnptv_user_id IS NULL) whose
- * buyer_email matches a known PNPtv user. For each unclaimed payment, loads
- * the plan and calls _grantEntitlements so the user receives exactly what they
- * paid for — same entitlement path as verifyCheckoutPayment.
+ * Link confirmed-but-unlinked checkout payments (pnptv_user_id IS NULL) whose
+ * buyer_email matches this user, then fulfil them. Only `confirmed` rows are
+ * claimable: `pending` rows carry no proof of payment.
  *
- * Called fire-and-forget after every successful login (see provisionAllServices).
+ * Called fire-and-forget after every successful login / registration / email
+ * change, and from POST /api/checkout/claim.
  *
  * @param {string} pnptvUserId
  * @param {string|null} email
@@ -1131,93 +1322,35 @@ async function claimPendingCheckoutPayments(pnptvUserId, email) {
   if (!pnptvUserId || !email || !/.+@.+\..+/.test(email)) return;
 
   try {
-    const { rows: pending } = await query(
+    const { rows: unclaimed } = await query(
       `SELECT id, plan_id, amount_usd
          FROM checkout_payments
         WHERE pnptv_user_id IS NULL
+          AND status = 'confirmed'
           AND lower(buyer_email) = $1
           AND created_at > NOW() - INTERVAL '90 days'
         LIMIT 10`,
       [email.toLowerCase().trim()]
     );
 
-    if (pending.length === 0) return;
-
-    const PlanModel = require('../models/planModel');
-
-    for (const payment of pending) {
+    for (const payment of unclaimed) {
       try {
-        // Link the payment row FIRST (optimistic lock via WHERE pnptv_user_id IS NULL)
-        // so a concurrent login cannot double-claim the same payment.
+        // Optimistic lock so a concurrent login cannot double-claim.
         const { rowCount } = await query(
           `UPDATE checkout_payments SET pnptv_user_id = $1 WHERE id = $2 AND pnptv_user_id IS NULL`,
           [String(pnptvUserId), payment.id]
         );
+        if (rowCount === 0) continue;
 
-        if (rowCount === 0) {
-          // Another process already claimed this payment — skip.
-          logger.info('[privyCheckout] payment already claimed by concurrent process — skipping', {
-            checkoutPaymentId: payment.id,
-          });
-          continue;
-        }
-
-        // Load the plan to grant the exact entitlement the user purchased.
-        let plan = null;
-        try {
-          plan = await PlanModel.getById(payment.plan_id);
-        } catch (planErr) {
-          logger.warn('[privyCheckout] claimPendingCheckoutPayments: plan load failed', {
-            planId: payment.plan_id, err: planErr.message,
-          });
-        }
-
-        if (plan && plan.active && Array.isArray(plan.addOns) && plan.addOns.length > 0) {
-          // Grant the entitlements defined by the plan — identical path to verifyCheckoutPayment.
-          await _grantEntitlements({
-            pnptvUserId,
-            plan,
-            txHash: `checkout_payment:${payment.id}`,
-            checkoutPaymentId: payment.id,
-          });
-        } else {
-          // Plan missing, inactive, or has no add-ons — fall back to a conservative
-          // pnp-member grant with duration proportional to the amount paid so the
-          // user receives something rather than nothing. The payment is still linked
-          // so it is not re-processed.
-          const safeDays = payment.amount_usd >= 40 ? 365
-            : payment.amount_usd >= 15 ? 30
-            : 14;
-          await query(
-            `INSERT INTO user_entitlements
-               (user_id, add_on_id, is_lifetime, expires_at, source_plan_id,
-                source_payment_id, auto_renew, grant_source)
-             VALUES ($1, 'pnp-member', false, NOW() + ($2::int * INTERVAL '1 day'),
-                     $3, $4, true, 'checkout_claim:email_match:fallback')
-             ON CONFLICT (user_id, add_on_id, creator_id) DO UPDATE
-               SET expires_at = GREATEST(user_entitlements.expires_at, NOW()) + ($2::int * INTERVAL '1 day'),
-                   is_consumed = false,
-                   grant_source = 'checkout_claim:email_match:fallback',
-                   updated_at  = NOW()`,
-            [String(pnptvUserId), safeDays, payment.plan_id, `checkout_payment:${payment.id}`]
-          );
-          logger.warn('[privyCheckout] claimPendingCheckoutPayments: plan unavailable — used fallback grant', {
-            checkoutPaymentId: payment.id, planId: payment.plan_id,
-            amountUsd: payment.amount_usd, safeDays, pnptvUserId,
-          });
-        }
-
-        await _invalidateUserCache(pnptvUserId);
-
-        logger.info('[privyCheckout] pending payment auto-claimed', {
-          checkoutPaymentId: payment.id, planId: payment.plan_id,
-          amountUsd: payment.amount_usd, pnptvUserId, email,
-          planFound: !!(plan && plan.active),
+        await fulfillCheckoutPayment(payment.id);
+        logger.info('[privyCheckout] checkout payment auto-claimed', {
+          checkoutPaymentId: payment.id, planId: payment.plan_id, amountUsd: payment.amount_usd, pnptvUserId,
         });
       } catch (innerErr) {
-        // Roll back the optimistic link on unexpected errors so a retry can re-attempt.
+        // Release the link so a later login can retry.
         await query(
-          `UPDATE checkout_payments SET pnptv_user_id = NULL WHERE id = $1 AND pnptv_user_id = $2`,
+          `UPDATE checkout_payments SET pnptv_user_id = NULL
+            WHERE id = $1 AND pnptv_user_id = $2 AND fulfilled_at IS NULL`,
           [payment.id, String(pnptvUserId)]
         ).catch(() => {});
         logger.warn('[privyCheckout] claimPendingCheckoutPayments inner error', {
@@ -1239,7 +1372,8 @@ async function getCheckoutUserEmail(privyUserId) {
   try {
     const client = getCheckoutClient();
     const privyUser = await client.getUserById(privyUserId);
-    const emailAccount = (privyUser?.linked_accounts || []).find(a => a.type === 'email');
+    const accounts = privyUser?.linkedAccounts || privyUser?.linked_accounts || [];
+    const emailAccount = accounts.find(a => a.type === 'email');
     return emailAccount?.address ? emailAccount.address.toLowerCase().trim() : null;
   } catch (err) {
     logger.warn('[privyCheckout] getCheckoutUserEmail failed', { privyUserId, err: err.message });
@@ -1251,10 +1385,13 @@ module.exports = {
   getCheckoutClient,
   getCheckoutUserEmail,
   verifyCheckoutPayment,
+  createPendingCheckoutPayment,
+  fulfillCheckoutPayment,
   claimPendingCheckoutPayments,
   executeSplit,
   sendTreasuryUsdcTransfer,
   finalizeConfirmedPayment,
   _grantEntitlements,
   _invalidateUserCache,
+  _getCheckoutUserWallets,
 };

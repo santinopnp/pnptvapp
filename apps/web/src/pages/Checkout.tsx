@@ -28,9 +28,9 @@ import { shouldUseMeld, markStripeRateLimited } from "@/lib/browserEnv";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-// Fallback receiver address — overridden at runtime by /api/checkout/config receiverAddress
-const DEFAULT_RECEIVER = (import.meta.env.VITE_PRIVY_CHECKOUT_RECEIVER ||
-  "0x870A146a6183AAf7e56773AD7C7E5223BB56E003") as string;
+// The receiver address comes ONLY from /api/checkout/config. There is no
+// hard-coded fallback: a stale address would send real money to a wallet the
+// reconciler does not watch, so Pay stays disabled until the config loads.
 
 // Meld/Swapped charges ~3.9% on LATAM credit cards.
 // We gross-up so the platform receives the full plan price after the fee.
@@ -993,6 +993,7 @@ interface SuccessStepProps {
   ctaLabel?: string;
   returnUrl?: string;
   pending?: boolean;
+  pendingSubtitle?: string;
 }
 
 function SuccessStep({
@@ -1001,11 +1002,10 @@ function SuccessStep({
   ctaLabel = "Start watching →",
   returnUrl = "/",
   pending = false,
+  pendingSubtitle = "Your card was accepted. Access unlocks in a few minutes once the payment settles. You'll receive a confirmation email.",
 }: SuccessStepProps) {
   const displayTitle = pending ? "Payment received!" : title;
-  const displaySubtitle = pending
-    ? "Your card was accepted. Access unlocks in a few minutes once the payment settles. You'll receive a confirmation email."
-    : subtitle;
+  const displaySubtitle = pending ? pendingSubtitle : subtitle;
   const displayCta = pending ? "Back to home" : ctaLabel;
 
   return (
@@ -1279,7 +1279,7 @@ function CheckoutInner() {
   const [callIntent, setCallIntent] = useState<CallIntent | null>(null);
   const [callIntentError, setCallIntentError] = useState(false);
   const [email, setEmail] = useState("");
-  const [receiverAddress, setReceiverAddress] = useState<string>(DEFAULT_RECEIVER);
+  const [receiverAddress, setReceiverAddress] = useState<string>("");
   const [configReady, setConfigReady] = useState(false);
   const [showCryptoModal, setShowCryptoModal] = useState(false);
   const [pendingPlan, setPendingPlan] = useState<SubscriptionPlan | null>(null);
@@ -1292,15 +1292,16 @@ function CheckoutInner() {
       .catch(() => {});
   }, []);
 
-  // Load receiver address from backend config (overrides env default).
-  // configReady gates the Pay step so depositFunds never fires with a stale address.
+  // Load receiver address from backend config. configReady + a non-empty
+  // address gate the Pay step so depositFunds never fires without it.
   useEffect(() => {
     fetch("/api/checkout/config")
       .then((r) => r.json())
       .then((data) => {
-        if (data?.receiverAddress) setReceiverAddress(data.receiverAddress as string);
+        const addr = typeof data?.receiverAddress === "string" ? data.receiverAddress : "";
+        if (/^0x[a-fA-F0-9]{40}$/.test(addr)) setReceiverAddress(addr);
       })
-      .catch(() => {/* keep default */})
+      .catch(() => {/* Pay stays disabled; see configError banner */})
       .finally(() => setConfigReady(true));
   }, []);
 
@@ -1366,9 +1367,9 @@ function CheckoutInner() {
   };
 
   // Build verifyFn based on type
-  const buildVerifyFn = (): ((args: { privyUserId: string; email?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean }>) | null => {
+  const buildVerifyFn = (): ((args: { privyUserId: string; email?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>) | null => {
     if (checkoutType === "tokens" && selectedTokenPkg) {
-      return (args, token) => verifyTokenCheckout({ ...args, packageId: selectedTokenPkg.id }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean }>;
+      return (args, token) => verifyTokenCheckout({ ...args, packageId: selectedTokenPkg.id }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
     }
     if (checkoutType === "call" && callIntent) {
       return (args, token) =>
@@ -1379,7 +1380,7 @@ function CheckoutInner() {
           startAt: callIntent.startAt,
           endAt: callIntent.endAt,
           clientNotes: callIntent.clientNotes,
-        }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean }>;
+        }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
     }
     if (selectedPlan) {
       return (args, token) => verifyCheckout({ ...args, planId: selectedPlan.id }, token);
@@ -1393,6 +1394,7 @@ function CheckoutInner() {
       return {
         title: "Tokens credited! ⚡",
         subtitle: "Your Ru$h tokens have been added to your wallet.",
+        pendingSubtitle: "Your card was accepted. Your Ru$h tokens will be credited to your wallet in a few minutes, once the payment settles.",
         ctaLabel: "Go to wallet →",
         returnUrl: "/settings/payments",
       };
@@ -1401,6 +1403,7 @@ function CheckoutInner() {
       return {
         title: "Call booked!",
         subtitle: "Your call has been confirmed.",
+        pendingSubtitle: "Your card was accepted. Your call is booked automatically in a few minutes, once the payment settles. We'll notify you when it's confirmed.",
         ctaLabel: "Go home →",
         returnUrl: "/",
       };
@@ -1543,6 +1546,18 @@ function CheckoutInner() {
           )}
 
           {/* Pay step */}
+          {step === "pay" && configReady && !receiverAddress && (
+            <div
+              className="flex items-start gap-3 p-4 mb-4 rounded-xl border"
+              style={{ background: "rgba(255,69,58,0.08)", borderColor: "rgba(255,69,58,0.25)" }}
+              role="alert"
+            >
+              <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-pnp-error" aria-hidden="true" />
+              <p className="text-sm text-pnp-textSecondary">
+                Checkout is temporarily unavailable. Please refresh the page in a minute — you have not been charged.
+              </p>
+            </div>
+          )}
           {step === "pay" && verifyFn && (
             <PayStep
               label={payStepProps.label}

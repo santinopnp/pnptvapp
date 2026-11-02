@@ -131,6 +131,7 @@ async function _findPrivyUserForInflow(inflowTimestampMs) {
   const auth = Buffer.from(`${appId}:${secret}`).toString('base64');
   let cursor = null;
   let bestMatch = null;  // { email, delta_s }
+  const distinct = new Set();
   const inflowSec = Math.floor(inflowTimestampMs / 1000);
 
   for (let page = 0; page < 20; page++) {
@@ -151,8 +152,11 @@ async function _findPrivyUserForInflow(inflowTimestampMs) {
           const verified = acc.latest_verified_at || acc.verified_at;
           if (!verified) continue;
           const deltaS = inflowSec - verified;
-          // Candidate: logged in within ±30 min after OR up to 2 hours before inflow
-          if (deltaS >= -1800 && deltaS <= PRIVY_CANDIDATE_WINDOW_SECONDS) {
+          // Candidate: logged in up to 2 hours BEFORE the inflow. Logins after
+          // the inflow are ignored — anyone watching the receiver address
+          // could otherwise log in right after a payment and be picked.
+          if (deltaS >= 0 && deltaS <= PRIVY_CANDIDATE_WINDOW_SECONDS) {
+            distinct.add(u.id);
             if (!bestMatch || Math.abs(deltaS) < Math.abs(bestMatch.delta_s)) {
               bestMatch = { email: acc.address, delta_s: deltaS, privy_id: u.id };
             }
@@ -167,22 +171,45 @@ async function _findPrivyUserForInflow(inflowTimestampMs) {
     }
   }
 
-  return bestMatch;
+  if (!bestMatch) return null;
+  return { ...bestMatch, candidateCount: distinct.size };
 }
 
-function _guessPlanFromAmount(amount) {
-  // Find the plan whose gross-up amount is closest and within 10% tolerance.
+/**
+ * Price list used to guess what an orphan inflow paid for. Read from the live
+ * plan catalog (active plans); the static hints are only a fallback when the
+ * catalog cannot be loaded.
+ */
+async function _planPriceList() {
+  try {
+    const PlanModel = require('../models/planModel');
+    const plans = await PlanModel.getAll();
+    const list = (plans || [])
+      .filter(p => p && p.id && Number(p.price) > 0)
+      .map(p => ({ id: p.id, gross: Number(p.price) }));
+    if (list.length > 0) return list;
+  } catch (err) {
+    logger.warn('[privyCheckoutOrphan] plan catalog load failed — using static hints', { err: err.message });
+  }
+  return PLAN_PRICE_HINTS;
+}
+
+function _guessPlanFromAmount(amount, priceList = PLAN_PRICE_HINTS) {
+  // Find the plan whose price (or gross-up price) is closest; a tie between
+  // two different plans at the same distance is ambiguous → 'unknown'.
   let best = null;
-  for (const p of PLAN_PRICE_HINTS) {
+  let tie = false;
+  for (const p of priceList) {
     const grossUp = p.gross / (1 - 0.039);  // Meld 3.9% gross-up
     const delta = Math.abs(amount - p.gross) / p.gross;
     const grossUpDelta = Math.abs(amount - grossUp) / grossUp;
     const minDelta = Math.min(delta, grossUpDelta);
     if (minDelta <= MATCH_AMOUNT_TOLERANCE) {
-      if (!best || minDelta < best.delta) best = { plan: p.id, delta: minDelta };
+      if (!best || minDelta < best.delta - 1e-9) { best = { plan: p.id, delta: minDelta }; tie = false; }
+      else if (Math.abs(minDelta - best.delta) <= 1e-9 && p.id !== best.plan) tie = true;
     }
   }
-  return best?.plan || 'unknown';
+  return best && !tie ? best.plan : 'unknown';
 }
 
 /**
@@ -202,10 +229,14 @@ async function _hasMatchingPayment(inflow) {
   const amtHigh = inflow.amount * (1 + MATCH_AMOUNT_TOLERANCE);
   const { rows } = await query(
     `SELECT id FROM checkout_payments
-       WHERE status IN ('confirmed','pending','legacy_unverified')
-         AND (
+       WHERE (
            lower(tx_hash::text) = lower($1)
-           OR (
+           OR (status = 'needs_review'
+               AND COALESCE(metadata->'candidate_inflows', '[]'::jsonb) ? lower($1))
+         )
+         OR (
+           status IN ('confirmed','pending','legacy_unverified')
+           AND (
              amount_usd BETWEEN $2 AND $3
              AND created_at BETWEEN $4::timestamptz - interval '10 minutes'
                                  AND $4::timestamptz + interval '10 minutes'
@@ -266,21 +297,99 @@ async function _slackAlertUnmatchable(inflow) {
 }
 
 /**
- * Main entry point. Called by cron (daily).
+ * A late on-ramp settlement: the buyer's pending row already timed out to
+ * failed_unconfirmed, then the USDC arrived. The row tells us exactly who
+ * paid, which beats any login-time heuristic. Returns the row id to revive
+ * when exactly one buyer has a compatible failed row, else null.
+ */
+async function _findTimedOutRowForInflow(inflow) {
+  const inflowDate = new Date(inflow.timestamp).toISOString();
+  const { rows } = await query(
+    `SELECT id, COALESCE(pnptv_user_id, privy_user_id) AS buyer
+       FROM checkout_payments
+      WHERE status = 'failed_unconfirmed'
+        AND amount_usd BETWEEN $1 AND $2
+        AND created_at BETWEEN $3::timestamptz - interval '${SWEEP_LOOKBACK_HOURS} hours'
+                            AND $3::timestamptz + interval '2 minutes'
+      ORDER BY created_at DESC`,
+    [inflow.amount * (1 - MATCH_AMOUNT_TOLERANCE), inflow.amount * (1 + MATCH_AMOUNT_TOLERANCE), inflowDate]
+  );
+  if (rows.length === 0) return null;
+  const buyers = new Set(rows.map(r => r.buyer));
+  return buyers.size === 1 ? rows[0].id : undefined; // undefined = ambiguous
+}
+
+async function _insertOrphanRow({ inflow, wallet, planId, pnptvUserId, privyUserId, email, status, metadata }) {
+  const { rows: dup } = await query(
+    `SELECT 1 FROM checkout_payments WHERE lower(tx_hash::text) = lower($1) LIMIT 1`,
+    [inflow.tx_hash]
+  );
+  if (dup.length > 0) return null;
+  // The unique constraint is on lower(tx_hash) (expression index) so ON
+  // CONFLICT can't reference it; the SELECT above plus 23505 handling cover it.
+  try {
+    const { rows } = await query(
+      `INSERT INTO checkout_payments
+         (tx_hash, plan_id, pnptv_user_id, privy_user_id, amount_usd,
+          recipient_address, chain, token, status, created_at, buyer_email, kind, metadata)
+       VALUES ($1, $2, $3, $4, $5, $6, 'base', 'USDC', $7, $8, $9, 'plan', $10::jsonb)
+       RETURNING id`,
+      [
+        inflow.tx_hash, planId, pnptvUserId, privyUserId, inflow.amount, wallet, status,
+        new Date(inflow.timestamp).toISOString(), email ? email.toLowerCase() : null,
+        JSON.stringify({ mode: 'orphan', inflow_from: inflow.from, ...metadata }),
+      ]
+    );
+    return rows[0]?.id || null;
+  } catch (err) {
+    if (err.code === '23505') return null;
+    throw err;
+  }
+}
+
+async function _slackNeedsReview(inflow, why) {
+  try {
+    const slackOps = require('./slackOpsService');
+    if (!slackOps.notifyPaymentFailed) return;
+    await slackOps.notifyPaymentFailed({
+      orderId: `ORPHAN-${inflow.tx_hash.slice(0, 10)}`,
+      amount: inflow.amount, currency: 'USDC',
+      provider: 'On-chain inflow (needs review)',
+      reason: `Received $${inflow.amount} at ${new Date(inflow.timestamp).toISOString()} — ${why}. Resolve via POST /api/admin/checkout-payments/:id/resolve.`,
+    });
+  } catch (err) {
+    logger.warn('[privyCheckoutOrphan] slack alert failed', { err: err.message });
+  }
+}
+
+/**
+ * Main entry point. Scheduled every 30 minutes.
+ *
+ * Attribution order for an inflow with no checkout_payments row:
+ *   1. A single buyer's failed_unconfirmed row of the same amount → revive it.
+ *   2. Exactly one Privy checkout user verified their email in the 2h BEFORE
+ *      the inflow and the amount maps to exactly one plan → confirmed row
+ *      (fulfilled now if their PNPtv account exists, else claimable on login).
+ *   3. Anything else → needs_review row + Slack; an admin attributes it.
  */
 async function sweepOrphans() {
   const started = Date.now();
   const splits = _splitWallets();
   if (splits.length === 0) {
     logger.warn('[privyCheckoutOrphan] no split wallets configured');
-    return { scanned: 0, orphans: 0, auto_claimed: 0, emailed: 0, unmatchable: 0 };
+    return { scanned: 0, orphans: 0, auto_claimed: 0, emailed: 0, unmatchable: 0, review: 0, revived: 0 };
   }
+
+  const svc = require('./privyCheckoutService');
+  const priceList = await _planPriceList();
 
   let scanned = 0;
   let orphansDetected = 0;
   let autoClaimed = 0;
   let emailed = 0;
   let unmatchable = 0;
+  let review = 0;
+  let revived = 0;
 
   for (const wallet of splits) {
     const { ok, transfers } = await _fetchInflows(wallet, SWEEP_LOOKBACK_HOURS);
@@ -288,112 +397,106 @@ async function sweepOrphans() {
 
     for (const inflow of transfers) {
       scanned++;
-      if (await _hasMatchingPayment(inflow)) continue;
-
-      orphansDetected++;
-      const privyCandidate = await _findPrivyUserForInflow(inflow.timestamp);
-
-      if (!privyCandidate) {
-        logger.warn('[privyCheckoutOrphan] unmatchable orphan', {
-          tx: inflow.tx_hash, amount: inflow.amount, timestamp: new Date(inflow.timestamp).toISOString(),
-        });
-        await _slackAlertUnmatchable(inflow);
-        unmatchable++;
-        continue;
-      }
-
-      // Find PNPtv user by email
-      const { rows: userRows } = await query(
-        `SELECT id, username, email FROM users WHERE lower(email) = lower($1) AND COALESCE(is_deleted, false) = false LIMIT 1`,
-        [privyCandidate.email]
-      );
-      const pnptvUser = userRows[0] || null;
-      const planGuess = _guessPlanFromAmount(inflow.amount);
-
-      // Create a checkout_payments row. The unique constraint is on
-      // lower(tx_hash::text) (an expression index), which ON CONFLICT can't
-      // reference directly — pre-check with a SELECT instead.
       try {
-        const { rows: dup } = await query(
-          `SELECT 1 FROM checkout_payments WHERE lower(tx_hash::text) = lower($1) LIMIT 1`,
-          [inflow.tx_hash]
-        );
-        if (dup.length > 0) {
-          logger.info('[privyCheckoutOrphan] tx_hash already recorded — skipping', { tx: inflow.tx_hash });
-          continue;
-        }
-        await query(
-          `INSERT INTO checkout_payments
-             (tx_hash, plan_id, pnptv_user_id, privy_user_id, amount_usd,
-              recipient_address, chain, token, status, created_at, buyer_email)
-           VALUES ($1, $2, $3, $4, $5, $6, 'base', 'USDC', 'confirmed', $7, $8)`,
-          [
-            inflow.tx_hash,
-            planGuess,
-            pnptvUser ? pnptvUser.id : null,
-            privyCandidate.privy_id,
-            inflow.amount,
-            wallet,
-            new Date(inflow.timestamp).toISOString(),
-            privyCandidate.email.toLowerCase(),
-          ]
-        );
-      } catch (err) {
-        logger.warn('[privyCheckoutOrphan] insert failed', { err: err.message, tx: inflow.tx_hash });
-        continue;
-      }
+        if (await _hasMatchingPayment(inflow)) continue;
+        orphansDetected++;
 
-      // If linked user exists — grant entitlements directly.
-      // We can't call claimPendingCheckoutPayments here because that function
-      // only picks up rows WHERE pnptv_user_id IS NULL (the "legacy orphan
-      // adopted on login" path). Our row already has pnptv_user_id set.
-      if (pnptvUser) {
-        try {
-          const PlanModel = require('../models/planModel');
-          const plan = await PlanModel.getById(planGuess);
-          if (plan && plan.active && Array.isArray(plan.addOns) && plan.addOns.length > 0) {
-            const svc = require('./privyCheckoutService');
-            // Fetch the row id we just inserted
-            const { rows: insertedRows } = await query(
-              `SELECT id FROM checkout_payments WHERE lower(tx_hash::text) = lower($1) LIMIT 1`,
-              [inflow.tx_hash]
-            );
-            const paymentId = insertedRows[0]?.id || null;
-            await svc._grantEntitlements({
-              pnptvUserId: pnptvUser.id,
-              plan,
-              txHash: inflow.tx_hash,
-              checkoutPaymentId: paymentId,
-            });
-            await svc._invalidateUserCache(pnptvUser.id);
-            autoClaimed++;
-            logger.info('[privyCheckoutOrphan] auto-granted for linked user', {
-              pnptvUserId: pnptvUser.id, email: pnptvUser.email,
-              amount: inflow.amount, tx: inflow.tx_hash, plan: planGuess,
-            });
-          } else {
-            logger.warn('[privyCheckoutOrphan] cannot auto-grant — plan unknown', {
-              planGuess, email: pnptvUser.email, tx: inflow.tx_hash,
+        // 1. Late settlement of a timed-out on-ramp row.
+        const timedOutId = await _findTimedOutRowForInflow(inflow);
+        if (timedOutId) {
+          const { rowCount } = await query(
+            `UPDATE checkout_payments
+                SET status = 'confirmed', tx_hash = $1, amount_usd = $2,
+                    metadata = metadata || jsonb_build_object('synthetic_tx_hash', tx_hash, 'late_settlement', true)
+              WHERE id = $3 AND status = 'failed_unconfirmed'`,
+            [inflow.tx_hash, inflow.amount, timedOutId]
+          );
+          if (rowCount) {
+            const r = await svc.fulfillCheckoutPayment(timedOutId);
+            if (r.fulfilled) autoClaimed++;
+            revived++;
+            logger.info('[privyCheckoutOrphan] revived timed-out payment with late inflow', {
+              checkoutPaymentId: timedOutId, tx: inflow.tx_hash, amount: inflow.amount,
             });
           }
-        } catch (err) {
-          logger.error('[privyCheckoutOrphan] auto-grant failed', { err: err.message, stack: err.stack });
+          continue;
         }
-      }
+        if (timedOutId === undefined) {
+          const id = await _insertOrphanRow({
+            inflow, wallet, planId: 'unknown', pnptvUserId: null, privyUserId: null, email: null,
+            status: 'needs_review', metadata: { review_reason: 'several_timed_out_buyers' },
+          });
+          if (id) { review++; await _slackNeedsReview(inflow, 'several timed-out payments from different buyers match this amount'); }
+          continue;
+        }
 
-      // Email the user with context
-      try {
-        await _emailOrphanInstructions({
-          email: privyCandidate.email,
-          amount: inflow.amount,
-          inflowDate: inflow.timestamp,
-          planGuess,
-          pnptvUsername: pnptvUser?.username,
-          pnptvUserId: pnptvUser?.id,
+        // 2. Login-time heuristic — only when unambiguous.
+        const privyCandidate = await _findPrivyUserForInflow(inflow.timestamp);
+        const planGuess = _guessPlanFromAmount(inflow.amount, priceList);
+
+        if (!privyCandidate) {
+          logger.warn('[privyCheckoutOrphan] unmatchable orphan', {
+            tx: inflow.tx_hash, amount: inflow.amount, timestamp: new Date(inflow.timestamp).toISOString(),
+          });
+          const id = await _insertOrphanRow({
+            inflow, wallet, planId: planGuess, pnptvUserId: null, privyUserId: null, email: null,
+            status: 'needs_review', metadata: { review_reason: 'no_privy_candidate' },
+          });
+          if (id) await _slackAlertUnmatchable(inflow);
+          unmatchable++;
+          continue;
+        }
+
+        if (privyCandidate.candidateCount !== 1 || planGuess === 'unknown') {
+          const why = privyCandidate.candidateCount !== 1
+            ? `${privyCandidate.candidateCount} checkout users logged in before it`
+            : 'amount does not map to exactly one plan';
+          const id = await _insertOrphanRow({
+            inflow, wallet, planId: planGuess, pnptvUserId: null, privyUserId: privyCandidate.privy_id,
+            email: null, status: 'needs_review',
+            metadata: { review_reason: why, suggested_email: privyCandidate.email, suggested_privy_id: privyCandidate.privy_id },
+          });
+          if (id) { review++; await _slackNeedsReview(inflow, why); }
+          continue;
+        }
+
+        const { rows: userRows } = await query(
+          `SELECT id, username, email FROM users WHERE lower(email) = lower($1) AND COALESCE(is_deleted, false) = false LIMIT 1`,
+          [privyCandidate.email]
+        );
+        const pnptvUser = userRows[0] || null;
+
+        const paymentId = await _insertOrphanRow({
+          inflow, wallet, planId: planGuess, pnptvUserId: pnptvUser ? pnptvUser.id : null,
+          privyUserId: privyCandidate.privy_id, email: privyCandidate.email, status: 'confirmed',
+          metadata: { attribution: 'privy_login_time' },
         });
-        emailed++;
+        if (!paymentId) continue;
+
+        if (pnptvUser) {
+          try {
+            const r = await svc.fulfillCheckoutPayment(paymentId, { sendReceipt: false });
+            if (r.fulfilled) autoClaimed++;
+          } catch (err) {
+            logger.error('[privyCheckoutOrphan] auto-grant failed (reconciler will retry)', { err: err.message });
+          }
+        }
+
+        try {
+          await _emailOrphanInstructions({
+            email: privyCandidate.email,
+            amount: inflow.amount,
+            inflowDate: inflow.timestamp,
+            planGuess,
+            pnptvUsername: pnptvUser?.username,
+            pnptvUserId: pnptvUser?.id,
+          });
+          emailed++;
+        } catch (err) {
+          logger.warn('[privyCheckoutOrphan] email send failed', { err: err.message, email: privyCandidate.email });
+        }
       } catch (err) {
-        logger.warn('[privyCheckoutOrphan] email send failed', { err: err.message, email: privyCandidate.email });
+        logger.error('[privyCheckoutOrphan] inflow processing failed', { tx: inflow.tx_hash, err: err.message });
       }
     }
   }
@@ -401,12 +504,13 @@ async function sweepOrphans() {
   const durationMs = Date.now() - started;
   if (orphansDetected > 0) {
     logger.info('[privyCheckoutOrphan] sweep complete', {
-      scanned, orphans: orphansDetected, auto_claimed: autoClaimed, emailed, unmatchable, durationMs,
+      scanned, orphans: orphansDetected, auto_claimed: autoClaimed, emailed, unmatchable, review, revived, durationMs,
     });
   }
-  return { scanned, orphans: orphansDetected, auto_claimed: autoClaimed, emailed, unmatchable };
+  return { scanned, orphans: orphansDetected, auto_claimed: autoClaimed, emailed, unmatchable, review, revived };
 }
 
 module.exports = {
   sweepOrphans,
+  _guessPlanFromAmount,
 };

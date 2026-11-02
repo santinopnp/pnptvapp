@@ -24575,88 +24575,93 @@ app.get('/api/checkout/token-packages', checkoutConfigLimiter, (_req, res) => {
 });
 
 /**
+ * Resolve the buyer of a checkout request.
+ *
+ * Email: the email Privy verified (OTP) for the authenticated checkout user
+ * wins over the client-supplied body email, so a caller cannot attach a
+ * payment to someone else's account. The body email is only used when the
+ * Privy user has no linked email (passkey-only).
+ *
+ * PNPtv user: (1) session, (2) verified email, (3) users.privy_id.
+ */
+async function resolveCheckoutBuyer(req, rawEmail) {
+  const privyUserId = req.checkoutPrivy.userId;
+  let email = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
+  try {
+    const { getCheckoutUserEmail } = require('../../services/privyCheckoutService');
+    const verifiedEmail = await getCheckoutUserEmail(privyUserId);
+    if (verifiedEmail) {
+      if (email && email !== verifiedEmail) {
+        logger.warn('[checkout] body email differs from privy-verified email — using verified', { privyUserId });
+      }
+      email = verifiedEmail;
+    }
+  } catch (err) {
+    logger.warn('[checkout] privy email lookup failed', { err: err.message });
+  }
+
+  let pnptvUserId = req.session?.user?.id ? String(req.session.user.id) : null;
+  if (!pnptvUserId && email && /.+@.+\..+/.test(email)) {
+    try {
+      const { rows } = await query('SELECT id FROM users WHERE lower(email) = $1 LIMIT 1', [email]);
+      if (rows[0]?.id) pnptvUserId = String(rows[0].id);
+    } catch (err) {
+      logger.warn('[checkout] email lookup failed', { err: err.message });
+    }
+  }
+  if (!pnptvUserId && privyUserId) {
+    try {
+      const { rows } = await query('SELECT id FROM users WHERE privy_id = $1 LIMIT 1', [privyUserId]);
+      if (rows[0]?.id) pnptvUserId = String(rows[0].id);
+    } catch (err) {
+      logger.warn('[checkout] privy_id lookup failed', { err: err.message });
+    }
+  }
+  return { privyUserId, email: email || null, pnptvUserId };
+}
+
+const CHECKOUT_PENDING_STATUS = {
+  invalid_privy_user_id:   400,
+  price_invalid:           500,
+  receiver_not_configured: 503,
+  too_many_pending:        429,
+};
+
+/**
  * POST /api/checkout/verify
  *
- * Called by the frontend after Privy's useDepositFunds resolves. Two modes:
+ * Header: Authorization: Bearer <privy-checkout-access-token> (required)
  *
- *  • On-ramp (preferred, Stripe-like fiat checkout):
- *      Body: { planId, privyUserId, email }
- *      The on-ramp provider deposited USDC directly to our server wallet;
- *      we trust Privy's completion signal, record the payment with a
- *      synthetic reference, and grant entitlements.
+ *  • On-ramp (card checkout via Privy useDepositFunds):
+ *      Body: { planId, email? }
+ *      Records a `pending` payment. Nothing is granted until the
+ *      reconciliation worker matches a real USDC inflow on-chain.
  *
- *  • On-chain (legacy BYOUSDC):
- *      Header: Authorization: Bearer <privy-checkout-access-token>
+ *  • On-chain (BYOUSDC):
  *      Body: { txHash, planId }
- *      Server verifies the Base USDC transfer log on-chain.
+ *      Verifies the Base USDC transfer: recipient is a split wallet, sender is
+ *      a wallet linked to the authenticated Privy user, amount matches.
  *
- * The route auto-detects the mode by presence of txHash. No Privy JWT is
- * required for on-ramp since useDepositFunds does not surface the user's
- * access token directly; we instead trust the privyUserId echo plus the
- * on-chain settlement guarantee from the on-ramp provider.
- *
- * pnptvUserId: resolved by (1) email lookup in users, else (2) session.
+ * Buyer resolution: see resolveCheckoutBuyer (Privy-verified email wins).
  */
 app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth, asyncHandler(async (req, res) => {
   const rawTxHash = req.body?.txHash;
   const rawPlanId = req.body?.planId;
   const rawEmail  = req.body?.email;
 
-  const txHash     = typeof rawTxHash === 'string' ? rawTxHash.trim() : '';
-  const planId     = typeof rawPlanId === 'string' ? rawPlanId.trim() : '';
-  let   email      = typeof rawEmail  === 'string' ? rawEmail.trim().toLowerCase() : '';
+  const txHash = typeof rawTxHash === 'string' ? rawTxHash.trim() : '';
+  const planId = typeof rawPlanId === 'string' ? rawPlanId.trim() : '';
 
   if (!planId) {
     return res.status(400).json({ ok: false, error: 'plan_id_required' });
   }
 
-  const isOnramp    = !txHash;
-  const privyUserId = req.checkoutPrivy.userId;
-
-  // Fallback: if the frontend didn't send an email (e.g. passkey-only checkout),
-  // fetch it from the Privy CHECKOUT app so buyer_email is always recorded.
-  if (!email && privyUserId) {
-    try {
-      const { getCheckoutUserEmail } = require('../../services/privyCheckoutService');
-      const fetched = await getCheckoutUserEmail(privyUserId);
-      if (fetched) email = fetched;
-    } catch (err) {
-      logger.warn('[checkout/verify] privy email fallback failed', { err: err.message });
-    }
+  const isOnramp = !txHash;
+  if (!isOnramp && !/^0x[a-fA-F0-9]{64}$/.test(txHash)) {
+    return res.status(400).json({ ok: false, error: 'invalid_tx_hash' });
   }
 
-  if (!isOnramp) {
-    if (!/^0x[a-fA-F0-9]{64}$/.test(txHash)) {
-      return res.status(400).json({ ok: false, error: 'invalid_tx_hash' });
-    }
-  }
-
-  // Resolve pnptvUserId: (1) session, (2) email lookup, (3) privy_id lookup.
-  // The frontend gate (account-check) should prevent orphan payments, but we
-  // keep all three paths as a belt-and-suspenders defence.
-  let pnptvUserId = req.session?.user?.id || null;
-  if (!pnptvUserId && email && /.+@.+\..+/.test(email)) {
-    try {
-      const { rows } = await query(
-        'SELECT id FROM users WHERE lower(email) = $1 LIMIT 1',
-        [email]
-      );
-      if (rows[0]?.id) pnptvUserId = String(rows[0].id);
-    } catch (err) {
-      logger.warn('[checkout/verify] email lookup failed', { err: err.message });
-    }
-  }
-  if (!pnptvUserId && privyUserId) {
-    try {
-      const { rows } = await query(
-        'SELECT id FROM users WHERE privy_id = $1 LIMIT 1',
-        [privyUserId]
-      );
-      if (rows[0]?.id) pnptvUserId = String(rows[0].id);
-    } catch (err) {
-      logger.warn('[checkout/verify] privy_id lookup failed', { err: err.message });
-    }
-  }
+  const { privyUserId, email, pnptvUserId } = await resolveCheckoutBuyer(req, rawEmail);
 
   const { verifyCheckoutPayment } = require('../../services/privyCheckoutService');
   const result = await verifyCheckoutPayment({
@@ -24664,7 +24669,7 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
     planId,
     privyUserId,
     pnptvUserId,
-    email: email || null,
+    email,
   });
 
   if (!result.ok && !result.alreadyConfirmed) {
@@ -24685,7 +24690,9 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
       tx_reverted:                 422,
       no_usdc_transfer_log:        422,
       recipient_not_whitelisted:   403,
+      sender_not_linked_to_user:   403,
       amount_mismatch:             422,
+      ...CHECKOUT_PENDING_STATUS,
     };
     const status = statusMap[result.reason] || 500;
     return res.status(status).json({ ok: false, error: result.reason, details: result });
@@ -24705,10 +24712,9 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
 /**
  * POST /api/checkout/claim
  *
- * Allows a logged-in PNPtv user to claim any checkout_payments that were
- * recorded against their email but couldn't be linked at payment time
- * (user was not logged in during checkout). Grants 14 days of pnp-member
- * per unclaimed payment and links the payment row to the user.
+ * Allows a logged-in PNPtv user to claim CONFIRMED checkout_payments that
+ * were recorded against their email but couldn't be linked at payment time
+ * (no PNPtv account at checkout). Links each row and delivers what it bought.
  *
  * Auth: requires active PNPtv session.
  */
@@ -24728,171 +24734,215 @@ app.post('/api/checkout/claim', requireSessionAuth, asyncHandler(async (req, res
 /**
  * POST /api/checkout/tokens/verify
  *
- * Called by the frontend after Meld on-ramp resolves for a Ru$h token
- * purchase. Validates the package, resolves the PNPtv user, credits tokens
- * via tokenLedgerService, and writes a token_purchases record.
+ * Called after the Privy on-ramp resolves for a Ru$h token purchase. Records
+ * a `pending` checkout payment; tokens are credited by the reconciliation
+ * worker only once the USDC inflow is seen on-chain.
  *
  * Auth: Bearer JWT from the checkout Privy app (requireCheckoutPrivyAuth).
- * Body: { packageId, privyUserId, email? }
+ * Body: { packageId, email? }
  */
 app.post('/api/checkout/tokens/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth, asyncHandler(async (req, res) => {
-  const DashTokenService   = require('../../services/dashTokenService');
-  const tokenLedgerService = require('../../services/tokenLedgerService');
-
-  const rawPackageId    = req.body?.packageId;
-  const rawPrivyUserId  = req.body?.privyUserId;
-  const rawEmail        = req.body?.email;
-
-  const packageId   = typeof rawPackageId   === 'string' ? rawPackageId.trim()             : '';
-  const privyUserId = typeof rawPrivyUserId  === 'string' ? rawPrivyUserId.trim()           : (req.checkoutPrivy?.userId || '');
-  const email       = typeof rawEmail        === 'string' ? rawEmail.trim().toLowerCase()   : '';
-
+  const DashTokenService = require('../../services/dashTokenService');
+  const packageId = typeof req.body?.packageId === 'string' ? req.body.packageId.trim() : '';
   if (!packageId) {
     return res.status(400).json({ ok: false, error: 'package_id_required' });
   }
-
-  // Validate packageId against known TOKEN_PACKAGES
   const pkg = DashTokenService.TOKEN_PACKAGES.find(p => p.id === packageId);
   if (!pkg) {
     return res.status(400).json({ ok: false, error: 'invalid_package_id', message: `Unknown token package: ${packageId}` });
   }
 
-  // Resolve pnptvUserId: (1) session, (2) email lookup
-  let pnptvUserId = req.session?.user?.id || null;
-  if (!pnptvUserId && email && /.+@.+\..+/.test(email)) {
-    try {
-      const { rows } = await query(
-        'SELECT id FROM users WHERE lower(email) = $1 LIMIT 1',
-        [email]
-      );
-      if (rows[0]?.id) pnptvUserId = String(rows[0].id);
-    } catch (err) {
-      logger.warn('[checkout/tokens/verify] email lookup failed', { err: err.message });
-    }
-  }
+  const { privyUserId, email, pnptvUserId } = await resolveCheckoutBuyer(req, req.body?.email);
   if (!pnptvUserId) {
     return res.status(409).json({ ok: false, error: 'user_not_found', message: 'Log in to PNPtv to credit tokens.' });
   }
 
-  // 5-minute idempotency window: one credit per (privyUserId, packageId) per 5 min.
-  // Insert token_purchases FIRST — its unique constraint on btcpay_invoice_id is
-  // the guard. If rowCount === 0 the window already fired; skip re-crediting.
-  const sourceKey = `checkout_meld:${privyUserId}:${packageId}:${Math.floor(Date.now() / 300000)}`;
-
-  let purchaseInserted = false;
-  try {
-    const { rowCount } = await query(
-      `INSERT INTO token_purchases
-         (user_id, tokens_credited, usd_amount, btcpay_invoice_id, status, payment_method)
-       VALUES ($1, $2, $3, $4, 'settled', 'usdc')
-       ON CONFLICT (btcpay_invoice_id) DO NOTHING`,
-      [pnptvUserId, pkg.tokens, pkg.usd, sourceKey]
-    );
-    purchaseInserted = rowCount > 0;
-  } catch (err) {
-    logger.error('[checkout/tokens/verify] token_purchases insert failed', {
-      pnptvUserId, packageId, sourceKey, err: err.message,
-    });
-    return res.status(500).json({ ok: false, error: 'token_purchase_record_failed' });
-  }
-
-  if (!purchaseInserted) {
-    return res.json({ ok: true, alreadyProcessed: true, tokensCredited: pkg.tokens });
-  }
-
-  // Credit tokens via ledger (handles wallet upsert + ledger row)
-  let creditResult;
-  try {
-    creditResult = await tokenLedgerService.credit({
-      userId:       pnptvUserId,
-      reason:       'purchase',
-      balanceDelta: pkg.tokens,
-      sourceType:   'checkout_meld',
-      sourceId:     sourceKey,
-      actorId:      'user',
-      metadata:     { packageId, source: 'meld_checkout', privyUserId },
-    });
-  } catch (err) {
-    logger.error('[checkout/tokens/verify] tokenLedger.credit failed', { pnptvUserId, packageId, err: err.message });
-    return res.status(500).json({ ok: false, error: 'token_credit_failed' });
-  }
-
-  logger.info('[checkout/tokens/verify] tokens credited', {
-    pnptvUserId, packageId, tokens: pkg.tokens, usd: pkg.usd, sourceKey,
+  const { createPendingCheckoutPayment } = require('../../services/privyCheckoutService');
+  const result = await createPendingCheckoutPayment({
+    kind: 'tokens',
+    refId: `tokens:${pkg.id}`,
+    privyUserId,
+    pnptvUserId,
+    email,
+    amountUsd: Number(pkg.usd),
+    metadata: { packageId: pkg.id, tokens: pkg.tokens },
+    label: `${pkg.label} tokens`,
   });
+  if (!result.ok) {
+    return res.status(CHECKOUT_PENDING_STATUS[result.reason] || 500).json({ ok: false, error: result.reason });
+  }
 
+  logger.info('[checkout/tokens/verify] pending token purchase recorded', {
+    pnptvUserId, packageId, checkoutPaymentId: result.checkoutPaymentId,
+  });
   return res.json({
     ok: true,
-    tokensCredited: pkg.tokens,
-    newBalance:     creditResult.balance_after ?? null,
+    pending: true,
+    checkoutPaymentId: result.checkoutPaymentId || null,
+    tokensPending: pkg.tokens,
   });
 }));
 
 /**
  * POST /api/checkout/calls/verify
  *
- * Called by the frontend after Meld on-ramp resolves for a call package
- * purchase. Validates the package, resolves the PNPtv user, creates a
- * payments row, grants call_credits, optionally inserts a booking, and
- * writes a creator_earnings row at CREATOR_REVENUE_RATE.
+ * Called after the Privy on-ramp resolves for a call package purchase.
+ * Validates the package and records a `pending` checkout payment; the call
+ * credit, booking and creator earnings are created by the reconciliation
+ * worker only once the USDC inflow is seen on-chain.
  *
  * Auth: Bearer JWT from the checkout Privy app (requireCheckoutPrivyAuth).
- * Body: { packageId, creatorId, startAt?, endAt?, clientNotes?, privyUserId, email? }
+ * Body: { packageId, creatorId, startAt?, endAt?, clientNotes?, email? }
  */
 app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth, asyncHandler(async (req, res) => {
-  const rawPackageId = req.body?.packageId;
-  const rawCreatorId = req.body?.creatorId;
-  const rawEmail     = req.body?.email;
-  const rawStartAt   = req.body?.startAt   || null;
-  const rawEndAt     = req.body?.endAt     || null;
-  const rawNotes     = req.body?.clientNotes || null;
-
-  const packageId   = typeof rawPackageId === 'string' ? rawPackageId.trim()           : '';
-  const creatorId   = typeof rawCreatorId  === 'string' ? rawCreatorId.trim()           : '';
-  const email       = typeof rawEmail      === 'string' ? rawEmail.trim().toLowerCase() : '';
-  const startAt     = typeof rawStartAt    === 'string' ? rawStartAt.trim()             : null;
-  const endAt       = typeof rawEndAt      === 'string' ? rawEndAt.trim()               : null;
-  const clientNotes = rawNotes ? String(rawNotes).slice(0, 1000)                        : null;
+  const str = (v) => (typeof v === 'string' ? v.trim() : '');
+  const packageId   = str(req.body?.packageId);
+  const creatorId   = str(req.body?.creatorId);
+  const startAt     = str(req.body?.startAt) || null;
+  const endAt       = str(req.body?.endAt) || null;
+  const clientNotes = req.body?.clientNotes ? String(req.body.clientNotes).slice(0, 1000) : null;
 
   if (!packageId) return res.status(400).json({ ok: false, error: 'package_id_required' });
   if (!creatorId) return res.status(400).json({ ok: false, error: 'creator_id_required' });
-
-  const privyUserId = req.checkoutPrivy.userId;
-
-  let pnptvUserId = req.session?.user?.id || null;
-  if (!pnptvUserId && email && /.+@.+\..+/.test(email)) {
-    try {
-      const { rows } = await query('SELECT id FROM users WHERE lower(email) = $1 LIMIT 1', [email]);
-      if (rows[0]?.id) pnptvUserId = String(rows[0].id);
-    } catch (err) {
-      logger.warn('[checkout/calls/verify] email lookup failed', { err: err.message });
-    }
+  if ((startAt && Number.isNaN(Date.parse(startAt))) || (endAt && Number.isNaN(Date.parse(endAt)))
+      || (!!startAt !== !!endAt)) {
+    return res.status(400).json({ ok: false, error: 'invalid_slot' });
   }
+
+  const { rows: pkgRows } = await query(
+    `SELECT id, price_usd, creator_id, is_active FROM call_packages WHERE id = $1`,
+    [packageId]
+  );
+  const pkg = pkgRows[0];
+  if (!pkg) return res.status(400).json({ ok: false, error: 'package_not_found' });
+  if (!pkg.is_active) return res.status(410).json({ ok: false, error: 'package_inactive' });
+  if (String(pkg.creator_id) !== creatorId) return res.status(400).json({ ok: false, error: 'package_creator_mismatch' });
+
+  const { privyUserId, email, pnptvUserId } = await resolveCheckoutBuyer(req, req.body?.email);
   if (!pnptvUserId) {
     return res.status(409).json({ ok: false, error: 'user_not_found', message: 'Log in to PNPtv to complete this purchase.' });
   }
 
-  const sourceKey = `checkout_call_meld:${privyUserId}:${packageId}:${Math.floor(Date.now() / 300000)}`;
-
-  let result;
-  try {
-    const { fulfillMeldCallBooking } = require('../../services/walletCheckoutService');
-    result = await fulfillMeldCallBooking({ pnptvUserId, privyUserId, packageId, creatorId, startAt, endAt, clientNotes, email, sourceKey });
-  } catch (err) {
-    const codeMap = { PACKAGE_NOT_FOUND: 400, PACKAGE_INACTIVE: 410, PACKAGE_CREATOR_MISMATCH: 400 };
-    const status = codeMap[err.code] || 500;
-    logger.error('[checkout/calls/verify] fulfillMeldCallBooking failed', { pnptvUserId, packageId, err: err.message });
-    return res.status(status).json({ ok: false, error: err.message });
+  const { createPendingCheckoutPayment } = require('../../services/privyCheckoutService');
+  const result = await createPendingCheckoutPayment({
+    kind: 'call',
+    refId: `call:${pkg.id}`,
+    privyUserId,
+    pnptvUserId,
+    email,
+    amountUsd: Number(pkg.price_usd),
+    metadata: { packageId: String(pkg.id), creatorId, startAt, endAt, clientNotes },
+    label: `Call package ${pkg.id}`,
+  });
+  if (!result.ok) {
+    return res.status(CHECKOUT_PENDING_STATUS[result.reason] || 500).json({ ok: false, error: result.reason });
   }
 
-  if (result.alreadyProcessed) return res.json({ ok: true, alreadyProcessed: true });
-
-  logger.info('[checkout/calls/verify] call booking completed', {
-    pnptvUserId, packageId, creatorId,
-    paymentId: result.paymentId, creditId: result.creditId, bookingId: result.bookingId,
+  logger.info('[checkout/calls/verify] pending call purchase recorded', {
+    pnptvUserId, packageId, creatorId, checkoutPaymentId: result.checkoutPaymentId,
   });
+  return res.json({ ok: true, pending: true, checkoutPaymentId: result.checkoutPaymentId || null });
+}));
 
-  return res.json({ ok: true, bookingId: result.bookingId, creditId: result.creditId, paymentId: result.paymentId });
+/**
+ * GET /api/admin/checkout-payments/review
+ *
+ * Checkout payments the reconciler / orphan sweep could not attribute
+ * unambiguously (status = needs_review), newest first.
+ */
+app.get('/api/admin/checkout-payments/review', requireSessionAuth, adminGuard, asyncHandler(async (_req, res) => {
+  const { rows } = await query(
+    `SELECT id, kind, plan_id, pnptv_user_id, privy_user_id, buyer_email, amount_usd,
+            tx_hash, status, metadata, created_at
+       FROM checkout_payments
+      WHERE status = 'needs_review'
+      ORDER BY created_at DESC
+      LIMIT 200`
+  );
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ ok: true, payments: rows });
+}));
+
+/**
+ * POST /api/admin/checkout-payments/:id/resolve
+ *
+ * Body:
+ *   { action: 'confirm', txHash?, pnptvUserId?, planId? }
+ *       Attribute the payment and deliver it. txHash (the real inflow) is
+ *       required when the row still carries a synthetic hash; pnptvUserId and
+ *       planId override the row's values (orphan rows have no user/plan).
+ *   { action: 'reject' }
+ *       Not a real / attributable payment — nothing is delivered.
+ */
+app.post('/api/admin/checkout-payments/:id/resolve', requireSessionAuth, adminGuard, asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  const action = req.body?.action;
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ ok: false, error: 'invalid_id' });
+  if (!['confirm', 'reject'].includes(action)) return res.status(400).json({ ok: false, error: 'invalid_action' });
+
+  const { rows } = await query(
+    `SELECT id, kind, status, metadata FROM checkout_payments WHERE id = $1`,
+    [id]
+  );
+  const row = rows[0];
+  if (!row) return res.status(404).json({ ok: false, error: 'not_found' });
+  if (!['needs_review', 'pending', 'failed_unconfirmed'].includes(row.status)) {
+    return res.status(409).json({ ok: false, error: 'not_resolvable', status: row.status });
+  }
+  const adminId = String(req.session.user.id);
+
+  if (action === 'reject') {
+    await query(
+      `UPDATE checkout_payments
+          SET status = 'rejected',
+              metadata = metadata || jsonb_build_object('resolved_by', $2::text, 'resolved_at', NOW())
+        WHERE id = $1 AND status = $3`,
+      [id, adminId, row.status]
+    );
+    logger.info('[admin/checkout-payments] rejected', { id, adminId });
+    return res.json({ ok: true, status: 'rejected' });
+  }
+
+  const txHash = typeof req.body?.txHash === 'string' ? req.body.txHash.trim().toLowerCase() : '';
+  if (txHash && !/^0x[a-f0-9]{64}$/.test(txHash)) return res.status(400).json({ ok: false, error: 'invalid_tx_hash' });
+  if (!txHash && row.metadata?.mode === 'onramp') {
+    return res.status(400).json({ ok: false, error: 'tx_hash_required', message: 'On-ramp rows need the real inflow tx hash.' });
+  }
+  const pnptvUserId = req.body?.pnptvUserId ? String(req.body.pnptvUserId) : null;
+  const planId = typeof req.body?.planId === 'string' ? req.body.planId.trim() : null;
+  if (planId && (row.kind || 'plan') !== 'plan') {
+    return res.status(400).json({ ok: false, error: 'plan_override_only_for_plans' });
+  }
+  if (planId) {
+    const PlanModel = require('../../models/planModel');
+    if (!(await PlanModel.getById(planId))) return res.status(400).json({ ok: false, error: 'plan_not_found' });
+  }
+  if (pnptvUserId) {
+    const { rows: u } = await query('SELECT 1 FROM users WHERE id = $1', [pnptvUserId]);
+    if (!u.length) return res.status(400).json({ ok: false, error: 'user_not_found' });
+  }
+
+  try {
+    const { rowCount } = await query(
+      `UPDATE checkout_payments
+          SET status = 'confirmed',
+              tx_hash = COALESCE(NULLIF($2, ''), tx_hash),
+              pnptv_user_id = COALESCE($3, pnptv_user_id),
+              plan_id = COALESCE($4, plan_id),
+              metadata = metadata || jsonb_build_object('resolved_by', $5::text, 'resolved_at', NOW())
+        WHERE id = $1 AND status = $6`,
+      [id, txHash, pnptvUserId, planId, adminId, row.status]
+    );
+    if (!rowCount) return res.status(409).json({ ok: false, error: 'concurrent_update' });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ ok: false, error: 'tx_hash_already_recorded' });
+    throw err;
+  }
+
+  const { fulfillCheckoutPayment } = require('../../services/privyCheckoutService');
+  const result = await fulfillCheckoutPayment(id);
+  logger.info('[admin/checkout-payments] confirmed', { id, adminId, fulfilled: result.fulfilled });
+  return res.json({ ok: true, status: 'confirmed', fulfilled: result.fulfilled, reason: result.reason || null });
 }));
 
 /**
@@ -24911,7 +24961,9 @@ app.post('/api/admin/treasury/sweep', requireSessionAuth, adminGuard, asyncHandl
     return res.status(400).json({ ok: false, error: 'amountUsd required' });
   }
 
-  const callerIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
+  // req.ip honours `trust proxy` (1 hop = our nginx), so a client-supplied
+  // X-Forwarded-For value cannot spoof an allow-listed IP.
+  const callerIp = String(req.ip || '').replace(/^::ffff:/, '');
 
   const { sendTreasuryUsdcTransfer } = require('../../services/privyCheckoutService');
   const result = await sendTreasuryUsdcTransfer({
