@@ -2,7 +2,6 @@
 
 const { query } = require('../config/postgres');
 const logger = require('../utils/logger');
-const PlanModel = require('../models/planModel');
 
 const USDC_BASE   = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const USDC_DECIMALS = 6;
@@ -53,55 +52,130 @@ async function _fetchUsdcInflows(receiverAddress, lookbackMinutes = 180) {
   }
 }
 
-/**
- * Match a pending payment against a list of inflows.
- * Returns the first inflow where:
- *   - amount is within SLIPPAGE_TOLERANCE of the expected amount
- *   - timestamp is within MATCH_WINDOW_MS of the payment's created_at
- *   - the inflow hasn't been consumed by another payment yet
- */
-function _findMatchingInflow(payment, inflows, consumed) {
+const AMBIGUITY_HOLD_MS = 30 * 60 * 1000; // wait this long for more inflows before escalating
+// An on-ramp row is written as soon as Privy reports "submitted", before the
+// provider settles. Only a small clock-skew allowance is accepted for inflows
+// that precede the row: a wide allowance would let someone who watches the
+// receiver address create a row *after* seeing an inflow and claim it.
+const INFLOW_BEFORE_RECORD_MS = 2 * 60 * 1000;
+
+function _buyerKey(p) {
+  return String(p.pnptv_user_id || p.privy_user_id || `row:${p.id}`);
+}
+
+/** True when `inflow` could plausibly be the settlement of `payment`. */
+function _inflowMatches(payment, inflow) {
   const expected = Number(payment.amount_usd);
+  if (!expected) return false;
+  if (Math.abs(inflow.amount - expected) / expected > SLIPPAGE_TOLERANCE) return false;
   const createdAt = new Date(payment.created_at).getTime();
-  for (const inflow of inflows) {
-    if (consumed.has(inflow.tx_hash)) continue;
-    const delta = Math.abs(inflow.amount - expected) / expected;
-    if (delta > SLIPPAGE_TOLERANCE) continue;
-    const timeDelta = Math.abs(inflow.timestamp - createdAt);
-    if (timeDelta > MATCH_WINDOW_MS) continue;
-    return inflow;
-  }
-  return null;
+  return inflow.timestamp >= createdAt - INFLOW_BEFORE_RECORD_MS
+      && inflow.timestamp <= createdAt + MATCH_WINDOW_MS;
 }
 
 /**
- * Promote a pending payment to confirmed: update row, grant entitlements,
- * send receipt email, fire finalization side-effects.
+ * Pair pending payments with inflows. Inflows carry no buyer identity (they
+ * come from the on-ramp provider's hot wallet), so attribution is by amount
+ * and time only. To stop anyone from "catching" another buyer's inflow with a
+ * decoy pending row, a payment is only promoted when the attribution is
+ * unambiguous:
+ *
+ *   • Build connected groups of pending rows that compete for the same
+ *     inflows.
+ *   • Group of one buyer → promote that buyer's oldest row with the closest
+ *     inflow (extra rows from the same buyer just wait / time out).
+ *   • Several buyers and at least as many inflows as rows → everyone paid;
+ *     pair FIFO.
+ *   • Several buyers and fewer inflows than rows → someone did not pay and we
+ *     cannot tell who. Wait AMBIGUITY_HOLD_MS for more inflows, then move the
+ *     whole group to `needs_review` for an admin to resolve.
+ *
+ * Pure function — returns { promote: [{payment, inflow}], review: [[payment]] }.
+ */
+function planMatches(pending, inflows, consumed, now = Date.now()) {
+  const free = inflows.filter(i => !consumed.has(i.tx_hash));
+  const candidates = new Map(); // payment.id -> inflows
+  for (const p of pending) candidates.set(p.id, free.filter(i => _inflowMatches(p, i)));
+
+  const promote = [];
+  const review = [];
+  const seen = new Set();
+  const used = new Set();
+
+  for (const start of pending) {
+    if (seen.has(start.id) || candidates.get(start.id).length === 0) continue;
+
+    // Connected component over "shares a candidate inflow".
+    const group = [];
+    const groupInflows = new Map();
+    const stack = [start];
+    seen.add(start.id);
+    while (stack.length) {
+      const p = stack.pop();
+      group.push(p);
+      for (const i of candidates.get(p.id)) {
+        if (groupInflows.has(i.tx_hash)) continue;
+        groupInflows.set(i.tx_hash, i);
+        for (const q of pending) {
+          if (!seen.has(q.id) && candidates.get(q.id).some(c => c.tx_hash === i.tx_hash)) {
+            seen.add(q.id);
+            stack.push(q);
+          }
+        }
+      }
+    }
+    group.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+    const buyers = new Set(group.map(_buyerKey));
+    const nearest = (p) => candidates.get(p.id)
+      .filter(i => !used.has(i.tx_hash))
+      .sort((a, b) => Math.abs(a.timestamp - new Date(p.created_at)) - Math.abs(b.timestamp - new Date(p.created_at)))[0];
+
+    if (buyers.size === 1) {
+      const p = group[0];
+      const inflow = nearest(p);
+      if (inflow) { used.add(inflow.tx_hash); promote.push({ payment: p, inflow }); }
+      continue;
+    }
+
+    if (groupInflows.size >= group.length) {
+      for (const p of group) {
+        const inflow = nearest(p);
+        if (inflow) { used.add(inflow.tx_hash); promote.push({ payment: p, inflow }); }
+      }
+      continue;
+    }
+
+    const oldestAge = now - new Date(group[0].created_at).getTime();
+    if (oldestAge > AMBIGUITY_HOLD_MS) {
+      group.candidateInflows = [...groupInflows.keys()];
+      review.push(group);
+    }
+  }
+
+  return { promote, review };
+}
+
+/**
+ * Promote a pending payment to confirmed and fulfil it. Only the pass that
+ * actually flips pending → confirmed proceeds (node-cron and BullMQ both
+ * schedule this job).
  */
 async function _promoteToConfirmed(payment, inflow) {
   const svc = require('./privyCheckoutService');
 
-  // Update row: swap synthetic tx_hash for real one, mark confirmed.
-  // We keep the ORIGINAL tx_hash in a notes column if present; for now,
-  // just overwrite — the amount + recipient + time still identify the row.
-  // Only the pass that actually flips pending → confirmed may grant. Two
-  // schedulers (node-cron + BullMQ) can run this concurrently; without the
-  // rowCount check both would grant and double-extend the entitlement.
   let rowCount = 0;
   try {
     ({ rowCount } = await query(
       `UPDATE checkout_payments
          SET tx_hash = $1,
              status  = 'confirmed',
-             amount_usd = $2
+             amount_usd = $2,
+             metadata = metadata || jsonb_build_object('synthetic_tx_hash', tx_hash, 'inflow_from', $4::text)
        WHERE id = $3 AND status = 'pending'`,
-      [inflow.tx_hash, inflow.amount, payment.id]
+      [inflow.tx_hash, inflow.amount, payment.id, inflow.from || null]
     ));
   } catch (err) {
     if (err.code === '23505') {
-      // Real tx hash already recorded on another row (orphan sweep or a
-      // direct on-chain verify). Leave this row pending; it will time out
-      // and surface in Slack for manual review instead of double-granting.
       logger.warn('[privyCheckoutReconcile] inflow tx already recorded on another row — skipping', {
         paymentId: payment.id, txHash: inflow.tx_hash,
       });
@@ -109,80 +183,16 @@ async function _promoteToConfirmed(payment, inflow) {
     }
     throw err;
   }
-  if (!rowCount) {
-    logger.info('[privyCheckoutReconcile] payment no longer pending — another pass promoted it', {
-      paymentId: payment.id,
-    });
-    return false;
-  }
+  if (!rowCount) return false;
 
-  // Grant entitlements (if pnptv user is known).
-  let entitlementIds = [];
+  let result = { fulfilled: false, reason: 'no_user' };
   if (payment.pnptv_user_id) {
     try {
-      const plan = await PlanModel.getById(payment.plan_id);
-      if (plan) {
-        const grantResult = await svc._grantEntitlements({
-          pnptvUserId: payment.pnptv_user_id,
-          plan,
-          txHash: inflow.tx_hash,
-          checkoutPaymentId: payment.id,
-        });
-        entitlementIds = grantResult.ids;
-        await svc._invalidateUserCache(payment.pnptv_user_id);
-
-        // Fire-and-forget receipt email.
-        setImmediate(async () => {
-          try {
-            const { rows: uRows } = await query(
-              'SELECT email, username, language FROM users WHERE id = $1 LIMIT 1',
-              [String(payment.pnptv_user_id)]
-            );
-            const u = uRows[0];
-            if (!u?.email) return;
-            const emailSvc = require('./emailservice');
-            if (await emailSvc.isSuppressed(u.email)) return;
-            const addOns = Array.isArray(plan.addOns) ? plan.addOns : [];
-            const isLifetime = addOns.some(a => a.is_lifetime === true);
-            const durationDays = isLifetime
-              ? null
-              : (addOns[0]?.duration_days || plan.duration_days || plan.duration || 30);
-            const expiryDate = (!isLifetime && durationDays)
-              ? new Date(Date.now() + Number(durationDays) * 86400 * 1000)
-              : null;
-            await emailSvc.sendPurchaseConfirmationEmail({
-              to: u.email,
-              customerName: u.username || 'Member',
-              planName: plan.name,
-              amount: inflow.amount,
-              currency: 'USD',
-              transactionId: inflow.tx_hash,
-              provider: 'privy_checkout_onramp',
-              language: u.language || 'en',
-              expiryDate,
-              isLifetime,
-            });
-          } catch (err) {
-            logger.warn('[privyCheckoutReconcile] receipt email failed', { paymentId: payment.id, err: err.message });
-          }
-        });
-
-        // Fire side-effects (Zoho, split, Slack).
-        svc.finalizeConfirmedPayment({
-          checkoutPaymentId: payment.id,
-          txHashForRecord: inflow.tx_hash,
-          plan,
-          planId: payment.plan_id,
-          pnptvUserId: payment.pnptv_user_id,
-          privyUserId: payment.privy_user_id,
-          email: payment.buyer_email,
-          receivedUsd: inflow.amount,
-          isOnramp: true,
-        });
-      }
+      result = await svc.fulfillCheckoutPayment(payment.id);
     } catch (err) {
-      logger.error('[privyCheckoutReconcile] grant failed on confirm', {
-        paymentId: payment.id, pnptvUserId: payment.pnptv_user_id, err: err.message,
+      // fulfilled_at was released; the retry pass below picks it up.
+      logger.error('[privyCheckoutReconcile] fulfilment failed on confirm', {
+        paymentId: payment.id, err: err.message,
       });
     }
   }
@@ -192,9 +202,39 @@ async function _promoteToConfirmed(payment, inflow) {
     pnptvUserId: payment.pnptv_user_id,
     txHash: inflow.tx_hash,
     amount: inflow.amount,
-    entitlementIds,
+    fulfilled: result.fulfilled,
   });
   return true;
+}
+
+async function _markNeedsReview(group) {
+  const ids = group.map(p => p.id);
+  // Remember which inflows were in contention so later passes treat them as
+  // spent instead of handing them to a newly created pending row.
+  await query(
+    `UPDATE checkout_payments
+        SET status = 'needs_review',
+            metadata = metadata || jsonb_build_object('candidate_inflows', $2::jsonb)
+      WHERE id = ANY($1::bigint[]) AND status = 'pending'`,
+    [ids, JSON.stringify(group.candidateInflows || [])]
+  );
+  logger.warn('[privyCheckoutReconcile] ambiguous attribution → needs_review', { ids });
+  setImmediate(async () => {
+    try {
+      const slackOps = require('./slackOpsService');
+      if (slackOps.notifyPaymentFailed) {
+        await slackOps.notifyPaymentFailed({
+          orderId: ids.map(id => `PNP-${id}`).join(', '),
+          amount: group[0].amount_usd,
+          currency: 'USD',
+          plan: group.map(p => p.plan_id).join(', '),
+          reason: `Fewer on-chain inflows than pending payments for this amount — cannot tell who paid. Resolve via POST /api/admin/checkout-payments/:id/resolve.`,
+        });
+      }
+    } catch (err) {
+      logger.warn('[privyCheckoutReconcile] slack review notify failed', { err: err.message });
+    }
+  });
 }
 
 /**
@@ -230,22 +270,45 @@ async function _markTimedOut(payment) {
 }
 
 /**
- * Main reconciliation pass. Called by BullMQ cron every 2 minutes.
- * 1. Load all pending payments (not timed out yet)
- * 2. Fetch recent inflows to Carlos's wallet
- * 3. For each pending, find a matching inflow → promote to confirmed
- * 4. For each pending older than PENDING_TIMEOUT_MS → mark failed_unconfirmed
+ * Retry fulfilment for confirmed rows whose delivery failed earlier
+ * (fulfilled_at released after an error).
+ */
+async function _retryUnfulfilled() {
+  const svc = require('./privyCheckoutService');
+  const { rows } = await query(
+    `SELECT id FROM checkout_payments
+      WHERE status = 'confirmed' AND fulfilled_at IS NULL AND pnptv_user_id IS NOT NULL
+        AND created_at > NOW() - INTERVAL '7 days'
+      ORDER BY created_at ASC LIMIT 20`
+  );
+  let n = 0;
+  for (const r of rows) {
+    try {
+      const res = await svc.fulfillCheckoutPayment(r.id);
+      if (res.fulfilled) n++;
+    } catch (err) {
+      logger.warn('[privyCheckoutReconcile] fulfilment retry failed', { paymentId: r.id, err: err.message });
+    }
+  }
+  return n;
+}
+
+/**
+ * Main reconciliation pass. Scheduled every 2 minutes.
  */
 async function reconcilePendingPayments() {
   const startedAt = Date.now();
   const receiver = (process.env.PRIVY_SPLIT_CARLOS_ADDRESS || '').toLowerCase();
   if (!receiver) {
     logger.warn('[privyCheckoutReconcile] PRIVY_SPLIT_CARLOS_ADDRESS not set — skipping');
-    return { confirmed: 0, failed: 0, pending: 0 };
+    return { confirmed: 0, failed: 0, pending: 0, review: 0 };
   }
 
-  // Load pending payments created in the last 4 hours (anything older is
-  // already stale; we only need to decide confirmed vs timeout for recent).
+  let retried = 0;
+  try { retried = await _retryUnfulfilled(); } catch (err) {
+    logger.warn('[privyCheckoutReconcile] retry pass failed', { err: err.message });
+  }
+
   const { rows: pending } = await query(
     `SELECT id, tx_hash, plan_id, pnptv_user_id, privy_user_id,
             amount_usd, recipient_address, buyer_email, created_at
@@ -256,58 +319,68 @@ async function reconcilePendingPayments() {
   );
 
   if (pending.length === 0) {
-    return { confirmed: 0, failed: 0, pending: 0 };
+    return { confirmed: 0, failed: 0, pending: 0, review: 0, retried };
   }
 
-  const { ok, transfers } = await _fetchUsdcInflows(receiver, 240);
+  const { ok, transfers } = await _fetchUsdcInflows(receiver, 300);
   if (!ok) {
     logger.warn('[privyCheckoutReconcile] alchemy unavailable — skipping this pass');
-    return { confirmed: 0, failed: 0, pending: pending.length };
+    return { confirmed: 0, failed: 0, pending: pending.length, review: 0, retried };
   }
 
-  // Already-consumed inflows (used by prior reconciliation passes).
-  // tx_hashes of confirmed records are our "consumed" set.
+  // Inflows already attached to any row (confirmed, orphan, review…) are spent.
   const { rows: consumedRows } = await query(
-    `SELECT tx_hash FROM checkout_payments
-       WHERE status = 'confirmed'
-         AND tx_hash = ANY($1::text[])`,
-    [transfers.map(t => t.tx_hash)]
+    `SELECT lower(tx_hash) AS tx_hash FROM checkout_payments
+       WHERE lower(tx_hash) = ANY($1::text[])
+     UNION
+     SELECT lower(h) FROM checkout_payments,
+            jsonb_array_elements_text(COALESCE(metadata->'candidate_inflows', '[]'::jsonb)) AS h
+       WHERE status = 'needs_review'`,
+    [transfers.map(t => String(t.tx_hash).toLowerCase())]
   );
   const consumed = new Set(consumedRows.map(r => r.tx_hash));
+  const inflows = transfers.map(t => ({ ...t, tx_hash: String(t.tx_hash).toLowerCase() }));
+
+  const now = Date.now();
+  const { promote, review } = planMatches(pending, inflows, consumed, now);
 
   let confirmed = 0;
-  let failed = 0;
-  const now = Date.now();
-
-  for (const payment of pending) {
-    // Isolate each payment so one bad row cannot abort the whole pass.
+  const handled = new Set();
+  for (const { payment, inflow } of promote) {
+    handled.add(payment.id);
     try {
-      const inflow = _findMatchingInflow(payment, transfers, consumed);
-      if (inflow) {
-        consumed.add(inflow.tx_hash);
-        if (await _promoteToConfirmed(payment, inflow)) confirmed++;
-        continue;
-      }
-      const age = now - new Date(payment.created_at).getTime();
-      if (age > PENDING_TIMEOUT_MS) {
-        await _markTimedOut(payment);
-        failed++;
-      }
+      if (await _promoteToConfirmed(payment, inflow)) confirmed++;
     } catch (err) {
-      logger.error('[privyCheckoutReconcile] payment reconcile failed', {
-        paymentId: payment.id, err: err.message,
-      });
+      logger.error('[privyCheckoutReconcile] promote failed', { paymentId: payment.id, err: err.message });
+    }
+  }
+
+  let reviewCount = 0;
+  for (const group of review) {
+    group.forEach(p => handled.add(p.id));
+    try { await _markNeedsReview(group); reviewCount += group.length; } catch (err) {
+      logger.error('[privyCheckoutReconcile] needs_review update failed', { err: err.message });
+    }
+  }
+
+  let failed = 0;
+  for (const payment of pending) {
+    if (handled.has(payment.id)) continue;
+    const age = now - new Date(payment.created_at).getTime();
+    if (age <= PENDING_TIMEOUT_MS) continue;
+    try { await _markTimedOut(payment); failed++; } catch (err) {
+      logger.error('[privyCheckoutReconcile] timeout update failed', { paymentId: payment.id, err: err.message });
     }
   }
 
   const durationMs = Date.now() - startedAt;
   logger.info('[privyCheckoutReconcile] pass complete', {
-    pending: pending.length, confirmed, failed, durationMs,
+    pending: pending.length, confirmed, failed, review: reviewCount, retried, durationMs,
   });
-  return { confirmed, failed, pending: pending.length };
+  return { confirmed, failed, pending: pending.length, review: reviewCount, retried };
 }
 
 module.exports = {
   reconcilePendingPayments,
-  _findMatchingInflow,
+  planMatches,
 };
