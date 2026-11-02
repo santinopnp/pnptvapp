@@ -138,11 +138,17 @@ const startCronJobs = async (bot = null) => {
     // Carlos split wallet (via Alchemy). Promotes to `confirmed` + grants
     // entitlements, or marks `failed_unconfirmed` after a 2h timeout.
     const PrivyCheckoutReconcileService = require(path.join(backendPath, 'services/privyCheckoutReconcileService'));
+    // Heartbeat: emit one log every 15 passes (~30 min) so ops can tell the
+    // cron is alive even on quiet windows. Full results still log on activity.
+    let _privyReconcilePasses = 0;
     cron.schedule(process.env.PRIVY_CHECKOUT_RECONCILE_CRON || '*/2 * * * *', async () => {
       try {
         const results = await PrivyCheckoutReconcileService.reconcilePendingPayments();
+        _privyReconcilePasses++;
         if (results.confirmed > 0 || results.failed > 0) {
           logger.info('[privyCheckoutReconcile] pass results', results);
+        } else if (_privyReconcilePasses % 15 === 0) {
+          logger.info('[privyCheckoutReconcile] heartbeat', { passes: _privyReconcilePasses, pending: results.pending || 0 });
         }
       } catch (error) {
         logger.error('Error in privy-checkout-reconcile cron:', error);
