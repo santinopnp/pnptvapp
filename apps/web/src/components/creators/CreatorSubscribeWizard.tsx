@@ -18,6 +18,7 @@ import {
   payCreatorSubWithTokens,
 } from "@/lib/api";
 import { WalletPayCard } from "@/components/payments/PayInWalletChips";
+import { CryptoInfoModal, hasSeenCryptoModal, markCryptoModalSeen } from "@/components/payments/CryptoInfoModal";
 
 export interface CreatorSubscribeWizardProps {
   creatorId: string;
@@ -87,6 +88,7 @@ export default function CreatorSubscribeWizard({
 
   // Step 0: confirmation before showing payment options.
   const [confirmed, setConfirmed] = useState(false);
+  const [showCryptoModal, setShowCryptoModal] = useState(false);
   const [preview, setPreview] = useState<{ exclusivePhotoCount: number; exclusiveVideoCount: number; exclusiveTotalCount: number } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(true);
 
@@ -160,6 +162,16 @@ export default function CreatorSubscribeWizard({
   // authoritative; there is no separate crypto-poll to wait on.
   void getCreatorSubscriptionStatus;
   void setComplianceHeld;
+
+  if (showCryptoModal) {
+    return (
+      <CryptoInfoModal
+        userEmail={null}
+        onConfirm={() => { markCryptoModalSeen(); setShowCryptoModal(false); setConfirmed(true); }}
+        onClose={() => setShowCryptoModal(false)}
+      />
+    );
+  }
 
   // ── Step 0: confirmation with price + exclusive content preview ─────────
   if (!confirmed) {
@@ -246,7 +258,10 @@ export default function CreatorSubscribeWizard({
         )}
 
         <button
-          onClick={() => setConfirmed(true)}
+          onClick={() => {
+            if (!hasSeenCryptoModal()) { setShowCryptoModal(true); return; }
+            setConfirmed(true);
+          }}
           className="w-full py-2.5 rounded-xl text-sm font-semibold text-white transition-opacity hover:opacity-90"
           style={{ background: "linear-gradient(135deg, #D4007A, #a0005e)" }}
         >

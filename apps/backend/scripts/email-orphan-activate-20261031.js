@@ -122,7 +122,7 @@ function buildHtml({ email, planLabel, amountStr, purchaseDateStr, txId, receipt
   </div>
 
   <div class="ftr">
-    &copy; ${new Date().getFullYear()} PNPtv &mdash; Amplify Insights LLC &mdash; California, USA<br>
+    &copy; ${new Date().getFullYear()} PNPtv &mdash; California, USA<br>
     <a href="https://pnptv.app" style="color:#D4007A;text-decoration:none">pnptv.app</a>
   </div>
 </div>

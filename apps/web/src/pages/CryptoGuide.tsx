@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePrivy, useWallets, useAddFunds, useConnectWallet } from "@privy-io/react-auth";
 import { getPreferredWallet, setPreferredWallet, WalletTypeIcon } from "@/components/payments/PayInWalletChips";
+import { CryptoInfoModal, hasSeenCryptoModal, markCryptoModalSeen } from "@/components/payments/CryptoInfoModal";
 
 type Lang = "en" | "es";
 
@@ -272,6 +273,8 @@ export default function CryptoGuide() {
   const [lang, setLang] = useState<Lang>(getInitialLang);
   const [funding, setFunding] = useState(false);
   const [fundError, setFundError] = useState<string | null>(null);
+  const [showCryptoModal, setShowCryptoModal] = useState(false);
+  const pendingFundRef = useRef(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const { authenticated, login } = usePrivy();
   const { wallets } = useWallets();
@@ -309,6 +312,7 @@ export default function CryptoGuide() {
   const handleFund = async () => {
     if (!authenticated) { login(); return; }
     if (!activeWallet) { setFundError("Wallet not ready. Please refresh."); return; }
+    if (!hasSeenCryptoModal()) { pendingFundRef.current = true; setShowCryptoModal(true); return; }
     setFundError(null); setFunding(true);
     try {
       await addFunds({
@@ -357,6 +361,20 @@ export default function CryptoGuide() {
       {authenticated ? (size === "lg" ? t.s2Button : t.ctaButton) : t.s2ButtonSignIn}
     </button>
   );
+
+  if (showCryptoModal) {
+    return (
+      <CryptoInfoModal
+        userEmail={null}
+        onConfirm={() => {
+          markCryptoModalSeen();
+          setShowCryptoModal(false);
+          if (pendingFundRef.current) { pendingFundRef.current = false; handleFund(); }
+        }}
+        onClose={() => { setShowCryptoModal(false); pendingFundRef.current = false; }}
+      />
+    );
+  }
 
   return (
     <div style={{ minHeight: "100dvh", background: "var(--pnp-background, #121212)", color: "#ffffff", overflowX: "hidden" }}>

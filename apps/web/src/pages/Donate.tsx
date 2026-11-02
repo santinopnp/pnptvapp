@@ -9,6 +9,7 @@ import { base } from "viem/chains";
 import { AlertTriangle, CheckCircle, ArrowLeft, Shield, Lock } from "lucide-react";
 import { shouldUseMeld, markStripeRateLimited } from "@/lib/browserEnv";
 import { grossUpForOnramp } from "@/components/payments/PayInWalletChips";
+import { CryptoInfoModal, hasSeenCryptoModal, markCryptoModalSeen } from "@/components/payments/CryptoInfoModal";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -64,6 +65,7 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
   const [customAmount, setCustomAmount] = useState<string>("");
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+  const [showCryptoModal, setShowCryptoModal] = useState(false);
 
   // Derived: which amount is actually selected
   const resolvedAmount = customAmount.trim()
@@ -313,6 +315,15 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
   // ── Step 2: Pay ────────────────────────────────────────────────────────────
   if (step === "pay") {
     const gross = Number(grossUpForOnramp(donatedAmount));
+    if (showCryptoModal) {
+      return (
+        <CryptoInfoModal
+          userEmail={privyUser?.email?.address ?? null}
+          onConfirm={() => { markCryptoModalSeen(); setShowCryptoModal(false); handleDonate(); }}
+          onClose={() => setShowCryptoModal(false)}
+        />
+      );
+    }
     const fee = +(gross - donatedAmount).toFixed(2);
 
     return (
@@ -365,7 +376,10 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
         <div className="space-y-3">
           <button
             type="button"
-            onClick={handleDonate}
+            onClick={() => {
+              if (!hasSeenCryptoModal()) { setShowCryptoModal(true); return; }
+              handleDonate();
+            }}
             disabled={paying}
             className="w-full h-12 rounded-xl font-bold text-base text-white transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-amber-500"
             style={{

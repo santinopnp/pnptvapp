@@ -22,6 +22,7 @@ import { base } from "viem/chains";
 import { OpenInBrowserButton } from "@/components/telegram/OpenInBrowserButton";
 import { WalletCheckoutHero, grossUpForOnramp, getPreferredWallet, setPreferredWallet, classifyOnrampError, onrampErrorMessage, shouldOfferOpenInBrowser, popupsUnsupported } from "@/components/payments/PayInWalletChips";
 import { markStripeRateLimited, markMeldFailed, isMeldFailed } from "@/lib/browserEnv";
+import { CryptoInfoModal, hasSeenCryptoModal, markCryptoModalSeen } from "@/components/payments/CryptoInfoModal";
 
 const USDC_BASE_ADDRESS = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const BASE_CAIP2 = "eip155:8453" as const;
@@ -120,6 +121,7 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
   // Set to true when a Stripe-specific error is caught so the button label
   // changes to signal a different action ("Try another method") on re-tap.
   const [stripeHasFailed, setStripeHasFailed] = useState(false);
+  const [showCryptoModal, setShowCryptoModal] = useState(false);
 
   // Activation-code redemption (users who received a code out-of-band, e.g. via
   // support, ops top-up, or a legacy card checkout). Not a purchase path we
@@ -158,6 +160,7 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
     setPayingPackageId(null);
     setPayingCustom(false);
     setStripeHasFailed(false);
+    if (!hasSeenCryptoModal()) setShowCryptoModal(true);
     if (initialAmountUsd && initialAmountUsd >= 1) setCustomUsd(String(initialAmountUsd));
     else setCustomUsd("");
     setLoadingPackages(true);
@@ -777,6 +780,16 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
   // Stays active until autoTriggerDone (non-cancel error unlocks full UI)
   // or success is set. Cancels call onClose() which unmounts the modal cleanly.
   const isAutoTriggerMode = (!!initialAmountUsd || !!initialPackageId) && !autoTriggerDone && !success;
+
+  if (showCryptoModal) {
+    return (
+      <CryptoInfoModal
+        userEmail={null}
+        onConfirm={() => { markCryptoModalSeen(); setShowCryptoModal(false); }}
+        onClose={() => { setShowCryptoModal(false); onClose(); }}
+      />
+    );
+  }
 
   return (
     <div
