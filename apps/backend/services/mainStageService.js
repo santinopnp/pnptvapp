@@ -1420,65 +1420,9 @@ async function runStagePromo(performerId) {
     logger.warn('[StagePromo] social post failed', { performerId: idStr, error: err.message })
   );
 
-  // 3. DM to followers (max 500), batched to avoid DB saturation
-  const { rows: followerRows } = await pool.query(
-    `SELECT uf.follower_id::text AS follower_id
-       FROM user_follows uf
-       JOIN users u ON u.id = uf.follower_id
-      WHERE uf.following_id::text = $1
-        AND u.deleted_at IS NULL
-        AND COALESCE(u.tier, 'free') != 'banned'
-      LIMIT 500`,
-    [idStr]
-  );
-
-  if (followerRows.length === 0) {
-    logger.info('[StagePromo] promo sent (no followers)', { performerId: idStr, displayName });
-    return;
-  }
-
-  const dmContent = `Hey! I'm live on the Main Stage right now and available for private video calls ($80/hr). Book your session here 👇\n\n${profileUrl}`;
-  const BATCH_SIZE = 20;
-
-  for (let i = 0; i < followerRows.length; i += BATCH_SIZE) {
-    const batch = followerRows.slice(i, i + BATCH_SIZE);
-    await Promise.allSettled(batch.map(async ({ follower_id }) => {
-      // Per-follower dedupe within the same cool-off window
-      const dmKey = `pnpapp:stage-promo-dm:${idStr}:${follower_id}`;
-      const dmSent = await redis.set(dmKey, '1', 'EX', 4 * 60 * 60, 'NX');
-      if (!dmSent) return;
-
-      const { rows: msgRows } = await pool.query(
-        `INSERT INTO direct_messages (sender_id, recipient_id, content, message_type)
-         VALUES ($1, $2, $3, 'text') RETURNING id`,
-        [idStr, follower_id, dmContent]
-      );
-      const msgId = msgRows[0].id;
-
-      const [a, b] = [idStr, follower_id].sort();
-      const preview = dmContent.slice(0, 100);
-      await pool.query(
-        `INSERT INTO dm_threads (user_a, user_b, last_message_at, last_message, last_message_id, unread_for_a, unread_for_b)
-         VALUES ($1, $2, NOW(), $3, $7, $4, $5)
-         ON CONFLICT (user_a, user_b) DO UPDATE SET
-           last_message_at = NOW(),
-           last_message    = EXCLUDED.last_message,
-           last_message_id = EXCLUDED.last_message_id,
-           unread_for_a    = CASE WHEN dm_threads.user_a = $6 THEN 0 ELSE dm_threads.unread_for_a + 1 END,
-           unread_for_b    = CASE WHEN dm_threads.user_b = $6 THEN 0 ELSE dm_threads.unread_for_b + 1 END`,
-        [a, b, preview, idStr === a ? 0 : 1, idStr === b ? 0 : 1, idStr, msgId]
-      );
-    }));
-    // Brief pause between batches to avoid overwhelming the DB connection pool
-    if (i + BATCH_SIZE < followerRows.length) {
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  }
-
   logger.info('[StagePromo] promo sent', {
     performerId: idStr,
     displayName,
-    followers: followerRows.length,
   });
 }
 

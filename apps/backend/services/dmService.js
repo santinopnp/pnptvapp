@@ -112,6 +112,12 @@ class DmService {
       if (banRecord) {
         throw { statusCode: 403, message: 'Your account has been suspended', code: 'ACCOUNT_BANNED' };
       }
+
+      // dm_disabled: admin-set per-user DM send block (does not affect receiving)
+      const { rows: dmCheck } = await query('SELECT dm_disabled FROM users WHERE id = $1', [String(senderId)]);
+      if (dmCheck[0]?.dm_disabled) {
+        throw { statusCode: 403, message: 'Sending messages has been disabled for your account', code: 'DM_DISABLED' };
+      }
     }
 
     const DM_INTRO_LIMIT = 5;
