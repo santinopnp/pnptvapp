@@ -2815,30 +2815,37 @@ interface PanelChromeProps {
   usd: number | null;
   rush: number | null;
   onClose: () => void;
-  onFullWallet: () => void;
   body: React.ReactNode;
   lang: string;
 }
 
 function PanelChrome({
-  usd, rush, onClose, onFullWallet, body, lang,
+  usd, rush, onClose, body, lang,
 }: PanelChromeProps) {
   const es = lang === "es";
   return (
     <div
       className="rounded-2xl overflow-hidden shadow-2xl"
-      style={{ background: "rgba(19,16,26,0.98)", border: "1px solid rgba(212,0,122,0.30)" }}
+      style={{
+        background: "rgba(19,16,26,0.98)",
+        border: "1px solid rgba(212,0,122,0.45)",
+        boxShadow: "0 8px 40px rgba(212,0,122,0.20), 0 2px 8px rgba(0,0,0,0.6)",
+      }}
     >
-      {/* Bug 4 — scrollable inner container so panel never overflows the screen */}
+      {/* gradient accent bar at top */}
+      <div style={{ height: 2, background: "linear-gradient(90deg,#D4007A,#E69138)" }} />
+      {/* scrollable inner container so panel never overflows the screen */}
       <div className="overflow-y-auto" style={{ maxHeight: "calc(100dvh - 9rem)" }}>
         {/* ── Header ── */}
         <div className="px-4 pt-3 pb-2 border-b border-white/[0.06]">
-          <div className="flex items-center justify-between mb-1.5">
+          <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-1.5">
-              <span>💎</span>
-              <span className="text-sm font-bold text-white">Wallet</span>
+              <span style={{ fontSize: 16 }}>💎</span>
+              <span
+                className="text-sm font-black"
+                style={{ background: "linear-gradient(135deg,#D4007A,#E69138)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}
+              >Wallet</span>
             </div>
-            {/* Bug 5 — expanded touch target (40px) without changing visual */}
             <button
               type="button"
               onClick={onClose}
@@ -2846,29 +2853,19 @@ function PanelChrome({
               className="-mr-1.5 -mt-0.5 w-10 h-10 rounded-full text-white/50 hover:text-white hover:bg-white/10 transition flex items-center justify-center text-base"
             >×</button>
           </div>
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-4">
-              <div>
-                <p className="text-[9px] font-semibold uppercase tracking-widest text-white/40">{es ? "Saldo" : "Balance"}</p>
-                <p className="text-sm font-black text-white tabular-nums">
-                  {usd != null ? `$${usd.toFixed(2)}` : "—"}
-                </p>
-              </div>
-              <div>
-                <p className="text-[9px] font-semibold uppercase tracking-widest text-white/40">Ru$h 💎</p>
-                <p className="text-sm font-black text-white tabular-nums">
-                  {rush != null ? rush.toLocaleString() : "—"}
-                </p>
-              </div>
+          <div className="flex items-center gap-6">
+            <div>
+              <p className="text-[9px] font-semibold uppercase tracking-widest text-white/40">{es ? "Saldo" : "Balance"}</p>
+              <p className="text-sm font-black text-white tabular-nums">
+                {usd != null ? `$${usd.toFixed(2)}` : "—"}
+              </p>
             </div>
-            {/* Bug 2 — \n doesn't render in HTML; use single-line text */}
-            <button
-              type="button"
-              onClick={onFullWallet}
-              className="text-[10px] font-semibold text-emerald-400 hover:text-emerald-300 transition text-right leading-tight"
-            >
-              {es ? "Ver billetera completa →" : "Full wallet →"}
-            </button>
+            <div>
+              <p className="text-[9px] font-semibold uppercase tracking-widest text-white/40">Ru$h 💎</p>
+              <p className="text-sm font-black text-white tabular-nums">
+                {rush != null ? rush.toLocaleString() : "—"}
+              </p>
+            </div>
           </div>
         </div>
 
@@ -3279,7 +3276,6 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
               usd={liveUsdcBalance}
               rush={liveRushBalance}
               onClose={() => setLivePanelOpen(false)}
-              onFullWallet={() => { setLivePanelOpen(false); setOpen(true); }}
               lang={lang}
               body={
                 <div className="px-3 pt-3 pb-2">
@@ -3440,7 +3436,6 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
               usd={homeUsdcBalance}
               rush={homeRushBalance}
               onClose={() => setHomePanelOpen(false)}
-              onFullWallet={() => { setHomePanelOpen(false); setOpen(true); }}
               lang={lang}
               body={
                 <div className="px-3 py-2.5">
@@ -3691,12 +3686,13 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
             overflow: "hidden",
             background: inFoundersWindow
               ? "linear-gradient(135deg,#D4007A,#7B00A8)"
-              : "linear-gradient(135deg,#10b981,#059669)",
-            borderColor: inFoundersWindow ? "rgba(212,0,122,0.5)" : "rgba(255,255,255,0.15)",
+              : "linear-gradient(135deg,#D4007A,#E69138)",
+            borderColor: "rgba(212,0,122,0.55)",
+            boxShadow: homePanelOpen ? "none" : "0 0 22px rgba(212,0,122,0.50), 0 4px 16px rgba(0,0,0,0.55)",
             color: "white",
-            transition: "width 0.45s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.6s ease",
+            transition: "width 0.45s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.3s ease",
             justifyContent: "center",
-            animation: inFoundersWindow && !homePanelOpen ? "fabFoundersPulse 2.5s ease-in-out infinite" : undefined,
+            animation: !homePanelOpen ? "fabFoundersPulse 2.8s ease-in-out infinite" : undefined,
           }}
         >
           <span style={{
