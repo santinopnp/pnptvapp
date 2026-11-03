@@ -80,14 +80,16 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
 
   const tryPay = useCallback(
     async (provider: "stripe" | "meld", gross: number) => {
-      const hint = provider === "stripe" ? "stripe" : "moonpay";
+      const geoCountry = (() => { try { return sessionStorage.getItem("pnptv_geo_country"); } catch { return null; } })();
+      const localCurrency = geoCountry ? ({ CO: "cop", MX: "mxn", BR: "brl", AR: "ars", CL: "clp" } as Record<string, string>)[geoCountry.toUpperCase()] : undefined;
+      const defaultAsset = (provider === "meld" && localCurrency) ? localCurrency : "usd";
       return await depositFunds({
-        destination: { wallet: config.receiverAddress as `0x${string}`, asset: USDC_BASE_ADDRESS, chain: "eip155:8453" },
+        destination: { wallet: config.receiverAddress as `0x${string}`, asset: "usdc", chain: "base" },
         fiat: {
           environment: "production",
           defaultAmount: String(gross),
-          preferredProvider: hint,
-          source: { defaultAsset: "usd" },
+          preferredProvider: provider,
+          source: { defaultAsset },
         },
       });
     },

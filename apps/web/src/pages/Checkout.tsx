@@ -869,16 +869,21 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
   };
 
   const tryPay = async (provider: "stripe" | "meld" | "moonpay") => {
-    // Privy only accepts "stripe", "moonpay", "coinbase" as provider hints.
-    // Meld routes through "moonpay" in the Privy aggregator; MoonPay as 3rd tier also uses "moonpay".
-    const hint = provider === "stripe" ? "stripe" : "moonpay";
+    // For Meld: pass local currency as defaultAsset so the flow opens in the
+    // user's currency (Meld supports 50+ currencies). For Stripe/MoonPay: lock
+    // to USD since those providers have limited currency support.
+    const localCurrency = geoCountry ? {
+      CO: "cop", MX: "mxn", BR: "brl", AR: "ars", CL: "clp",
+    }[geoCountry.toUpperCase()] : undefined;
+    const defaultAsset = (provider === "meld" && localCurrency) ? localCurrency : "usd";
+
     return await depositFunds({
-      destination: { wallet: receiverAddress, asset: USDC_BASE_ADDRESS, chain: "eip155:8453" },
+      destination: { wallet: receiverAddress, asset: "usdc", chain: "base" },
       fiat: {
         environment: "production",
         defaultAmount: String(gross),
-        preferredProvider: hint,
-        source: { defaultAsset: "usd" },
+        preferredProvider: provider,
+        source: { defaultAsset },
       },
     });
   };
