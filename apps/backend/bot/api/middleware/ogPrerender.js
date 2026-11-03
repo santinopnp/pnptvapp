@@ -439,6 +439,7 @@ function ogPrerenderMiddleware(req, res, next) {
   const profileMatch = path.match(/^\/profile\/([^/]+)$/);
   const uMatch = path.match(/^\/u\/([^/]+)$/);
   const creatorMatch = path.match(/^\/creator\/([^/]+)$/);
+  const cMatch = path.match(/^\/c\/([^/]+)$/);
   const liveMatch = path.match(/^\/live\/([^/]+)$/);
   const videoMatch = path.match(/^\/v\/(\d+)(?:\/[^/]*)?\/?$/);
   const chatMatch = path.match(/^\/chat\/(\d+)$/);
@@ -459,6 +460,9 @@ function ogPrerenderMiddleware(req, res, next) {
   } else if (creatorMatch) {
     // /creator/:username — creator profile page
     ogPromise = ogService.getProfileOG(creatorMatch[1]).then((og) => ogServiceToRenderOg(og, `${BASE_URL}/creator/${creatorMatch[1]}`));
+  } else if (cMatch) {
+    // /c/:username — canonical short creator URL
+    ogPromise = ogService.getProfileOG(cMatch[1]).then((og) => ogServiceToRenderOg(og, `${BASE_URL}/c/${cMatch[1]}`));
   } else if (videoMatch) {
     // /v/:postId[/:slug] — video preview page for X sharing
     ogPromise = ogService.getVideoPreviewOG(videoMatch[1]).then((og) => ogServiceToRenderOg(og, `${BASE_URL}/v/${videoMatch[1]}`));
