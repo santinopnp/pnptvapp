@@ -2209,6 +2209,12 @@ export function Layout() {
         <>
           <PolicyUpdateModal />
           <ContentReviewNotice />
+          {/* Privy card sign-up flow — renders nothing until useSignUpForCard.signUp() fires */}
+          <WalletBoundary>
+            <Suspense fallback={null}>
+              <LazySignUpForCardView />
+            </Suspense>
+          </WalletBoundary>
         </>
       )}
 
@@ -4086,6 +4092,10 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
     </>
   );
 }
+
+const LazySignUpForCardView = lazy(() =>
+  import("@privy-io/react-auth/cards").then((m) => ({ default: m.SignUpForCardView }))
+);
 
 // Lazy-load the wallet sheet — heavy (Privy hooks + viem + BuyTokensModal
 // drill-in). Only downloads on first FAB tap so the base bundle stays lean.

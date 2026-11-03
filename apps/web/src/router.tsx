@@ -339,6 +339,7 @@ const DangerZoneSettings = lazy(() => import("@/pages/settings/DangerZoneSetting
 const BookingConfirmation = lazy(() => import("@/pages/BookingConfirmation"));
 const CallRoom = lazy(() => import("@/pages/CallRoom"));
 const CallConfirmPage = lazy(() => import("@/pages/CallConfirmPage"));
+const CardPage = lazy(() => import("@/pages/Card"));
 
 // Admin pages
 const StatsOverview = lazy(() => import("@/pages/admin/StatsOverview"));
@@ -813,6 +814,16 @@ export const router = createBrowserRouter([
           <ModuleLoader>
             <VerificationGate>
               <MySubscriptions />
+            </VerificationGate>
+          </ModuleLoader>
+        ),
+      },
+      {
+        path: "card",
+        element: (
+          <ModuleLoader>
+            <VerificationGate>
+              <CardPage />
             </VerificationGate>
           </ModuleLoader>
         ),
