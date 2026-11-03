@@ -78,11 +78,13 @@ function AudioPlayer({ src, knownDuration, isMe }: AudioPlayerProps) {
     const audio = audioRef.current;
     if (!audio) return;
     function onMetadata() {
-      if (audio && isFinite(audio.duration)) setDuration(audio.duration);
+      if (!audio) return;
+      if (audio.duration === Infinity) { resolveInfiniteDuration(audio); return; }
+      if (isFinite(audio.duration) && audio.duration > 0) setDuration(audio.duration);
     }
     function onEnded() {
       setIsPlaying(false);
-      if (audio) setCurrentTime(audio.duration || 0);
+      if (audio) setCurrentTime(audio.duration && isFinite(audio.duration) ? audio.duration : 0);
     }
     function onError() { setLoadError(true); setIsPlaying(false); }
     audio.addEventListener("loadedmetadata", onMetadata);
@@ -223,44 +225,105 @@ function AudioPlayer({ src, knownDuration, isMe }: AudioPlayerProps) {
 
 // ─── Video note player ────────────────────────────────────────────────────────
 
-function VideoNotePlayer({ src, isMe }: { src: string; isMe: boolean }) {
+// MediaRecorder webm files have no duration in their header, so browsers
+// report `Infinity` until the whole file is read. Seeking far past the end
+// forces the real duration to be computed; then we rewind.
+function resolveInfiniteDuration(media: HTMLMediaElement) {
+  if (media.duration !== Infinity) return;
+  const restore = () => {
+    media.removeEventListener("timeupdate", restore);
+    try { media.currentTime = 0; } catch { /* noop */ }
+  };
+  media.addEventListener("timeupdate", restore);
+  try { media.currentTime = 1e101; } catch { media.removeEventListener("timeupdate", restore); }
+}
+
+function VideoNotePlayer({
+  src,
+  isMe,
+  poster,
+  knownDuration,
+}: {
+  src: string;
+  isMe: boolean;
+  poster?: string | null;
+  knownDuration?: number | null;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [duration, setDuration] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [duration, setDuration] = useState(knownDuration && knownDuration > 0 ? knownDuration : 0);
   const [currentTime, setCurrentTime] = useState(0);
+
+  // Server may report the real duration after upload (ffprobe) — adopt it.
+  useEffect(() => {
+    if (knownDuration && knownDuration > 0) setDuration((d) => (d > 0 ? d : knownDuration));
+  }, [knownDuration]);
+
+  // Source swapped (server finished the MP4 transcode) → reset error state.
+  useEffect(() => { setLoadError(false); }, [src]);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
     function onMetadata() {
-      if (video && isFinite(video.duration)) setDuration(video.duration);
+      if (!video) return;
+      if (video.duration === Infinity) { resolveInfiniteDuration(video); return; }
+      if (isFinite(video.duration) && video.duration > 0) setDuration(video.duration);
     }
     function onTimeUpdate() {
-      if (video) setCurrentTime(video.currentTime);
+      if (video && !video.paused) setCurrentTime(video.currentTime);
     }
     function onEnded() {
       setIsPlaying(false);
-      if (video) setCurrentTime(video.duration || 0);
+      setCurrentTime(0);
+      if (video) { try { video.currentTime = 0; } catch { /* noop */ } }
     }
+    function onWaiting() { setIsLoading(true); }
+    function onPlaying() { setIsLoading(false); }
+    function onError() { setLoadError(true); setIsPlaying(false); setIsLoading(false); }
 
     video.addEventListener("loadedmetadata", onMetadata);
     video.addEventListener("durationchange", onMetadata);
     video.addEventListener("timeupdate", onTimeUpdate);
     video.addEventListener("ended", onEnded);
+    video.addEventListener("waiting", onWaiting);
+    video.addEventListener("playing", onPlaying);
+    video.addEventListener("error", onError);
     return () => {
       video.removeEventListener("loadedmetadata", onMetadata);
       video.removeEventListener("durationchange", onMetadata);
       video.removeEventListener("timeupdate", onTimeUpdate);
       video.removeEventListener("ended", onEnded);
+      video.removeEventListener("waiting", onWaiting);
+      video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("error", onError);
     };
+  }, [src]);
+
+  // Pause when scrolled out of view so several notes don't play at once.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting && !video.paused) { video.pause(); setIsPlaying(false); }
+    }, { threshold: 0.25 });
+    io.observe(video);
+    return () => io.disconnect();
   }, []);
 
   function toggle() {
     const v = videoRef.current;
-    if (!v) return;
+    if (!v || loadError) return;
     if (v.paused) {
-      v.play().then(() => setIsPlaying(true)).catch(() => {});
+      // Only one video note plays at a time (Telegram-style).
+      document.querySelectorAll<HTMLVideoElement>("video[data-video-note]").forEach((other) => {
+        if (other !== v && !other.paused) other.pause();
+      });
+      setIsLoading(true);
+      v.play().then(() => { setIsPlaying(true); setIsLoading(false); }).catch(() => setIsLoading(false));
     } else {
       v.pause();
       setIsPlaying(false);
@@ -268,9 +331,27 @@ function VideoNotePlayer({ src, isMe }: { src: string; isMe: boolean }) {
   }
 
   const size = "min(240px, 72vw)";
-  const progress = duration > 0 ? currentTime / duration : 0;
+  const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
   // SVG circle circumference for r=48: 2π×48 ≈ 301.6
   const CIRCUMFERENCE = 301.6;
+
+  if (loadError) {
+    return (
+      <a
+        href={src}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex flex-col items-center justify-center gap-1 text-center text-xs text-white/70 hover:text-white"
+        style={{ width: size, height: size, borderRadius: "50%", background: "rgba(255,255,255,0.06)", border: "3px solid rgba(255,255,255,0.12)" }}
+      >
+        <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m0 3.75h.008v.008H12v-.008zM21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        <span>Video note unavailable</span>
+        <span className="underline">Open</span>
+      </a>
+    );
+  }
 
   return (
     <div
@@ -282,6 +363,7 @@ function VideoNotePlayer({ src, isMe }: { src: string; isMe: boolean }) {
         overflow: "hidden",
         border: isMe ? "3px solid rgba(255,255,255,0.2)" : "3px solid rgba(255,255,255,0.12)",
         flexShrink: 0,
+        background: "#000",
       }}
       onClick={toggle}
       role="button"
@@ -292,6 +374,8 @@ function VideoNotePlayer({ src, isMe }: { src: string; isMe: boolean }) {
       <video
         ref={videoRef}
         src={src}
+        poster={poster || undefined}
+        data-video-note
         className="w-full h-full"
         style={{ objectFit: "cover", borderRadius: "50%", display: "block" }}
         playsInline
@@ -299,7 +383,7 @@ function VideoNotePlayer({ src, isMe }: { src: string; isMe: boolean }) {
       />
 
       {/* Play/pause overlay — only when paused */}
-      {!isPlaying && (
+      {!isPlaying && !isLoading && (
         <div
           className="absolute inset-0 flex items-center justify-center"
           style={{ background: "rgba(0,0,0,0.35)", borderRadius: "50%", pointerEvents: "none" }}
@@ -307,6 +391,12 @@ function VideoNotePlayer({ src, isMe }: { src: string; isMe: boolean }) {
           <svg className="w-12 h-12 text-white" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M8 5v14l11-7z" />
           </svg>
+        </div>
+      )}
+
+      {isLoading && (
+        <div className="absolute inset-0 flex items-center justify-center" style={{ pointerEvents: "none" }}>
+          <span className="w-8 h-8 rounded-full border-2 border-white/30 border-t-white animate-spin" />
         </div>
       )}
 
@@ -524,7 +614,7 @@ export function MediaMessage({
   // ─── Video note (circular) ─────────────────────────────────────────────────
 
   if (messageType === "video_note" && (mediaType === "video" || mediaType === "video_note") && mediaUrl) {
-    return <VideoNotePlayer src={mediaUrl} isMe={isMe} />;
+    return <VideoNotePlayer src={mediaUrl} isMe={isMe} poster={thumbUrl} knownDuration={duration} />;
   }
 
   // ─── Audio ─────────────────────────────────────────────────────────────────

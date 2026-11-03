@@ -188,9 +188,11 @@ const listGroups = async (req, res) => {
               cc.access_type as channel_access_type,
               cc.price_usd as channel_price_usd,
               cc.name as channel_name,
-              cc.slug as channel_slug
+              cc.slug as channel_slug,
+              gm.role as my_role
        FROM hangout_groups g
        JOIN hangout_group_members gm ON gm.group_id = g.id AND gm.user_id = $1
+            AND (gm.is_banned = false OR gm.is_banned IS NULL)
        LEFT JOIN creator_channels cc ON cc.id = g.channel_id
        LEFT JOIN LATERAL (
          SELECT id FROM hangout_video_calls
@@ -288,6 +290,7 @@ const listGroups = async (req, res) => {
         channelPriceUsd: r.channel_price_usd != null ? Number(r.channel_price_usd) : null,
         channelName: r.channel_name || null,
         channelSlug: r.channel_slug || null,
+        myRole: r.my_role || 'member',
         topics: topicsMap[r.id] || [],
       };
     });
@@ -786,7 +789,7 @@ const joinGroup = async (req, res) => {
         return res.status(404).json({ error: 'Group not found' });
       }
       const { rows: [{ count }] } = await txClient.query(
-        'SELECT COUNT(*)::int AS count FROM hangout_group_members WHERE group_id = $1',
+        'SELECT COUNT(*)::int AS count FROM hangout_group_members WHERE group_id = $1 AND (is_banned = false OR is_banned IS NULL)',
         [groupId]
       );
       const { rows: alreadyMember } = await txClient.query(
@@ -1788,6 +1791,16 @@ const requestJoinGroup = async (req, res) => {
     const group = groupRows[0];
 
     if (group.is_public) return res.status(400).json({ error: 'This group is public, use join instead' });
+    if (group.parent_group_id) return res.status(400).json({ error: 'Request to join the parent hangout instead' });
+
+    // Banned users must not be able to re-enter through the request queue
+    // (isMember() treats banned rows as "not a member", so check explicitly).
+    const { rows: banRows } = await query(
+      'SELECT 1 FROM hangout_group_members WHERE group_id = $1 AND user_id = $2 AND is_banned = true',
+      [groupId, user.id]
+    );
+    if (banRows.length > 0) return res.status(403).json({ error: 'You are banned from this group' });
+
     if (await isMember(groupId, user.id)) return res.status(409).json({ error: 'Already a member' });
 
     // Block check: creator blocked requester OR requester blocked creator
@@ -1801,31 +1814,47 @@ const requestJoinGroup = async (req, res) => {
       }
     }
 
-    // Upsert: reset rejected requests to pending
+    // Upsert: a previously rejected request OR a stale accepted one (user was
+    // accepted, then left or was kicked) goes back to pending. Before this,
+    // anyone who had ever been accepted got "Request already pending" forever.
     const { rows } = await query(
       `INSERT INTO hangout_join_requests (group_id, user_id, status)
        VALUES ($1, $2, 'pending')
        ON CONFLICT (group_id, user_id) DO UPDATE
          SET status = 'pending', created_at = NOW(), resolved_at = NULL, resolved_by = NULL
-         WHERE hangout_join_requests.status = 'rejected'
+         WHERE hangout_join_requests.status IN ('rejected', 'accepted')
        RETURNING *`,
       [groupId, user.id]
     );
 
     if (rows.length === 0) {
-      return res.status(409).json({ error: 'Request already pending' });
+      return res.status(409).json({ error: 'Request already pending', code: 'REQUEST_PENDING' });
     }
 
-    // Notify group creator
-    if (group.creator_id && String(group.creator_id) !== String(user.id)) {
+    // Notify the creator AND every owner/admin/moderator — they can all review now.
+    const requesterName = user.firstName || user.first_name || user.username || 'Someone';
+    const reviewerIds = (await getJoinRequestReviewerIds(group)).filter((id) => id !== String(user.id));
+    reviewerIds.forEach((reviewerId) => {
       NotificationEmitter.emit({
         type: 'group_join_request', category: 'hangouts', priority: 'normal',
-        actorId: user.id, targetUserId: group.creator_id,
+        actorId: user.id, targetUserId: reviewerId,
         entityType: 'group', entityId: String(groupId),
-        message: `${user.firstName || user.first_name || user.username} requested to join ${group.name}`,
+        message: `${requesterName} requested to join ${group.name}`,
         metadata: { groupName: group.name },
       });
-    }
+    });
+    // Live badge update for reviewers who have the app open
+    emitToUsers(reviewerIds, 'hangout:join-request:new', {
+      groupId,
+      groupName: group.name,
+      request: {
+        id: rows[0].id,
+        user_id: String(user.id),
+        username: user.username || null,
+        first_name: user.firstName || user.first_name || null,
+        created_at: rows[0].created_at,
+      },
+    });
 
     return res.json({ success: true, request: rows[0] });
   } catch (err) {
@@ -1841,11 +1870,13 @@ const getJoinRequests = async (req, res) => {
   if (!Number.isFinite(groupId) || groupId <= 0) return res.status(400).json({ error: 'Invalid group ID' });
 
   try {
-    // Only creator can view requests
-    const { rows: groupRows } = await query('SELECT creator_id FROM hangout_groups WHERE id=$1', [groupId]);
+    // Creator, owners/admins/moderators and platform admins can view requests
+    // (same set that handleJoinRequest accepts — previously only the creator
+    // could SEE the queue while owners could act on it blind).
+    const { rows: groupRows } = await query('SELECT id, creator_id FROM hangout_groups WHERE id=$1', [groupId]);
     if (groupRows.length === 0) return res.status(404).json({ error: 'Group not found' });
-    if (String(groupRows[0].creator_id) !== String(user.id)) {
-      return res.status(403).json({ error: 'Only the group creator can view requests' });
+    if (!(await canManageJoinRequests(groupRows[0], user))) {
+      return res.status(403).json({ error: 'Only the group creator or staff can view requests' });
     }
 
     const { rows } = await query(
@@ -1890,19 +1921,8 @@ const handleJoinRequest = async (req, res) => {
     const { rows: groupRows } = await query('SELECT * FROM hangout_groups WHERE id=$1', [groupId]);
     if (groupRows.length === 0) return res.status(404).json({ error: 'Group not found' });
 
-    const isCreator = String(groupRows[0].creator_id) === String(user.id);
-    const isPlatformAdmin = user.role === 'admin' || user.role === 'superadmin';
-    let isGroupOwner = false;
-    if (!isCreator && !isPlatformAdmin) {
-      const { rows: ownerRows } = await query(
-        `SELECT 1 FROM hangout_group_members WHERE group_id = $1 AND user_id = $2 AND role = 'owner'`,
-        [groupId, String(user.id)]
-      );
-      isGroupOwner = ownerRows.length > 0;
-    }
-
-    if (!isCreator && !isPlatformAdmin && !isGroupOwner) {
-      return res.status(403).json({ error: 'Only the group creator or an owner can manage requests' });
+    if (!(await canManageJoinRequests(groupRows[0], user))) {
+      return res.status(403).json({ error: 'Only the group creator or staff can manage requests' });
     }
 
     // Wrap the accept path in a transaction so UPDATE request + INSERT member are atomic
@@ -1960,6 +1980,16 @@ const handleJoinRequest = async (req, res) => {
           }
         }
 
+        // Requester may have been banned after submitting — never let accept un-ban.
+        const { rows: bannedRows } = await client.query(
+          'SELECT 1 FROM hangout_group_members WHERE group_id = $1 AND user_id = $2 AND is_banned = true',
+          [groupId, joinRequest.user_id]
+        );
+        if (bannedRows.length > 0) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ error: 'This user is banned from the group' });
+        }
+
         // Check if user is already a member (ON CONFLICT DO NOTHING returns rowCount=0 for both
         // capacity-exceeded AND already-member cases — distinguish them here so we don't falsely
         // reject a valid approval when the user was already added via another path).
@@ -1972,7 +2002,7 @@ const handleJoinRequest = async (req, res) => {
           const { rowCount } = await client.query(
             `INSERT INTO hangout_group_members (group_id, user_id, role)
              SELECT $1, $2, 'member'
-             WHERE (SELECT COUNT(*) FROM hangout_group_members WHERE group_id = $1) < (
+             WHERE (SELECT COUNT(*) FROM hangout_group_members WHERE group_id = $1 AND (is_banned = false OR is_banned IS NULL)) < (
                SELECT max_members FROM hangout_groups WHERE id = $1
              )
              ON CONFLICT DO NOTHING`,
@@ -2026,7 +2056,23 @@ const handleJoinRequest = async (req, res) => {
         message: `Your request to join ${groupRows[0].name} was accepted`,
         metadata: { groupName: groupRows[0].name },
       });
+
+      // Touch activity + tell the room a new member arrived (member list refresh)
+      query('UPDATE hangout_groups SET last_activity_at = NOW() WHERE id = $1', [groupId]).catch(() => {});
+      emitToHangoutGroup(groupId, 'hangout:member:joined', { groupId, userId: String(joinRequest.user_id) });
+    } else {
+      // Let the requester's Discover list drop the "Pending" state immediately
+      emitToUsers([String(joinRequest.user_id)], 'hangout:join-request:rejected', {
+        groupId,
+        groupName: groupRows[0].name,
+      });
     }
+
+    // Keep every reviewer's pending badge in sync (another mod may have just
+    // handled the request they were looking at).
+    getJoinRequestReviewerIds(groupRows[0]).then((ids) => {
+      emitToUsers(ids, 'hangout:join-request:resolved', { groupId, requestId, status: newStatus });
+    }).catch(() => {});
 
     return res.json({ success: true, status: newStatus });
   } catch (err) {
@@ -2048,13 +2094,62 @@ async function auditModeration(groupId, actorId, targetId, action, reason = null
   }
 }
 
-// Helper: check if user is owner or moderator (banned moderators are excluded)
+// Helper: check if user is owner or moderator (banned moderators are excluded).
+// Topics (child groups) inherit staff roles from their parent: every member is
+// auto-joined to topics with role='member', so without the parent lookup a
+// group owner could not moderate (end calls, kick, pin…) inside a topic.
 const isOwnerOrMod = async (groupId, userId) => {
   const { rows } = await query(
-    "SELECT role FROM hangout_group_members WHERE group_id=$1 AND user_id=$2 AND is_banned = FALSE AND role IN ('owner','admin','moderator')",
+    `SELECT 1 FROM hangout_group_members
+     WHERE user_id = $2
+       AND is_banned = FALSE
+       AND role IN ('owner','admin','moderator')
+       AND group_id IN (
+         SELECT $1::int
+         UNION
+         SELECT parent_group_id FROM hangout_groups WHERE id = $1 AND parent_group_id IS NOT NULL
+       )
+     LIMIT 1`,
     [groupId, userId]
   );
   return rows.length > 0;
+};
+
+// Helper: who may review join requests for a private group?
+// Creator, staff roles (owner/admin/moderator) and platform admins.
+const canManageJoinRequests = async (group, user) => {
+  if (!group) return false;
+  if (String(group.creator_id) === String(user.id)) return true;
+  const platformRole = String(user.role || '').toLowerCase();
+  if (platformRole === 'admin' || platformRole === 'superadmin') return true;
+  return isOwnerOrMod(group.id, user.id);
+};
+
+// Helper: user ids of everyone who should hear about a join request
+// (creator + non-banned owner/admin/moderator members), deduplicated.
+const getJoinRequestReviewerIds = async (group) => {
+  const ids = new Set();
+  if (group.creator_id) ids.add(String(group.creator_id));
+  try {
+    const { rows } = await query(
+      `SELECT user_id FROM hangout_group_members
+       WHERE group_id = $1 AND is_banned = FALSE AND role IN ('owner','admin','moderator')`,
+      [group.id]
+    );
+    rows.forEach((r) => ids.add(String(r.user_id)));
+  } catch (err) {
+    logger.warn('getJoinRequestReviewerIds failed', { groupId: group.id, error: err.message });
+  }
+  return [...ids];
+};
+
+// Helper: push a real-time event to a set of users' personal socket rooms.
+const emitToUsers = (userIds, event, data) => {
+  try {
+    const io = socketSingleton.get ? socketSingleton.get() : socketSingleton;
+    if (!io || typeof io.to !== 'function') return;
+    userIds.forEach((uid) => io.to(`user:${uid}`).emit(event, data));
+  } catch (_) { /* non-fatal */ }
 };
 
 // POST /api/webapp/hangouts/groups/:id/ban
@@ -3879,6 +3974,104 @@ async function getActiveParticipantCount(callId) {
   return count;
 }
 
+const MAX_CALL_PARTICIPANTS = parseInt(process.env.MAX_CALL_PARTICIPANTS || '50', 10);
+// How long to wait after the last participant leaves before auto-ending the
+// call. Covers page reloads / network blips so a single refresh doesn't kill
+// the call for the next person, while still clearing ghost "Join call" banners.
+const EMPTY_CALL_GRACE_MS = parseInt(process.env.HANGOUT_EMPTY_CALL_GRACE_MS || '30000', 10);
+const CALL_KICK_TTL_SECONDS = 10 * 60;
+
+// LiveKit identities are `${userId}-${randomHex}`. Strip only the LAST
+// segment so user ids that themselves contain '-' still resolve correctly.
+function userIdFromIdentity(identity) {
+  const raw = String(identity || '');
+  const idx = raw.lastIndexOf('-');
+  return idx > 0 ? raw.slice(0, idx) : raw;
+}
+
+// Who started the call — returned with every token so the dock can show the
+// host badge and route tips to a real user id (not a display name).
+async function getCallHost(callId) {
+  try {
+    const { rows } = await query(
+      `SELECT c.creator_id, u.username, u.first_name
+       FROM hangout_video_calls c
+       LEFT JOIN users u ON u.id::text = c.creator_id::text
+       WHERE c.id = $1`,
+      [callId]
+    );
+    if (!rows[0]) return null;
+    return {
+      id: String(rows[0].creator_id),
+      name: rows[0].first_name || rows[0].username || null,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+// Single place that marks a call ended, closes participant rows, clears the
+// cache, tears down the LiveKit room (so nobody stays connected to a "dead"
+// call) and tells every client in the hangout.
+async function finishCall(groupId, callId, roomName, endedBy = null) {
+  const { rowCount } = await query(
+    `UPDATE hangout_video_calls SET status = 'ended', ended_at = NOW(), ended_by = COALESCE($1, ended_by)
+     WHERE id = $2 AND status = 'active'`,
+    [endedBy, callId]
+  );
+  await query(
+    'UPDATE hangout_call_participants SET left_at = NOW() WHERE call_id = $1 AND left_at IS NULL',
+    [callId]
+  ).catch(() => {});
+  getRedis().del(`hangout:active_call:${groupId}`).catch(() => {});
+  if (roomName) {
+    try {
+      await livekitService.getRoomClient().deleteRoom(roomName);
+    } catch (lkErr) {
+      // Room may already be gone (everyone left) — that's fine.
+      logger.debug?.('finishCall: deleteRoom skipped', { roomName, error: lkErr.message });
+    }
+  }
+  if (rowCount > 0) emitToHangoutGroup(groupId, 'hangout:call:ended', { groupId, callId });
+  return rowCount > 0;
+}
+
+// Auto-end a call that nobody is in anymore (after a grace period).
+const _emptyCallTimers = new Map();
+function scheduleEmptyCallCheck(groupId, callId, roomName) {
+  const key = String(callId);
+  if (_emptyCallTimers.has(key)) clearTimeout(_emptyCallTimers.get(key));
+  const timer = setTimeout(async () => {
+    _emptyCallTimers.delete(key);
+    try {
+      const { rows } = await query(
+        "SELECT 1 FROM hangout_video_calls WHERE id = $1 AND status = 'active'",
+        [callId]
+      );
+      if (rows.length === 0) return;
+      if ((await getActiveParticipantCount(callId)) > 0) return;
+      // Double-check against LiveKit itself — a second tab of the same user
+      // shares one DB participant row but is a separate LiveKit participant.
+      const live = await livekitService.listParticipants(roomName);
+      if (live.length > 0) return;
+      await finishCall(groupId, callId, roomName, null);
+      logger.info(`auto-ended empty hangout call group=${groupId} call=${callId}`);
+    } catch (err) {
+      logger.warn('scheduleEmptyCallCheck failed', { groupId, callId, error: err.message });
+    }
+  }, EMPTY_CALL_GRACE_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  _emptyCallTimers.set(key, timer);
+}
+
+async function isKickedFromCall(callId, userId) {
+  try {
+    return !!(await getRedis().get(`hangout:call_kicked:${callId}:${userId}`));
+  } catch (_) {
+    return false;
+  }
+}
+
 async function validateUserGroupAccess(userId, groupId, language, res) {
   await ensureMainGroupMembership(userId);
   await ensureLanguageGroupMembership(userId, language);
@@ -3965,7 +4158,8 @@ async function generateCallAccess(groupId, callId, roomName, user) {
     );
   }
   const expiresAt = new Date(Date.now() + ttl * 1000).toISOString();
-  return { token, livekitUrl: livekitService.LIVEKIT_WS_URL, roomName, expiresAt };
+  const host = await getCallHost(callId);
+  return { token, livekitUrl: livekitService.LIVEKIT_WS_URL, roomName, expiresAt, callId, isModerator, host };
 }
 
 // ── Video-call controllers ────────────────────────────────────────────────────
@@ -3999,6 +4193,13 @@ async function startCall(req, res) {
 
     if (existing.length > 0) {
       const { id: existingCallId, room_name: activeRoomName } = existing[0];
+      // Same gates as joinCall — "start" on a group with a live call is a join.
+      if (await isKickedFromCall(existingCallId, user.id)) {
+        return res.status(403).json({ error: 'You were removed from this call', code: 'CALL_KICKED' });
+      }
+      if ((await getActiveParticipantCount(existingCallId)) >= MAX_CALL_PARTICIPANTS) {
+        return res.status(409).json({ error: 'Call is full', code: 'CALL_FULL' });
+      }
       return res.json(await generateCallAccess(groupId, existingCallId, activeRoomName, user));
     }
 
@@ -4048,14 +4249,14 @@ async function startCall(req, res) {
       String(user.id),
       displayName,
       true,
-      { ttlSeconds: ttlCreator, identityOverride: creatorIdentity },
+      { ttlSeconds: ttlCreator, identityOverride: creatorIdentity, canPublishAudio: true, canPublishVideo: true },
     );
     const expiresAt = new Date(Date.now() + ttlCreator * 1000).toISOString();
 
     emitToHangoutGroup(groupId, 'hangout:call:started', {
       groupId,
       callId,
-      startedBy: { firstName: user.firstName || user.first_name, username: user.username },
+      startedBy: { id: String(user.id), firstName: user.firstName || user.first_name, username: user.username },
     });
 
     // Cache active call for 60s so listGroups can skip the DB sub-query
@@ -4069,7 +4270,11 @@ async function startCall(req, res) {
     );
 
     logger.info(`startCall: group=${groupId} call=${callId} user=${user.id}`);
-    return res.json({ token, livekitUrl: livekitService.LIVEKIT_WS_URL, roomName, expiresAt });
+    return res.json({
+      token, livekitUrl: livekitService.LIVEKIT_WS_URL, roomName, expiresAt, callId,
+      isModerator: true,
+      host: { id: String(user.id), name: displayName },
+    });
   } catch (err) {
     logger.error('startCall error', err);
     return res.status(500).json({ error: 'Failed to start call' });
@@ -4097,18 +4302,28 @@ async function joinCall(req, res) {
     const existingCall = rows[0];
     const { id: callId, room_name: roomName } = existingCall;
 
-    // Participant cap check
+    if (await isKickedFromCall(callId, user.id)) {
+      return res.status(403).json({ error: 'You were removed from this call', code: 'CALL_KICKED' });
+    }
+
+    // Participant cap check — a user re-joining (second tab / reconnect) already
+    // holds a seat, so don't count them against the cap.
+    const { rows: seatRows } = await query(
+      'SELECT 1 FROM hangout_call_participants WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL',
+      [callId, user.id]
+    );
     const participantCount = await getActiveParticipantCount(existingCall.id);
-    const MAX_CALL_PARTICIPANTS = parseInt(process.env.MAX_CALL_PARTICIPANTS || '50', 10);
-    if (participantCount >= MAX_CALL_PARTICIPANTS) {
+    if (seatRows.length === 0 && participantCount >= MAX_CALL_PARTICIPANTS) {
       return res.status(409).json({ error: 'Call is full', code: 'CALL_FULL' });
     }
 
     const result = await generateCallAccess(groupId, callId, roomName, user);
+    const newCount = await getActiveParticipantCount(callId);
 
     emitToHangoutGroup(groupId, 'hangout:call:participant-joined', {
       groupId,
       callId,
+      participantCount: newCount,
       user: { id: user.id, firstName: user.firstName || user.first_name, username: user.username },
     });
 
@@ -4129,25 +4344,21 @@ async function endCall(req, res) {
     const isAdminRole = (user.role || '').toLowerCase() === 'admin' || (user.role || '').toLowerCase() === 'superadmin';
 
     const { rows } = await query(
-      `SELECT id, creator_id FROM hangout_video_calls WHERE group_id=$1 AND status='active' ORDER BY created_at DESC LIMIT 1`,
+      `SELECT id, creator_id, room_name FROM hangout_video_calls WHERE group_id=$1 AND status='active' ORDER BY created_at DESC LIMIT 1`,
       [groupId]
     );
     if (rows.length === 0) return res.status(404).json({ error: 'No active call to end' });
 
-    const { id: callId, creator_id } = rows[0];
+    const { id: callId, creator_id, room_name: roomName } = rows[0];
     const isCallCreator = String(creator_id) === String(user.id);
     const isGroupOwnerOrMod = await isOwnerOrMod(groupId, user.id);
     if (!isAdminRole && !isCallCreator && !isGroupOwnerOrMod) {
       return res.status(403).json({ error: 'Only the call creator, group owner/moderator, or an admin can end the call' });
     }
 
-    await query(
-      `UPDATE hangout_video_calls SET status='ended', ended_at=NOW(), ended_by=$1 WHERE id=$2`,
-      [user.id, callId]
-    );
-
-    getRedis().del(`hangout:active_call:${groupId}`).catch(() => {});
-    emitToHangoutGroup(groupId, 'hangout:call:ended', { groupId, callId });
+    // finishCall also deletes the LiveKit room — before this, "ending" a call
+    // only flipped the DB row and everyone stayed connected to the media room.
+    await finishCall(groupId, callId, roomName, user.id);
 
     logger.info(`endCall: group=${groupId} call=${callId} endedBy=${user.id}`);
     return res.json({ success: true });
@@ -4167,12 +4378,13 @@ async function leaveCall(req, res) {
     if (!(await isMember(groupId, user.id))) return res.status(403).json({ error: 'Not a member of this group' });
 
     const { rows: callRows } = await query(
-      `SELECT id FROM hangout_video_calls WHERE group_id=$1 AND status='active' ORDER BY created_at DESC LIMIT 1`,
+      `SELECT id, room_name FROM hangout_video_calls WHERE group_id=$1 AND status='active' ORDER BY created_at DESC LIMIT 1`,
       [groupId]
     );
     if (callRows.length === 0) return res.status(404).json({ error: 'No active call for this group' });
 
     const callId = callRows[0].id;
+    const roomName = callRows[0].room_name;
     await query(
       `UPDATE hangout_call_participants SET left_at = NOW()
        WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL`,
@@ -4187,6 +4399,10 @@ async function leaveCall(req, res) {
       user: { userId: user.id },
       participantCount: count,
     });
+
+    // Last one out: end the call after a short grace period so the hangout
+    // doesn't keep advertising a ghost "Join call" banner for hours.
+    if (count === 0) scheduleEmptyCallCheck(groupId, callId, roomName);
 
     return res.json({ ok: true, participantCount: count });
   } catch (err) {
@@ -4242,17 +4458,20 @@ async function refreshCallToken(req, res) {
     const ttl = isModerator ? 4 * 3600 : 2 * 3600;
     const suffix = randomBytes(4).toString('hex');
     const identityOverride = `${user.id}-${suffix}`;
+    // canPublish* MUST be passed explicitly: the service default makes
+    // non-moderators subscribe-only, so a refreshed token used to silently
+    // turn regular members into audience after reconnecting.
     const token = await livekitService.generateToken(
       roomName,
       String(user.id),
       displayName,
       isModerator,
-      { ttlSeconds: ttl, identityOverride },
+      { ttlSeconds: ttl, identityOverride, canPublishAudio: true, canPublishVideo: true },
     );
     const expiresAt = new Date(Date.now() + ttl * 1000).toISOString();
 
     logger.info(`refreshCallToken: group=${groupId} call=${callId} user=${user.id}`);
-    return res.json({ token, livekitUrl: livekitService.LIVEKIT_WS_URL, roomName, expiresAt });
+    return res.json({ token, livekitUrl: livekitService.LIVEKIT_WS_URL, roomName, expiresAt, callId, isModerator });
   } catch (err) {
     logger.error('refreshCallToken error', err);
     return res.status(500).json({ error: 'Failed to refresh call token' });
@@ -4442,21 +4661,58 @@ async function kickCallParticipant(req, res) {
   try {
     if (!(await canModerateCall(groupId, user.id))) return res.status(403).json({ error: 'Not authorized' });
     const { rows } = await query(
-      `SELECT room_name FROM hangout_video_calls
+      `SELECT id, room_name, creator_id FROM hangout_video_calls
        WHERE group_id=$1 AND status='active' ORDER BY created_at DESC LIMIT 1`,
       [groupId]
     );
     if (rows.length === 0) return res.status(404).json({ error: 'No active call' });
-    const { room_name: roomName } = rows[0];
+    const { id: callId, room_name: roomName } = rows[0];
+
+    const targetUserId = userIdFromIdentity(identity);
+    if (String(targetUserId) === String(user.id)) {
+      return res.status(400).json({ error: 'You cannot remove yourself' });
+    }
+    // Regular call-creators can't remove group staff; staff can't remove the group creator.
+    const { rows: [grp] } = await query('SELECT creator_id FROM hangout_groups WHERE id = $1', [groupId]);
+    if (grp && String(grp.creator_id) === String(targetUserId)) {
+      return res.status(403).json({ error: 'The hangout owner cannot be removed from the call' });
+    }
+    if (!(await isOwnerOrMod(groupId, user.id)) && (await isOwnerOrMod(groupId, targetUserId))) {
+      return res.status(403).json({ error: 'Only staff can remove another moderator' });
+    }
 
     const roomClient = livekitService.getRoomClient();
+    // Remove EVERY connection of that user (multi-tab identities share the prefix)
+    let removed = 0;
     try {
-      await roomClient.removeParticipant(roomName, identity);
+      const live = await livekitService.listParticipants(roomName);
+      const targets = live
+        .map((p) => p.identity)
+        .filter((idt) => idt === identity || userIdFromIdentity(idt) === String(targetUserId));
+      if (!targets.includes(identity)) targets.push(identity);
+      for (const idt of targets) {
+        try { await roomClient.removeParticipant(roomName, idt); removed++; }
+        catch (lkErr) { logger.warn('hangout kick: removeParticipant failed', { identity: idt, error: lkErr.message }); }
+      }
     } catch (lkErr) {
-      logger.warn('hangout kick: removeParticipant failed', { error: lkErr.message });
+      logger.warn('hangout kick: listParticipants failed', { error: lkErr.message });
     }
-    logger.info(`kickCallParticipant: group=${groupId} identity=${identity} by=${user.id}`);
-    return res.json({ success: true });
+
+    // Block immediate rejoin to this call and close their participant row
+    getRedis().set(`hangout:call_kicked:${callId}:${targetUserId}`, '1', 'EX', CALL_KICK_TTL_SECONDS).catch(() => {});
+    await query(
+      'UPDATE hangout_call_participants SET left_at = NOW() WHERE call_id = $1 AND user_id = $2 AND left_at IS NULL',
+      [callId, targetUserId]
+    ).catch(() => {});
+    emitToUsers([String(targetUserId)], 'hangout:call:kicked', { groupId, callId });
+    const count = await getActiveParticipantCount(callId);
+    emitToHangoutGroup(groupId, 'hangout:call:participant-left', {
+      callId, groupId, user: { userId: String(targetUserId) }, participantCount: count,
+    });
+    auditModeration(groupId, user.id, targetUserId, 'call_kick', null, { callId }).catch(() => {});
+
+    logger.info(`kickCallParticipant: group=${groupId} identity=${identity} removed=${removed} by=${user.id}`);
+    return res.json({ success: true, removed });
   } catch (err) {
     logger.error('kickCallParticipant error', err);
     return res.status(500).json({ error: 'Failed to kick participant' });

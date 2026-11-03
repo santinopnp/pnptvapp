@@ -4,6 +4,29 @@ const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp", "v
 const MAX_IMAGE_BYTES = 20 * 1_048_576;  // 20 MB
 const MAX_VIDEO_BYTES = 200 * 1_048_576; // 200 MB (video + audio)
 const MAX_RECORDING_SECONDS = 60;
+// A press shorter than this (or released before the mic/camera was ready)
+// is treated as a TAP → recording "locks" hands-free and the user taps
+// ■ to send or ✕ to discard. Prevents the old behaviour where a quick tap
+// on mobile started a recording that silently ran for the full 60 s.
+const TAP_LOCK_MS = 350;
+
+function pickMimeType(candidates: string[]): string | undefined {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return undefined;
+  return candidates.find((c) => {
+    try { return MediaRecorder.isTypeSupported(c); } catch { return false; }
+  });
+}
+
+// VP8 is the cheapest realtime encoder on low-end Android; the server
+// transcodes webm to MP4 so it still plays on iOS. Safari only offers MP4.
+const VIDEO_NOTE_MIMES = [
+  "video/webm;codecs=vp8,opus",
+  "video/webm;codecs=vp9,opus",
+  "video/webm",
+  "video/mp4;codecs=avc1,mp4a",
+  "video/mp4",
+];
+const VOICE_MIMES = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4", "audio/ogg"];
 
 interface MediaUploadButtonProps {
   onFilesSelect: (files: File[], previewUrls: string[]) => void;
@@ -43,6 +66,14 @@ export function MediaUploadButton({
   const pressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const isMobilePressRef = useRef(false);
   const cancelledRef = useRef(false);
+  const isRecordingRef = useRef(false);
+  const voiceStartingRef = useRef(false);
+  const voicePressStartRef = useRef(0);
+  const [voiceLocked, setVoiceLocked] = useState(false);
+  // Set when a touchstart was consumed as "stop & send" so the matching
+  // touchend doesn't re-interpret the gesture.
+  const voiceStopTapRef = useRef(false);
+  const vidStopTapRef = useRef(false);
 
   // --- Video note recording state ---
   const [isVideoNoteRecording, setIsVideoNoteRecording] = useState(false);
@@ -58,6 +89,22 @@ export function MediaUploadButton({
   const vidButtonRef = useRef<HTMLButtonElement>(null);
   const vidPressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const isVidMobilePressRef = useRef(false);
+  const isVideoNoteRecordingRef = useRef(false);
+  const vidStartingRef = useRef(false);
+  const vidPressStartRef = useRef(0);
+  const [videoLocked, setVideoLocked] = useState(false);
+  const [videoStreamReady, setVideoStreamReady] = useState<MediaStream | null>(null);
+
+  // The preview <video> only mounts once recording state flips on, so the
+  // stream must be attached AFTER render (assigning it inside start() hit a
+  // null ref and the circular preview stayed black).
+  useEffect(() => {
+    const el = videoPreviewRef.current;
+    if (el && videoStreamReady && isVideoNoteRecording) {
+      el.srcObject = videoStreamReady;
+      el.play().catch(() => {});
+    }
+  }, [videoStreamReady, isVideoNoteRecording]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -105,8 +152,10 @@ export function MediaUploadButton({
     clearAutoStop();
     cancelledRef.current = cancelled;
 
+    setVoiceLocked(false);
     const recorder = mediaRecorderRef.current;
     if (!recorder || recorder.state === "inactive") {
+      isRecordingRef.current = false;
       setIsRecording(false);
       return;
     }
@@ -114,32 +163,41 @@ export function MediaUploadButton({
     // onstop handler will do the rest
   }, []);
 
-  async function startRecording() {
-    if (disabled || isRecording) return;
+  async function startRecording(): Promise<boolean> {
+    if (disabled || isRecordingRef.current || voiceStartingRef.current || isVideoNoteRecordingRef.current || vidStartingRef.current) return false;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      onError("Voice recording is not supported in this browser.");
+      return false;
+    }
+    voiceStartingRef.current = true;
+    cancelledRef.current = false;
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch {
+      voiceStartingRef.current = false;
       onError("Microphone access denied. Please allow microphone permissions.");
-      return;
+      return false;
+    }
+    // Cancelled (dragged away / touchcancel) while the permission prompt was up
+    if (cancelledRef.current) {
+      voiceStartingRef.current = false;
+      stream.getTracks().forEach((t) => t.stop());
+      return false;
     }
 
-    const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-      ? "audio/webm;codecs=opus"
-      : MediaRecorder.isTypeSupported("audio/webm")
-      ? "audio/webm"
-      : "audio/ogg";
+    const mimeType = pickMimeType(VOICE_MIMES);
 
     chunksRef.current = [];
-    cancelledRef.current = false;
     let recorder: MediaRecorder;
     try {
-      recorder = new MediaRecorder(stream, { mimeType });
+      recorder = new MediaRecorder(stream, mimeType ? { mimeType, audioBitsPerSecond: 48_000 } : { audioBitsPerSecond: 48_000 });
     } catch (err) {
+      voiceStartingRef.current = false;
       stream.getTracks().forEach((t) => t.stop());
       onError("Audio recording is not supported in this browser.");
-      return;
+      return false;
     }
     mediaRecorderRef.current = recorder;
 
@@ -151,6 +209,7 @@ export function MediaUploadButton({
       // Stop all tracks to release the mic
       stream.getTracks().forEach((t) => t.stop());
 
+      isRecordingRef.current = false;
       if (cancelledRef.current || !onVoiceRecord) {
         chunksRef.current = [];
         setIsRecording(false);
@@ -158,18 +217,21 @@ export function MediaUploadButton({
         return;
       }
 
-      const durationSeconds = Math.round((Date.now() - startTimeRef.current) / 1000);
-      const blob = new Blob(chunksRef.current, { type: mimeType });
+      const durationMs = Date.now() - startTimeRef.current;
+      const durationSeconds = Math.max(1, Math.round(durationMs / 1000));
+      const blob = new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || "audio/webm" });
       chunksRef.current = [];
       setIsRecording(false);
       setRecordingSeconds(0);
 
-      if (blob.size > 0 && durationSeconds > 0) {
+      if (blob.size > 0 && durationMs >= 500) {
         onVoiceRecord(blob, durationSeconds);
       }
     };
 
     recorder.start(100); // collect data every 100 ms for smoother chunking
+    voiceStartingRef.current = false;
+    isRecordingRef.current = true;
     setIsRecording(true);
     startTimer();
 
@@ -177,6 +239,7 @@ export function MediaUploadButton({
     autoStopRef.current = setTimeout(() => {
       stopRecording(false);
     }, MAX_RECORDING_SECONDS * 1000);
+    return true;
   }
 
   // ─── File upload handlers ────────────────────────────────────────────────
@@ -225,7 +288,7 @@ export function MediaUploadButton({
   function handleMicClick() {
     // Only used on desktop (non-touch). On touch, pointer events handle it.
     if (isMobilePressRef.current) return;
-    if (isRecording) {
+    if (isRecordingRef.current) {
       stopRecording(false);
     } else {
       startRecording();
@@ -238,11 +301,20 @@ export function MediaUploadButton({
     isMobilePressRef.current = true;
     const touch = e.touches[0];
     pressOriginRef.current = { x: touch.clientX, y: touch.clientY };
+    // Already recording hands-free → this tap is "stop & send"
+    if (isRecordingRef.current) {
+      voiceStopTapRef.current = true;
+      stopRecording(false);
+      return;
+    }
+    voicePressStartRef.current = Date.now();
+    setVoiceLocked(false);
     startRecording();
   }
 
   function handleTouchMove(e: React.TouchEvent) {
-    if (!isRecording || !pressOriginRef.current) return;
+    if (voiceLocked || !pressOriginRef.current) return;
+    if (!isRecordingRef.current && !voiceStartingRef.current) return;
     const touch = e.touches[0];
     const dx = touch.clientX - pressOriginRef.current.x;
     const dy = touch.clientY - pressOriginRef.current.y;
@@ -252,8 +324,18 @@ export function MediaUploadButton({
     }
   }
 
-  function handleTouchEnd() {
-    if (isRecording) {
+  function handleTouchEnd(e: React.TouchEvent) {
+    e.preventDefault(); // suppress the synthetic click
+    if (voiceStopTapRef.current) {
+      voiceStopTapRef.current = false;
+      setTimeout(() => { isMobilePressRef.current = false; }, 0);
+      return;
+    }
+    const heldMs = Date.now() - voicePressStartRef.current;
+    if (voiceStartingRef.current || (isRecordingRef.current && !voiceLocked && heldMs < TAP_LOCK_MS)) {
+      // Tap (or released before the mic was ready) → hands-free mode
+      setVoiceLocked(true);
+    } else if (isRecordingRef.current && !voiceLocked) {
       stopRecording(false);
     }
     // Reset flag after a tick so handleMicClick sees it and skips
@@ -297,6 +379,7 @@ export function MediaUploadButton({
       videoStreamRef.current.getTracks().forEach((t) => t.stop());
       videoStreamRef.current = null;
     }
+    setVideoStreamReady(null);
   }
 
   const stopVideoNoteRecording = useCallback((cancelled: boolean) => {
@@ -304,9 +387,11 @@ export function MediaUploadButton({
     clearVideoAutoStop();
     videoCancelledRef.current = cancelled;
 
+    setVideoLocked(false);
     const recorder = videoRecorderRef.current;
     if (!recorder || recorder.state === "inactive") {
       stopVideoPreview();
+      isVideoNoteRecordingRef.current = false;
       setIsVideoNoteRecording(false);
       return;
     }
@@ -314,45 +399,49 @@ export function MediaUploadButton({
     // onstop handler will finalize
   }, []);
 
-  async function startVideoNoteRecording() {
-    if (disabled || isRecording || isVideoNoteRecording) return;
+  async function startVideoNoteRecording(): Promise<boolean> {
+    if (disabled || isRecordingRef.current || voiceStartingRef.current || isVideoNoteRecordingRef.current || vidStartingRef.current) return false;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      onError("Video recording is not supported in this browser.");
+      return false;
+    }
+    vidStartingRef.current = true;
+    videoCancelledRef.current = false;
 
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 400 }, height: { ideal: 400 }, aspectRatio: 1 },
-        audio: true,
+        video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 480 }, aspectRatio: { ideal: 1 }, frameRate: { ideal: 30, max: 30 } },
+        audio: { echoCancellation: true, noiseSuppression: true },
       });
     } catch {
+      vidStartingRef.current = false;
       onError("Camera access denied. Please allow camera and microphone permissions.");
-      return;
+      return false;
+    }
+    // Cancelled while the permission prompt was showing
+    if (videoCancelledRef.current) {
+      vidStartingRef.current = false;
+      stream.getTracks().forEach((t) => t.stop());
+      return false;
     }
 
     videoStreamRef.current = stream;
 
-    // Attach stream to live preview element
-    if (videoPreviewRef.current) {
-      videoPreviewRef.current.srcObject = stream;
-    }
-
-    const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
-      ? "video/webm;codecs=vp9,opus"
-      : MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus")
-      ? "video/webm;codecs=vp8,opus"
-      : MediaRecorder.isTypeSupported("video/webm")
-      ? "video/webm"
-      : "video/mp4";
+    const mimeType = pickMimeType(VIDEO_NOTE_MIMES);
 
     videoChunksRef.current = [];
-    videoCancelledRef.current = false;
 
     let recorder: MediaRecorder;
+    // ~1 Mbps keeps a 60 s note around 7–8 MB so it uploads fast on mobile data.
+    const bitrates = { videoBitsPerSecond: 1_000_000, audioBitsPerSecond: 64_000 };
     try {
-      recorder = new MediaRecorder(stream, { mimeType });
+      recorder = new MediaRecorder(stream, mimeType ? { mimeType, ...bitrates } : bitrates);
     } catch {
+      vidStartingRef.current = false;
       stopVideoPreview();
       onError("Video recording is not supported in this browser.");
-      return;
+      return false;
     }
     videoRecorderRef.current = recorder;
 
@@ -362,6 +451,7 @@ export function MediaUploadButton({
 
     recorder.onstop = () => {
       stopVideoPreview();
+      isVideoNoteRecordingRef.current = false;
 
       if (videoCancelledRef.current || !onVideoNoteRecord) {
         videoChunksRef.current = [];
@@ -370,31 +460,36 @@ export function MediaUploadButton({
         return;
       }
 
-      const durationSeconds = Math.round((Date.now() - videoStartTimeRef.current) / 1000);
-      const blob = new Blob(videoChunksRef.current, { type: mimeType });
+      const durationMs = Date.now() - videoStartTimeRef.current;
+      const durationSeconds = Math.max(1, Math.round(durationMs / 1000));
+      const blob = new Blob(videoChunksRef.current, { type: recorder.mimeType || mimeType || "video/webm" });
       videoChunksRef.current = [];
       setIsVideoNoteRecording(false);
       setVideoNoteSeconds(0);
 
-      if (blob.size > 0 && durationSeconds > 0) {
+      if (blob.size > 0 && durationMs >= 500) {
         onVideoNoteRecord(blob, durationSeconds);
       }
     };
 
-    recorder.start(100);
+    recorder.start(250);
+    vidStartingRef.current = false;
+    isVideoNoteRecordingRef.current = true;
+    setVideoStreamReady(stream);
     setIsVideoNoteRecording(true);
     startVideoTimer();
 
     videoAutoStopRef.current = setTimeout(() => {
       stopVideoNoteRecording(false);
     }, MAX_RECORDING_SECONDS * 1000);
+    return true;
   }
 
   // ─── Video note button interactions ─────────────────────────────────────────
 
   function handleVideoCamClick() {
     if (isVidMobilePressRef.current) return;
-    if (isVideoNoteRecording) {
+    if (isVideoNoteRecordingRef.current) {
       stopVideoNoteRecording(false);
     } else {
       startVideoNoteRecording();
@@ -405,11 +500,20 @@ export function MediaUploadButton({
     isVidMobilePressRef.current = true;
     const touch = e.touches[0];
     vidPressOriginRef.current = { x: touch.clientX, y: touch.clientY };
+    // Already recording hands-free → this tap is "stop & send"
+    if (isVideoNoteRecordingRef.current) {
+      vidStopTapRef.current = true;
+      stopVideoNoteRecording(false);
+      return;
+    }
+    vidPressStartRef.current = Date.now();
+    setVideoLocked(false);
     startVideoNoteRecording();
   }
 
   function handleVideoCamTouchMove(e: React.TouchEvent) {
-    if (!isVideoNoteRecording || !vidPressOriginRef.current) return;
+    if (videoLocked || !vidPressOriginRef.current) return;
+    if (!isVideoNoteRecordingRef.current && !vidStartingRef.current) return;
     const touch = e.touches[0];
     const dx = touch.clientX - vidPressOriginRef.current.x;
     const dy = touch.clientY - vidPressOriginRef.current.y;
@@ -419,8 +523,18 @@ export function MediaUploadButton({
     }
   }
 
-  function handleVideoCamTouchEnd() {
-    if (isVideoNoteRecording) {
+  function handleVideoCamTouchEnd(e: React.TouchEvent) {
+    e.preventDefault(); // suppress the synthetic click
+    if (vidStopTapRef.current) {
+      vidStopTapRef.current = false;
+      setTimeout(() => { isVidMobilePressRef.current = false; }, 0);
+      return;
+    }
+    const heldMs = Date.now() - vidPressStartRef.current;
+    if (vidStartingRef.current || (isVideoNoteRecordingRef.current && !videoLocked && heldMs < TAP_LOCK_MS)) {
+      // Tap (or released before the camera was ready) → hands-free mode
+      setVideoLocked(true);
+    } else if (isVideoNoteRecordingRef.current && !videoLocked) {
       stopVideoNoteRecording(false);
     }
     setTimeout(() => { isVidMobilePressRef.current = false; }, 0);
@@ -504,8 +618,21 @@ export function MediaUploadButton({
                 {formatElapsed(recordingSeconds)}
               </span>
               <span className="text-[10px] text-red-400/70 hidden sm:inline">
-                {recordingSeconds < 55 ? "Release to send" : `${MAX_RECORDING_SECONDS - recordingSeconds}s left`}
+                {recordingSeconds >= 55
+                  ? `${MAX_RECORDING_SECONDS - recordingSeconds}s left`
+                  : voiceLocked || !isMobilePressRef.current ? "Tap ■ to send" : "Release to send · slide to cancel"}
               </span>
+              <button
+                type="button"
+                onClick={() => stopRecording(true)}
+                className="ml-0.5 w-6 h-6 flex items-center justify-center rounded-full text-red-300 hover:bg-red-500/20 active:scale-90"
+                aria-label="Discard voice message"
+                title="Discard"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
             </div>
           )}
 
@@ -517,7 +644,7 @@ export function MediaUploadButton({
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
             onTouchCancel={handleTouchCancel}
-            disabled={disabled}
+            disabled={disabled || isVideoNoteRecording}
             className={[
               "w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-full transition-all",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent",
@@ -577,8 +704,21 @@ export function MediaUploadButton({
                 {formatElapsed(videoNoteSeconds)}
               </span>
               <span className="text-[10px] text-pnp-accent/70 hidden sm:inline">
-                {videoNoteSeconds < 55 ? "Release to send" : `${MAX_RECORDING_SECONDS - videoNoteSeconds}s left`}
+                {videoNoteSeconds >= 55
+                  ? `${MAX_RECORDING_SECONDS - videoNoteSeconds}s left`
+                  : videoLocked || !isVidMobilePressRef.current ? "Tap ■ to send" : "Release to send · slide to cancel"}
               </span>
+              <button
+                type="button"
+                onClick={() => stopVideoNoteRecording(true)}
+                className="ml-0.5 w-6 h-6 flex items-center justify-center rounded-full text-pnp-accent hover:bg-pnp-accent/20 active:scale-90"
+                aria-label="Discard video note"
+                title="Discard"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
             </div>
           )}
 

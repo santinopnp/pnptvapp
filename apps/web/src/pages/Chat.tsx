@@ -79,6 +79,7 @@ import {
   searchHangoutMessages,
   ApiError,
   type HangoutGroup,
+  type HangoutCallAccess,
   type TopicLite,
   type GroupMessage,
   type GroupMember,
@@ -93,6 +94,26 @@ import {
   type PollData,
 } from "@/lib/api";
 import SocialPostCard from "@/components/social/SocialPostCard";
+
+// Duration of a voice/video message: explicit field, else ffprobe / client
+// value stored in media_metadata by the upload controller.
+function getMediaDuration(m: GroupMessage): number | null {
+  if (typeof m.media_duration === "number" && m.media_duration > 0) return m.media_duration;
+  const d = (m.media_metadata as { duration?: unknown } | null | undefined)?.duration;
+  const n = typeof d === "string" ? parseFloat(d) : typeof d === "number" ? d : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+// Who reviews join requests for a private hangout: the creator plus staff
+// roles (owner/admin/moderator). Mirrors canManageJoinRequests on the backend —
+// before, only the creator saw the queue even though owners could act on it.
+const STAFF_ROLES = new Set(["owner", "admin", "moderator"]);
+function canReviewJoinRequests(group: HangoutGroup, myDbId: string | number | null | undefined, isPlatformAdmin = false): boolean {
+  if (group.isPublic || group.isMain || group.isWallOfFame) return false;
+  if (isPlatformAdmin) return true;
+  if (myDbId != null && String(group.creatorId) === String(myDbId)) return true;
+  return !!group.myRole && STAFF_ROLES.has(String(group.myRole));
+}
 import { PostComposer } from "@/components/PostComposer";
 import { HangoutEventReminder } from "@/components/events/HangoutEventReminder";
 import { NearbyBadge } from "@/components/NearbyBadge";
@@ -860,11 +881,15 @@ function HangoutChatPanel({
     let i = 0;
     while (i < messages.length) {
       const msg = messages[i];
+      // Video notes and voice notes have their own players — never fold
+      // them into a photo/video album grid.
+      const isAlbumable = (m: GroupMessage) =>
+        m.message_type !== "post_card" && m.message_type !== "video_note" && m.media_type !== "audio";
       if (
         msg.media_url &&
         msg.media_type &&
         !msg.is_deleted &&
-        msg.message_type !== "post_card"
+        isAlbumable(msg)
       ) {
         const group: AlbumItem[] = [{
           mediaUrl: msg.media_url,
@@ -872,7 +897,7 @@ function HangoutChatPanel({
           thumbUrl: msg.media_thumb_url,
           width: msg.media_width,
           height: msg.media_height,
-          duration: msg.media_duration,
+          duration: getMediaDuration(msg),
         }];
         let j = i + 1;
         while (j < messages.length) {
@@ -883,7 +908,7 @@ function HangoutChatPanel({
             next.media_type &&
             !next.content &&
             !next.is_deleted &&
-            next.message_type !== "post_card" &&
+            isAlbumable(next) &&
             new Date(next.created_at).getTime() - new Date(msg.created_at).getTime() < 30000
           ) {
             group.push({
@@ -892,7 +917,7 @@ function HangoutChatPanel({
               thumbUrl: next.media_thumb_url,
               width: next.media_width,
               height: next.media_height,
-              duration: next.media_duration,
+              duration: getMediaDuration(next),
             });
             skipSet.add(next.id);
             j++;
@@ -1070,12 +1095,16 @@ function HangoutChatPanel({
       setChatError(data.message || "Something went wrong");
     };
 
-    const onMediaReady = (data: { messageId: number; media_thumb_url?: string | null; media_width?: number | null; media_height?: number | null }) => {
+    const onMediaReady = (data: { messageId: number; media_thumb_url?: string | null; media_width?: number | null; media_height?: number | null; media_url?: string | null; media_mime?: string | null; duration?: number | null }) => {
       setMessages((prev) => prev.map((m) => m.id === data.messageId ? {
         ...m,
         media_thumb_url: data.media_thumb_url ?? m.media_thumb_url,
         media_width: data.media_width ?? m.media_width,
         media_height: data.media_height ?? m.media_height,
+        // Server transcoded the clip to MP4 (plays on iOS) — switch the source.
+        media_url: data.media_url ?? m.media_url,
+        media_mime: data.media_mime ?? m.media_mime,
+        media_duration: data.duration ?? m.media_duration,
       } : m));
     };
 
@@ -1300,7 +1329,7 @@ function HangoutChatPanel({
     setSending(true);
     setChatError(null);
     try {
-      await sendGroupMediaMessage(groupId, file);
+      await sendGroupMediaMessage(groupId, file, undefined, undefined, durationSeconds);
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
     } catch (err) {
       setChatError(err instanceof Error ? err.message : "Failed to send voice note");
@@ -1311,11 +1340,14 @@ function HangoutChatPanel({
 
   const handleVideoNoteRecorded = async (blob: Blob, durationSeconds: number) => {
     if (!durationSeconds) return;
-    const file = new File([blob], `vidnote-${Date.now()}.webm`, { type: blob.type || "video/webm" });
+    // Safari records MP4, Chrome/Firefox WebM — keep the extension honest.
+    const type = blob.type || "video/webm";
+    const ext = type.includes("mp4") ? "mp4" : "webm";
+    const file = new File([blob], `vidnote-${Date.now()}.${ext}`, { type });
     setSending(true);
     setChatError(null);
     try {
-      await sendGroupMediaMessage(groupId, file, undefined, "video_note");
+      await sendGroupMediaMessage(groupId, file, undefined, "video_note", durationSeconds);
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
     } catch (err) {
       setChatError(err instanceof Error ? err.message : "Failed to send video note");
@@ -1797,6 +1829,7 @@ function HangoutChatPanel({
                               mediaUrl={msg.media_url}
                               mediaType={msg.media_type}
                               thumbUrl={msg.media_thumb_url}
+                              duration={getMediaDuration(msg)}
                               onExpandImage={(url) => setLightboxUrl(url)}
                               isMe={isMe}
                               mediaGroup={mediaGroupMap.get(msg.id)}
@@ -3067,6 +3100,11 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
   const [callRoomName, setCallRoomName] = useState<string | null>(null);
   const [callLivekitUrl, setCallLivekitUrl] = useState<string>("wss://livekit.pnptv.app");
   const [callStartedBy, setCallStartedBy] = useState<string | null>(null);
+  // Real user id of the call host (tips must target an id, not a display name)
+  const [callHostId, setCallHostId] = useState<string | null>(null);
+  // Server-granted moderator flag for THIS call (call creator counts too)
+  const [callIsModerator, setCallIsModerator] = useState(false);
+  const callRoomNameRef = useRef<string | null>(null);
   const [callStartTime, setCallStartTime] = useState<Date | null>(null);
   const [callParticipantCount, setCallParticipantCount] = useState<number>(0);
   const [callPanelDismissed, setCallPanelDismissed] = useState(false);
@@ -3076,7 +3114,7 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
   const [preJoinChoices, setPreJoinChoices] = useState<LocalUserChoices | null>(null);
   // Prefetched call token — kicked off when the preview opens so the
   // "Join Call" tap in PreJoin feels instant instead of waiting on a round-trip.
-  const prefetchedCallRef = useRef<Promise<{ token: string; livekitUrl: string; roomName: string }> | null>(null);
+  const prefetchedCallRef = useRef<Promise<HangoutCallAccess> | null>(null);
   const prefetchedGroupIdRef = useRef<number | null>(null);
 
   // SpotlightStrip — hangout events
@@ -3261,7 +3299,7 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
     setShowCallPreview(false);
     try {
       setCallError(null);
-      let result: { token: string; livekitUrl: string; roomName: string };
+      let result: HangoutCallAccess;
       // Use the prefetch from handleStartCall; if it's missing or for a
       // different group (shouldn't happen, but guard), fall back to a fresh call.
       if (prefetchedCallRef.current && prefetchedGroupIdRef.current === callGroupId) {
@@ -3286,6 +3324,10 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
       }
       setCallToken(result.token);
       setCallRoomName(result.roomName);
+      callRoomNameRef.current = result.roomName;
+      if (result.host?.name) setCallStartedBy(result.host.name);
+      setCallHostId(result.host?.id ?? null);
+      setCallIsModerator(!!result.isModerator);
       setCallLivekitUrl(result.livekitUrl || "wss://livekit.pnptv.app");
       setShowTelegramDock(true);
       setCallError(null);
@@ -3299,9 +3341,14 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
     } catch (err: unknown) {
       console.error("[Chat] Video call start/join failed", err);
       if (err instanceof ApiError) {
-        if (err.status === 403) {
+        const code = err.code ?? (err.data?.code as string | undefined);
+        if (err.status === 403 && (code === "CALL_KICKED" || /removed from this call/i.test(err.message))) {
+          setCallError("A moderator removed you from this call. Try again in a few minutes.");
+        } else if (err.status === 403) {
           setCallError("You were removed from this hangout.");
           loadGroups();
+        } else if (err.status === 409) {
+          setCallError("This call is full right now. Please try again later.");
         } else if (err.status === 402) {
           setCallError("This is a paid hangout. You need access to join the video call.");
         } else if (err.status === 404) {
@@ -3328,57 +3375,92 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
   }, []);
 
   // ─── Socket.IO listeners for LiveKit call events ─────────────────────────
+  // Calls can live on the parent hangout OR on a topic (room "hangout-<topicId>"),
+  // so events are matched against both ids — previously topic calls never
+  // received "ended" and the dock/banners stayed stuck.
   useEffect(() => {
     if (!activeGroup?.id) return;
     const socket = connectSocket();
+    const parentId = activeGroup.id;
+    const topicId = activeTopic?.id ?? null;
+    const isRelevant = (gid: number | string | undefined) =>
+      gid != null && (Number(gid) === parentId || (topicId != null && Number(gid) === topicId));
+    const isMyCallRoom = (gid: number | string | undefined) =>
+      gid != null && callRoomNameRef.current === `hangout-${Number(gid)}`;
+    const currentCallGroupId = topicId ?? parentId;
 
-    const onCallStarted = (data: { groupId: number; callId?: string | number; startedBy?: { firstName?: string; username?: string } }) => {
-      if (data.groupId !== activeGroup.id) return;
-      setCallStartTime(new Date());
-      setCallParticipantCount(0);
-      setCallStartedBy(data.startedBy?.firstName || data.startedBy?.username || null);
-      // Sync active-call flags so the call button reflects real state without
-      // waiting for the next poll/refresh.
-      setActiveGroup((prev) => prev && prev.id === data.groupId ? { ...prev, hasActiveCall: true, activeCallId: data.callId != null ? String(data.callId) : (prev.activeCallId ?? null) } : prev);
-      setGroups((prev) => prev.map((g) => g.id === data.groupId ? { ...g, hasActiveCall: true, activeCallId: data.callId != null ? String(data.callId) : (g.activeCallId ?? null) } : g));
-    };
-
-    const onCallEnded = (data: { groupId: number }) => {
-      if (data.groupId !== activeGroup.id) return;
+    const resetCallState = () => {
       setShowTelegramDock(false);
       setCallToken(null);
       setCallRoomName(null);
+      callRoomNameRef.current = null;
       setCallStartTime(null);
       setCallStartedBy(null);
+      setCallHostId(null);
+      setCallIsModerator(false);
       setCallParticipantCount(0);
       setCallDuration("0:00");
-      setActiveGroup((prev) => prev && prev.id === data.groupId ? { ...prev, hasActiveCall: false, activeCallId: null } : prev);
-      setGroups((prev) => prev.map((g) => g.id === data.groupId ? { ...g, hasActiveCall: false, activeCallId: null } : g));
     };
 
-    const onParticipantJoined = (data: { groupId: number; count?: number }) => {
-      if (data.groupId !== activeGroup.id) return;
-      setCallParticipantCount((prev) => prev + (data.count ?? 1));
+    const onCallStarted = (data: { groupId: number; callId?: string | number; startedBy?: { id?: string; firstName?: string; username?: string } }) => {
+      if (!isRelevant(data.groupId)) return;
+      if (Number(data.groupId) === currentCallGroupId) {
+        setCallStartTime(new Date());
+        setCallParticipantCount(1);
+        setCallStartedBy(data.startedBy?.firstName || data.startedBy?.username || null);
+        setCallHostId(data.startedBy?.id ?? null);
+      }
+      // Sync active-call flags so the call button reflects real state without
+      // waiting for the next poll/refresh.
+      if (Number(data.groupId) === parentId) {
+        setActiveGroup((prev) => prev && prev.id === parentId ? { ...prev, hasActiveCall: true, activeCallId: data.callId != null ? String(data.callId) : (prev.activeCallId ?? null) } : prev);
+        setGroups((prev) => prev.map((g) => g.id === parentId ? { ...g, hasActiveCall: true, activeCallId: data.callId != null ? String(data.callId) : (g.activeCallId ?? null) } : g));
+      }
     };
 
-    const onParticipantLeft = (data: { groupId?: number; callId?: number }) => {
-      // groupId may not be present in older payloads; guard gracefully
-      if (data.groupId !== undefined && data.groupId !== activeGroup.id) return;
-      setCallParticipantCount((prev) => Math.max(0, prev - 1));
+    const onCallEnded = (data: { groupId: number }) => {
+      if (!isRelevant(data.groupId) && !isMyCallRoom(data.groupId)) return;
+      if (isMyCallRoom(data.groupId) || Number(data.groupId) === currentCallGroupId) resetCallState();
+      if (Number(data.groupId) === parentId) {
+        setActiveGroup((prev) => prev && prev.id === parentId ? { ...prev, hasActiveCall: false, activeCallId: null } : prev);
+        setGroups((prev) => prev.map((g) => g.id === parentId ? { ...g, hasActiveCall: false, activeCallId: null } : g));
+      }
+    };
+
+    const onParticipantJoined = (data: { groupId: number; participantCount?: number; count?: number }) => {
+      if (Number(data.groupId) !== currentCallGroupId) return;
+      // Prefer the authoritative server count; fall back to incrementing.
+      if (typeof data.participantCount === "number") setCallParticipantCount(data.participantCount);
+      else setCallParticipantCount((prev) => prev + (data.count ?? 1));
+    };
+
+    const onParticipantLeft = (data: { groupId?: number; callId?: number; participantCount?: number }) => {
+      if (data.groupId !== undefined && Number(data.groupId) !== currentCallGroupId) return;
+      if (typeof data.participantCount === "number") setCallParticipantCount(Math.max(0, data.participantCount));
+      else setCallParticipantCount((prev) => Math.max(0, prev - 1));
+    };
+
+    const onKicked = (data: { groupId: number }) => {
+      if (!isMyCallRoom(data.groupId) && !isRelevant(data.groupId)) return;
+      resetCallState();
+      setCallPanelDismissed(true);
+      setCallError("A moderator removed you from this call.");
     };
 
     socket.on("hangout:call:started", onCallStarted);
     socket.on("hangout:call:ended", onCallEnded);
     socket.on("hangout:call:participant-joined", onParticipantJoined);
     socket.on("hangout:call:participant-left", onParticipantLeft);
+    socket.on("hangout:call:kicked", onKicked);
 
     return () => {
       socket.off("hangout:call:started", onCallStarted);
       socket.off("hangout:call:ended", onCallEnded);
       socket.off("hangout:call:participant-joined", onParticipantJoined);
       socket.off("hangout:call:participant-left", onParticipantLeft);
+      socket.off("hangout:call:kicked", onKicked);
     };
-  }, [activeGroup?.id]);
+  }, [activeGroup?.id, activeTopic?.id]);
 
   // ─── Call duration counter ────────────────────────────────────────────────
   useEffect(() => {
@@ -3740,22 +3822,68 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
     }
   };
 
+  const [handlingRequestIds, setHandlingRequestIds] = useState<Set<number>>(new Set());
   const handleRequest = async (groupId: number, requestId: number, action: "accept" | "reject") => {
+    if (handlingRequestIds.has(requestId)) return; // double-tap guard
+    setHandlingRequestIds((prev) => new Set(prev).add(requestId));
     try {
       await handleJoinRequest(groupId, requestId, action);
-      loadJoinRequests(groupId);
+      // Optimistically drop the row; the refetch below reconciles.
+      setJoinRequests((prev) => ({ ...prev, [groupId]: (prev[groupId] || []).filter((r) => r.id !== requestId) }));
       if (action === "accept") loadGroups();
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Failed to ${action} request`);
+      // 404 = already handled by another moderator — just refresh the list.
+      if (!(err instanceof ApiError && err.status === 404)) {
+        setError(err instanceof Error ? err.message : `Failed to ${action} request`);
+      }
+    } finally {
+      setHandlingRequestIds((prev) => { const n = new Set(prev); n.delete(requestId); return n; });
+      loadJoinRequests(groupId);
     }
   };
+
+  // Real-time join-request updates: new requests bump the reviewer badge,
+  // resolved ones (handled by another mod) disappear, rejected requesters see
+  // the Discover card return to "Request" without a reload.
+  useEffect(() => {
+    if (!user?.dbId) return;
+    const socket = connectSocket();
+    const onNew = (data: { groupId: number; request: Partial<JoinRequest> & { id: number } }) => {
+      const incoming: JoinRequest = {
+        user_id: "", status: "pending", created_at: new Date().toISOString(),
+        username: "", first_name: "", photo_url: null,
+        ...data.request,
+      } as JoinRequest;
+      setJoinRequests((prev) => {
+        const list = prev[data.groupId] || [];
+        if (list.some((r) => r.id === incoming.id)) return prev;
+        return { ...prev, [data.groupId]: [...list, incoming] };
+      });
+      // Pull the full row (photo etc.) in the background
+      loadJoinRequests(data.groupId);
+    };
+    const onResolved = (data: { groupId: number; requestId: number }) => {
+      setJoinRequests((prev) => {
+        const list = prev[data.groupId];
+        if (!list) return prev;
+        return { ...prev, [data.groupId]: list.filter((r) => r.id !== data.requestId) };
+      });
+    };
+    const onRejected = () => { loadDiscover(); };
+    socket.on("hangout:join-request:new", onNew);
+    socket.on("hangout:join-request:resolved", onResolved);
+    socket.on("hangout:join-request:rejected", onRejected);
+    return () => {
+      socket.off("hangout:join-request:new", onNew);
+      socket.off("hangout:join-request:resolved", onResolved);
+      socket.off("hangout:join-request:rejected", onRejected);
+    };
+  }, [user?.dbId, loadDiscover]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-load join request counts for all creator-owned private groups (Change 2)
   useEffect(() => {
     if (!user?.dbId || groups.length === 0) return;
-    const ownedPrivate = groups.filter(
-      (g) => String(g.creatorId) === String(user.dbId) && !g.isPublic && !g.isMain && !g.isWallOfFame
-    );
+    const ownedPrivate = groups.filter((g) => canReviewJoinRequests(g, user.dbId));
     ownedPrivate.forEach((g) => loadJoinRequests(g.id));
   }, [groups, user?.dbId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -4317,7 +4445,7 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
                   <circle cx="12" cy="5" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="12" cy="19" r="1.5" />
                 </svg>
                 {/* Notification dot — pending join requests (Change 1) */}
-                {!activeGroup.isPublic && String(activeGroup.creatorId) === String(user?.dbId) && (joinRequests[activeGroup.id] || []).length > 0 && (
+                {canReviewJoinRequests(activeGroup, user?.dbId, isAdmin) && (joinRequests[activeGroup.id] || []).length > 0 && (
                   <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-pnp-accent ring-2 ring-pnp-background" aria-hidden="true" />
                 )}
               </button>
@@ -4333,7 +4461,7 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
                       Members
                     </button>
                     {/* Pending Requests — only for creator of private groups (Change 1) */}
-                    {!activeGroup.isPublic && String(activeGroup.creatorId) === String(user?.dbId) && (
+                    {canReviewJoinRequests(activeGroup, user?.dbId, isAdmin) && (
                       <button
                         onClick={() => { setShowJoinRequestsPanel(true); loadJoinRequests(activeGroup.id); setShowGroupMenu(false); }}
                         className="w-full px-4 py-3 text-sm text-left text-white hover:bg-white/10 transition-colors flex items-center gap-3"
@@ -4739,14 +4867,14 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
           participantCount={callParticipantCount}
           durationLabel={callDuration}
           initialChoices={preJoinChoices}
-          isModerator={isOwnerOrMod}
+          isModerator={isOwnerOrMod || callIsModerator}
           onCallError={(msg) => setCallError(msg)}
-          onCallEnded={() => { setShowTelegramDock(false); setCallToken(null); setCallRoomName(null); }}
-          // Tip → whoever started the call (hangout owner in a private
-          // hangout). Hidden when viewer is the caller to avoid a
-          // "cannot tip yourself" round-trip.
-          tipRecipientId={callStartedBy && String(callStartedBy) !== String(user?.id) ? callStartedBy : null}
-          tipRecipientName={callStartedBy && String(callStartedBy) !== String(user?.id) ? callStartedBy : null}
+          onCallEnded={() => { setShowTelegramDock(false); setCallToken(null); setCallRoomName(null); callRoomNameRef.current = null; }}
+          // Tip → whoever started the call. Uses the host's real user id
+          // (callStartedBy is a display name — tipping it always failed).
+          // Hidden when the viewer is the host to avoid a self-tip round-trip.
+          tipRecipientId={callHostId && String(callHostId) !== String(user?.dbId) ? callHostId : null}
+          tipRecipientName={callHostId && String(callHostId) !== String(user?.dbId) ? (callStartedBy || null) : null}
         />
 
         {/* Pre-join card — camera preview + mic/cam toggles + device picker */}
@@ -5917,12 +6045,14 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
                     <div className="flex gap-1 flex-shrink-0">
                       <button
                         onClick={() => handleRequest(activeGroup.id, req.id, "accept")}
-                        className="px-2.5 py-2 min-h-[36px] rounded text-xs font-semibold text-white bg-green-600 hover:bg-green-500 active:scale-95 transition-all"
+                        disabled={handlingRequestIds.has(req.id)}
+                        className="px-2.5 py-2 min-h-[36px] rounded text-xs font-semibold text-white bg-green-600 hover:bg-green-500 active:scale-95 transition-all disabled:opacity-50"
                       >
                         {t.chat.accept}
                       </button>
                       <button
                         onClick={() => handleRequest(activeGroup.id, req.id, "reject")}
+                        disabled={handlingRequestIds.has(req.id)}
                         className="px-2.5 py-2 min-h-[36px] rounded text-xs font-semibold text-pnp-textSecondary bg-white/10 hover:bg-white/20 active:scale-95 transition-all"
                       >
                         {t.chat.deny}
@@ -7168,7 +7298,7 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
 
       {/* Join Request Management (for group creators) */}
       {groups.filter((g) => !g.isPublic && !g.isMain && !g.isWallOfFame && String(g.creatorId) === String(user?.dbId)).length > 0 && (() => {
-        const ownedPrivate = groups.filter((g) => !g.isPublic && !g.isMain && !g.isWallOfFame && String(g.creatorId) === String(user?.dbId));
+        const ownedPrivate = groups.filter((g) => canReviewJoinRequests(g, user?.dbId));
         const totalPending = ownedPrivate.reduce((sum, g) => sum + (joinRequests[g.id] || []).length, 0);
         return (
           <div className="mt-6">
@@ -7224,12 +7354,14 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
                             <div className="flex gap-1 flex-shrink-0">
                               <button
                                 onClick={() => handleRequest(group.id, req.id, "accept")}
-                                className="px-2.5 py-2 min-h-[36px] rounded text-xs font-semibold text-white bg-green-600 hover:bg-green-500 active:scale-95 transition-all"
+                        disabled={handlingRequestIds.has(req.id)}
+                                className="px-2.5 py-2 min-h-[36px] rounded text-xs font-semibold text-white bg-green-600 hover:bg-green-500 active:scale-95 transition-all disabled:opacity-50"
                               >
                                 {t.chat.accept}
                               </button>
                               <button
                                 onClick={() => handleRequest(group.id, req.id, "reject")}
+                        disabled={handlingRequestIds.has(req.id)}
                                 className="px-2.5 py-2 min-h-[36px] rounded text-xs font-semibold text-pnp-textSecondary bg-white/10 hover:bg-white/20 active:scale-95 transition-all"
                               >
                                 {t.chat.deny}

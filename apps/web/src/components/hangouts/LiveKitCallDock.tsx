@@ -20,7 +20,7 @@ import { ConnectionState, DisconnectReason, RoomEvent, Track, VideoQuality } fro
 import type { RemoteTrackPublication } from "livekit-client";
 import type { LocalUserChoices } from "@livekit/components-core";
 import { useI18n } from "@/lib/i18n";
-import { joinHangoutCall, muteHangoutCallParticipant, kickHangoutCallParticipant } from "@/lib/api";
+import { endHangoutCall, muteHangoutCallParticipant, kickHangoutCallParticipant } from "@/lib/api";
 import { WalletPayCard } from "@/components/payments/PayInWalletChips";
 
 interface LiveKitCallPanelProps {
@@ -371,45 +371,13 @@ function LiveKitCallPanel({
 
   useEffect(() => { setActiveToken(token); }, [token]);
 
-  // Proactive token refresh: re-mint 30 min before the 2h token expires so
-  // users are never silently kicked by LiveKit at the token TTL boundary.
-  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-
-  const scheduleTokenRefresh = useCallback((groupId: number | null) => {
-    if (groupId == null) return;
-    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-    // Refresh 30 min before the 2h hangout token expires → fire at 1h30m.
-    const REFRESH_MS = (90) * 60 * 1000;
-    refreshTimerRef.current = setTimeout(async () => {
-      if (!mountedRef.current) return;
-      try {
-        const res = await joinHangoutCall(groupId);
-        if (!mountedRef.current) return;
-        setActiveToken(res.token);
-        scheduleTokenRefresh(groupId);
-      } catch {
-        // Retry in 5 minutes if the refresh endpoint fails.
-        refreshTimerRef.current = setTimeout(
-          () => scheduleTokenRefresh(groupId),
-          5 * 60 * 1000,
-        );
-      }
-    }, REFRESH_MS);
-  }, []);
-
-  useEffect(() => {
-    if (!open || !token) return;
-    const groupId = extractGroupId(roomName);
-    scheduleTokenRefresh(groupId);
-    return () => {
-      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-    };
-  }, [open, token, roomName, scheduleTokenRefresh]);
+  // NOTE: no client-side token refresh. LiveKit's server pushes a refreshed
+  // token to every connected participant over the signal channel and the SDK
+  // uses it for reconnects, so the TTL only matters for the initial join.
+  // The old 90-minute timer called /call/join and swapped the `token` prop,
+  // which makes <LiveKitRoom> disconnect + reconnect — that fired
+  // onDisconnected → /leave → onCallEnded and dropped everyone from long calls.
+  const [ending, setEnding] = useState(false);
 
   // Allow landscape while the call is open (portrait-lock CSS otherwise blocks it).
   useEffect(() => {
@@ -456,6 +424,10 @@ function LiveKitCallPanel({
       reason === DisconnectReason.JOIN_FAILURE
     ) {
       onCallError?.("Tu sesión expiró. Por favor vuelve a unirte a la llamada.");
+    } else if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
+      onCallError?.("Un moderador te sacó de la llamada.");
+    } else if (reason === DisconnectReason.ROOM_DELETED) {
+      onCallError?.("La llamada terminó.");
     }
     onCallEnded?.();
   }, [roomName, onCallEnded, onCallError]);
@@ -468,17 +440,34 @@ function LiveKitCallPanel({
   // taps on the × don't drop people from meaningful calls.
   const requestClose = useCallback(() => {
     const secondsInCall = connectedAt ? (Date.now() - connectedAt) / 1000 : 0;
-    if (secondsInCall < 10) {
+    // Moderators always get the dialog so "End for everyone" is reachable.
+    if (secondsInCall < 10 && !isModerator) {
       onClose();
     } else {
       setShowLeaveConfirm(true);
     }
-  }, [connectedAt, onClose]);
+  }, [connectedAt, onClose, isModerator]);
 
   const confirmLeave = useCallback(() => {
     setShowLeaveConfirm(false);
     onClose();
   }, [onClose]);
+
+  // Moderators can end the call for everyone (deletes the LiveKit room server-side).
+  const endForEveryone = useCallback(async () => {
+    const groupId = extractGroupId(roomName);
+    if (groupId == null) return;
+    setEnding(true);
+    try {
+      await endHangoutCall(groupId);
+      setShowLeaveConfirm(false);
+      onClose();
+    } catch (err) {
+      onCallError?.(err instanceof Error ? err.message : "Could not end the call");
+    } finally {
+      setEnding(false);
+    }
+  }, [roomName, onClose, onCallError]);
 
   if (!open || !activeToken) return null;
 
@@ -592,7 +581,17 @@ function LiveKitCallPanel({
             <div className="text-sm text-white/70 mb-4">
               You'll be disconnected from this hangout. You can rejoin anytime.
             </div>
-            <div className="flex gap-2 justify-end">
+            <div className="flex flex-wrap gap-2 justify-end">
+              {isModerator && (
+                <button
+                  type="button"
+                  onClick={endForEveryone}
+                  disabled={ending}
+                  className="mr-auto px-4 py-2 rounded-full bg-red-500/15 text-red-300 border border-red-500/30 hover:bg-red-500/25 text-sm font-semibold transition-colors disabled:opacity-50"
+                >
+                  {ending ? "Ending…" : "End for everyone"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowLeaveConfirm(false)}

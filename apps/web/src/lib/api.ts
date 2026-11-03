@@ -3041,6 +3041,8 @@ export interface HangoutGroup {
   channelPriceUsd?: number | null;
   channelName?: string | null;
   channelSlug?: string | null;
+  /** Caller's role in this hangout (owner/admin/moderator/member). */
+  myRole?: "owner" | "admin" | "moderator" | "member" | string;
   // Moderation / posting controls (returned at top-level by hangoutGroupController)
   isReadOnly?: boolean;
   slowModeSeconds?: number;
@@ -3105,6 +3107,8 @@ export interface GroupMessage {
   media_width: number | null;
   media_height: number | null;
   media_duration?: number | null;
+  /** Server-side media info (duration, codec, fileSize…) from the upload pipeline. */
+  media_metadata?: { duration?: number | string | null; [k: string]: unknown } | null;
   reply_to_id?: number | null;
   reply_to?: { name: string; content: string; mediaType?: string | null; mediaThumbUrl?: string | null; mediaUrl?: string | null } | null;
   created_at: string;
@@ -3368,12 +3372,16 @@ export async function sendGroupMediaMessage(
   groupId: number,
   mediaFile: File,
   caption?: string,
-  messageType?: string
+  messageType?: string,
+  durationSeconds?: number
 ): Promise<{ success: boolean; message: GroupMessage }> {
   const formData = new FormData();
   formData.append("media", mediaFile);
   if (caption?.trim()) formData.append("content", caption.trim());
   if (messageType) formData.append("messageType", messageType);
+  // Recorded webm/ogg has no duration header — send the real length so the
+  // player shows it immediately instead of 0:00.
+  if (durationSeconds && Number.isFinite(durationSeconds)) formData.append("duration", String(durationSeconds));
 
   const res = await fetch(
     `${API_BASE}/api/webapp/hangouts/groups/${groupId}/media`,
@@ -9199,16 +9207,34 @@ export function reviewCastingApplication(applicationId: string, decision: "appro
   return request("/api/casting/review", { method: "POST", body: { applicationId, decision, notes } });
 }
 
-export function startHangoutCall(groupId: number): Promise<{ token: string; livekitUrl: string; roomName: string; expiresAt?: string }> {
+export interface HangoutCallAccess {
+  token: string;
+  livekitUrl: string;
+  roomName: string;
+  expiresAt?: string;
+  callId?: number | string;
+  /** True when the server granted moderator (roomAdmin) rights in this call. */
+  isModerator?: boolean;
+  /** Whoever started the call — real user id for tips + display name for the host badge. */
+  host?: { id: string; name: string | null } | null;
+}
+
+export function startHangoutCall(groupId: number): Promise<HangoutCallAccess> {
   return request(`/api/webapp/hangouts/groups/${groupId}/call/start`, { method: "POST" });
 }
 
-export function joinHangoutCall(groupId: number): Promise<{ token: string; livekitUrl: string; roomName: string; expiresAt?: string }> {
+export function joinHangoutCall(groupId: number): Promise<HangoutCallAccess> {
   return request(`/api/webapp/hangouts/groups/${groupId}/call/join`, { method: "POST" });
 }
 
-export function refreshHangoutCallToken(groupId: number): Promise<{ token: string; expiresAt?: string }> {
-  return request(`/api/webapp/hangouts/groups/${groupId}/call/refresh-token`, { method: "POST" });
+export function refreshHangoutCallToken(groupId: number): Promise<HangoutCallAccess> {
+  // Backend route is /call/token/refresh (the old /call/refresh-token path 404'd).
+  return request(`/api/webapp/hangouts/groups/${groupId}/call/token/refresh`, { method: "POST" });
+}
+
+/** End the call for everyone (call creator, hangout staff, or platform admin). */
+export function endHangoutCall(groupId: number | string): Promise<{ success: boolean }> {
+  return request(`/api/webapp/hangouts/groups/${groupId}/call/end`, { method: "POST" });
 }
 
 export function leaveHangoutCall(groupId: number | string): Promise<{ ok: boolean; participantCount: number }> {

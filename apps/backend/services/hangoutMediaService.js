@@ -138,53 +138,108 @@ async function processImage(buffer, hangoutId, userId) {
 
 // ── Video processing ─────────────────────────────────────────────────────────
 
-async function processVideo(buffer, hangoutId, userId, mimetype) {
+// Webm (MediaRecorder output) and QuickTime don't play everywhere — iOS
+// Safari in particular fails on VP8/VP9 webm. Short clips such as video notes
+// are transcoded in the background to H.264/AAC MP4 (+faststart) so they
+// start instantly on every device. Big uploads are left as-is to keep CPU sane.
+const TRANSCODE_MAX_BYTES = parseInt(process.env.HANGOUT_TRANSCODE_MAX_BYTES || String(60 * 1024 * 1024), 10);
+
+async function extractPoster(videoPath, thumbPath) {
+  // -ss 1 fails on clips shorter than a second (common for quick video notes),
+  // so fall back to the very first frame.
+  for (const seek of ['00:00:01', '00:00:00']) {
+    try {
+      await execFileAsync('ffmpeg', [
+        '-y', '-ss', seek, '-i', videoPath,
+        '-frames:v', '1', '-vf', 'scale=400:-2', '-q:v', '2', thumbPath,
+      ], { timeout: 30000 });
+      const st = await fs.stat(thumbPath).catch(() => null);
+      if (st && st.size > 0) return true;
+    } catch (_) { /* try next seek */ }
+  }
+  await fs.unlink(thumbPath).catch(() => {});
+  return false;
+}
+
+async function transcodeToMp4(srcPath, dstPath, { square = false } = {}) {
+  const vf = square
+    // Centre-crop to a square and cap at 480px — exactly what a round video note shows.
+    ? "crop='min(iw,ih)':'min(iw,ih)',scale='min(480,iw)':-2"
+    : "scale='min(1280,iw)':-2";
+  await execFileAsync('ffmpeg', [
+    '-y', '-i', srcPath,
+    '-vf', vf,
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-pix_fmt', 'yuv420p', '-profile:v', 'main',
+    '-c:a', 'aac', '-b:a', '96k', '-ac', '1',
+    '-movflags', '+faststart',
+    dstPath,
+  ], { timeout: 120000 });
+  const st = await fs.stat(dstPath);
+  if (!st || st.size === 0) throw new Error('empty transcode output');
+  return st.size;
+}
+
+async function processVideo(buffer, hangoutId, userId, mimetype, options = {}) {
   const dir = await ensureDir(hangoutId);
   const ts = Date.now();
-  const ext = mimetype === 'video/webm' ? 'webm' : 'mp4';
-  const videoFilename = `vid-${userId}-${ts}.${ext}`;
-  const thumbFilename = `vid-${userId}-${ts}-thumb.webp`;
+  // mimetype may still carry codec params ("video/webm;codecs=vp9,opus") —
+  // compare the base type, otherwise webm blobs were saved with a .mp4 name
+  // and served as video/mp4, which breaks playback outside Chrome.
+  const baseMime = String(mimetype || '').toLowerCase().split(';')[0].trim();
+  const ext = baseMime === 'video/webm' ? 'webm' : baseMime === 'video/quicktime' ? 'mov' : 'mp4';
+  const base = `vid-${userId}-${ts}`;
+  const videoFilename = `${base}.${ext}`;
+  const thumbFilename = `${base}-thumb.webp`;
   const videoPath = path.join(dir, videoFilename);
   const thumbPath = path.join(dir, thumbFilename);
 
   // Write to disk first — must complete before we can return the URL
   await fs.writeFile(videoPath, buffer);
 
-  // ffmpeg (thumbnail) + ffprobe (metadata) run in the background so the HTTP
-  // response is not held up. The controller awaits this promise after sending
-  // the 201, then patches the DB row and emits hangout:media:ready via socket.
+  const isVideoNote = options.messageType === 'video_note';
+  const shouldTranscode = ext !== 'mp4' && buffer.length <= TRANSCODE_MAX_BYTES;
+
+  // ffmpeg (thumbnail/transcode) + ffprobe (metadata) run in the background so
+  // the HTTP response is not held up. The controller awaits this promise after
+  // sending the 201, then patches the DB row and emits hangout:media:ready.
   const backgroundTask = (async () => {
-    let thumbUrl = null;
-    try {
-      await execFileAsync('ffmpeg', [
-        '-y', '-ss', '00:00:01', '-i', videoPath,
-        '-frames:v', '1', '-vf', 'scale=400:-2', '-q:v', '2', thumbPath,
-      ], { timeout: 30000 });
-      thumbUrl = publicUrl(hangoutId, thumbFilename);
-    } catch (err) {
-      logger.warn('hangoutMediaService: ffmpeg thumbnail failed', { file: videoFilename, error: err.message });
-      await fs.unlink(thumbPath).catch(() => {});
+    let playablePath = videoPath;
+    let transcoded = null;
+    if (shouldTranscode) {
+      const mp4Filename = `${base}.mp4`;
+      const mp4Path = path.join(dir, mp4Filename);
+      try {
+        const size = await transcodeToMp4(videoPath, mp4Path, { square: isVideoNote });
+        playablePath = mp4Path;
+        transcoded = { mediaUrl: publicUrl(hangoutId, mp4Filename), mediaMime: 'video/mp4', fileSize: size, originalPath: videoPath };
+      } catch (err) {
+        logger.warn('hangoutMediaService: mp4 transcode failed — keeping original', { file: videoFilename, error: err.message });
+        await fs.unlink(mp4Path).catch(() => {});
+      }
     }
 
-    let probeData = { fileSize: buffer.length };
+    const thumbUrl = (await extractPoster(playablePath, thumbPath)) ? publicUrl(hangoutId, thumbFilename) : null;
+    if (!thumbUrl) logger.warn('hangoutMediaService: ffmpeg thumbnail failed', { file: videoFilename });
+
+    let probeData = { fileSize: transcoded?.fileSize || buffer.length };
     try {
       const { stdout } = await execFileAsync('ffprobe', [
-        '-v', 'quiet', '-print_format', 'json', '-show_streams', '-show_format', videoPath,
+        '-v', 'quiet', '-print_format', 'json', '-show_streams', '-show_format', playablePath,
       ], { timeout: 15000 });
       const info = JSON.parse(stdout);
       const videoStream = (info.streams || []).find(s => s.codec_type === 'video');
+      const dur = info.format?.duration ? parseFloat(info.format.duration) : NaN;
       probeData = {
-        duration: info.format?.duration ? parseFloat(info.format.duration) : null,
+        duration: Number.isFinite(dur) ? dur : null,
         width: videoStream?.width || null,
         height: videoStream?.height || null,
         codec: videoStream?.codec_name || null,
-        fileSize: info.format?.size ? parseInt(info.format.size, 10) : buffer.length,
+        fileSize: info.format?.size ? parseInt(info.format.size, 10) : probeData.fileSize,
       };
     } catch (probeErr) {
       logger.warn('hangoutMediaService: ffprobe failed', { error: probeErr.message });
     }
-
-    return { thumbUrl, probeData };
+    return { thumbUrl, probeData, transcoded };
   })();
 
   return {
@@ -236,7 +291,7 @@ async function processAudio(buffer, hangoutId, userId, mimetype) {
  * }>}
  * @throws {Error} with .userMessage and .statusCode on validation failure
  */
-async function processHangoutMedia(file, hangoutId, userId) {
+async function processHangoutMedia(file, hangoutId, userId, options = {}) {
   if (!file || !file.buffer || !file.mimetype) {
     const err = new Error('No file uploaded');
     err.userMessage = 'No file was received. Please try again.';
@@ -314,7 +369,10 @@ async function processHangoutMedia(file, hangoutId, userId) {
       };
     }
 
-    const result = await processVideo(file.buffer, hangoutId, userId, file.mimetype.toLowerCase());
+    // Prefer the magic-byte type: some browsers label webm recordings as
+    // video/mp4 (or octet-stream), which used to pick the wrong extension.
+    const videoMime = detected.mime.startsWith('video/') ? detected.mime : file.mimetype.toLowerCase();
+    const result = await processVideo(file.buffer, hangoutId, userId, videoMime, options);
     return {
       mediaType: 'video',
       mediaMime: file.mimetype.toLowerCase(),
