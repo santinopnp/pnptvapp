@@ -221,7 +221,7 @@ async function _fulfillStripePayment({ sessionId, planId, pnptvUserId, privyUser
   }
 
   // Load plan
-  const PlanModel = require('../models/Plan');
+  const PlanModel = require('../models/planModel');
   let plan;
   try { plan = await PlanModel.getById(planId); } catch (err) {
     logger.error('[stripeCheckout] plan load failed', { planId, err: err.message });
@@ -425,7 +425,7 @@ async function handleOnrampWebhookFulfilled(session) {
     return;
   }
 
-  const PlanModel = require('../models/Plan');
+  const PlanModel = require('../models/planModel');
   let plan;
   try { plan = await PlanModel.getById(row.plan_id || planId); } catch {}
   if (!plan?.addOns?.length) {
