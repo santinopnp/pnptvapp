@@ -232,12 +232,12 @@ const getProfileOG = async (userId) => {
     let result;
     if (isNumericOrUuid) {
       result = await query(
-        `SELECT id, username, first_name, bio, photo_file_id, cover_url FROM users WHERE id = $1 LIMIT 1`,
+        `SELECT id, username, first_name, bio, photo_file_id FROM users WHERE id = $1 LIMIT 1`,
         [userId]
       );
     } else {
       result = await query(
-        `SELECT id, username, first_name, bio, photo_file_id, cover_url FROM users WHERE lower(username) = lower($1) LIMIT 1`,
+        `SELECT id, username, first_name, bio, photo_file_id FROM users WHERE lower(username) = lower($1) LIMIT 1`,
         [userId]
       );
     }
@@ -248,18 +248,15 @@ const getProfileOG = async (userId) => {
     const handle = user.username || user.first_name || 'member';
     const title = `@${handle} — PNPtv! Clouds & Slam Network!`;
     const description = truncate(user.bio || 'PNPtv! Clouds & Slam Network!', 200);
-    const cover = toAbsoluteUrl(user.cover_url);
-    const avatar = toAbsoluteUrl(user.photo_file_id);
-    const image = cover || avatar || `${APP_BASE_URL}/og-image.png`;
-    const useCover = !!(cover);
+    const image = toAbsoluteUrl(user.photo_file_id) || `${APP_BASE_URL}/og-image.png`;
 
     const resolvedId = user.username || user.id;
     const ogData = {
       title,
       description,
       image,
-      imageWidth: useCover ? 1200 : 400,
-      imageHeight: useCover ? 420 : 400,
+      imageWidth: 400,
+      imageHeight: 400,
       imageAlt: `${user.username || user.first_name}'s profile photo`,
       url: `${APP_BASE_URL}/profile/${user.id}`,
       type: 'profile',
@@ -267,7 +264,7 @@ const getProfileOG = async (userId) => {
       videoType: null,
       videoWidth: null,
       videoHeight: null,
-      twitterCard: useCover ? 'summary_large_image' : 'summary',
+      twitterCard: 'summary',
       playerUrl: null,
     };
 
