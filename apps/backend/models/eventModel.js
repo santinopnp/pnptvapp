@@ -178,13 +178,20 @@ class EventModel {
     await query(`UPDATE ${TABLE} SET is_featured = $2 WHERE id = $1`, [id, isFeatured]);
   }
 
-  static async cancel(id, creatorId) {
-    const result = await query(
-      `UPDATE ${TABLE} SET status = 'cancelled'
-       WHERE id = $1 AND creator_id = $2 AND status = 'upcoming'
-       RETURNING id`,
-      [id, String(creatorId)]
-    );
+  static async cancel(id, creatorId, isAdmin = false) {
+    const result = isAdmin
+      ? await query(
+          `UPDATE ${TABLE} SET status = 'cancelled'
+           WHERE id = $1 AND status != 'cancelled'
+           RETURNING id`,
+          [id]
+        )
+      : await query(
+          `UPDATE ${TABLE} SET status = 'cancelled'
+           WHERE id = $1 AND creator_id = $2 AND status = 'upcoming'
+           RETURNING id`,
+          [id, String(creatorId)]
+        );
     return result.rowCount > 0;
   }
 

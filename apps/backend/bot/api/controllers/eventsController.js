@@ -130,11 +130,13 @@ const eventsController = {
 
   // DELETE /api/webapp/events/:id
   async cancelEvent(req, res) {
-    const userId = req.session?.user?.id || req.user?.id;
+    const user = req.session?.user || req.user;
+    const userId = user?.id;
     if (!userId) return res.status(401).json({ error: 'Unauthorized' });
 
     const { id } = req.params;
-    const cancelled = await EventModel.cancel(id, userId);
+    const isAdmin = user.role === 'admin' || user.role === 'superadmin';
+    const cancelled = await EventModel.cancel(id, userId, isAdmin);
     if (!cancelled) return res.status(404).json({ error: 'Event not found, already cancelled, or permission denied' });
     return res.json({ success: true });
   },
