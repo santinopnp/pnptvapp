@@ -37,14 +37,11 @@ import { CryptoInfoModal } from "@/components/payments/CryptoInfoModal";
 // USDC contract on Base — explicit address avoids symbol-resolution ambiguity in the widget.
 const USDC_BASE_ADDRESS = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 
-const HIDDEN_PLAN_IDS = new Set([
-  "prime-trial-3d",
-  "lifetime80",
-  "monthly-pass-promo-15",
-  "yearly50",
-  "lifetime100",
-  "lifetime-pass",
-  "mondays_spundays_promo_20",
+// Only Basic Membership shows on /subscribe. Channels (PNP Latino TV, creator
+// channels) are purchased separately and require an active Basic Membership.
+// Other plan IDs remain purchasable via direct deep-link (?plan=<id>).
+const VISIBLE_PLAN_IDS = new Set([
+  "member_monthly",
 ]);
 const MEMBER_PLAN_IDS = new Set(["member_monthly"]);
 
@@ -306,7 +303,7 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
       .then((r) => r.json())
       .then((data) => {
         if (!data.ok || !data.plans?.length) throw new Error("No plans available");
-        const visible = (data.plans as SubscriptionPlan[]).filter((p) => !HIDDEN_PLAN_IDS.has(p.id) || p.id === initialPlanId);
+        const visible = (data.plans as SubscriptionPlan[]).filter((p) => VISIBLE_PLAN_IDS.has(p.id) || p.id === initialPlanId);
         if (data.recommendedPlanId) setRecommendedId(data.recommendedPlanId as string);
         setPlans(visible);
         const preselect = initialPlanId
@@ -373,10 +370,10 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
         className="rounded-2xl px-5 py-7 mb-2 text-white"
       >
         <h1 className="font-['Ethnocentric_Rg',_'Roboto_Mono',_monospace] font-normal text-[22px] uppercase tracking-wide mb-2">
-          Go Prime
+          Join PNPtv!
         </h1>
         <p className="text-[15px] leading-[22px] opacity-90">
-          Premium content, Prime channels, and private creator calls.
+          Full platform access, Ru$h tokens for tips, and access to all channels.
         </p>
       </div>
 
@@ -416,7 +413,7 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
                           : "border-blue-400/40 bg-blue-400/10 text-blue-400",
                       ].join(" ")}
                     >
-                      {tier}
+                      {tier === "PRIME" ? "PNP Latino TV" : tier}
                     </span>
                     {isRecommended && (
                       <span className="text-[9px] font-bold uppercase tracking-wider bg-amber-400 text-black px-1.5 py-0.5 rounded-full flex-shrink-0">
@@ -1130,7 +1127,7 @@ interface SuccessStepProps {
 
 function SuccessStep({
   title = "You're in!",
-  subtitle = "Your PRIME access is now active.",
+  subtitle = "Your membership is now active.",
   ctaLabel = "Start watching →",
   returnUrl = "/",
   pending = false,
@@ -1447,9 +1444,10 @@ function CheckoutInner() {
         returnUrl,
       };
     }
+    const planName = selectedPlan?.display_name || selectedPlan?.name || "membership";
     return {
       title: "You're in!",
-      subtitle: "Your PRIME access is now active.",
+      subtitle: `Your ${planName} is now active.`,
       ctaLabel: "Start watching →",
       returnUrl,
     };
