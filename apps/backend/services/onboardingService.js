@@ -182,6 +182,17 @@ async function markStep(userId, step, payload, ip) {
          WHERE id = $1`,
         [userId]
       );
+      // Auto-complete if all required steps are now done. Handles the case where
+      // the browser closes/navigates between markStep and the separate completeOnboarding call.
+      setImmediate(async () => {
+        try {
+          const status = await getOnboardingStatus(userId);
+          const allDone = ALL_STEPS.every((s) => status.steps[s]);
+          if (allDone && !status.complete) {
+            await completeOnboarding(userId);
+          }
+        } catch { /* non-fatal — client will call completeOnboarding directly */ }
+      });
       break;
     }
 

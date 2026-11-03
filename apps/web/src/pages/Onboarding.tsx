@@ -6,6 +6,7 @@ import { useI18n } from "@/lib/i18n";
 import {
   submitOnboardingStep,
   completeOnboarding,
+  getOnboardingStatus,
   followUser,
   getSuggestedFollows,
   type OnboardingStepKey,
@@ -88,17 +89,22 @@ function ScrollAgreementCard({
 }: ScrollAgreementCardProps) {
   const ref = useRef<HTMLDivElement>(null);
 
-  const handleScroll = useCallback(() => {
+  const check = useCallback(() => {
     const el = ref.current;
     if (!el || hasScrolled) return;
     const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
     if (atBottom) onScrolledToBottom();
   }, [hasScrolled, onScrolledToBottom]);
 
+  // Auto-unlock when content fits without scrolling (no scroll event fires).
+  useEffect(() => {
+    check();
+  }, [check]);
+
   return (
     <div
       ref={ref}
-      onScroll={handleScroll}
+      onScroll={check}
       className="max-h-72 overflow-y-auto rounded-xl bg-pnp-surface border border-pnp-border p-4 text-sm text-pnp-textSecondary space-y-3"
     >
       {children}
@@ -711,6 +717,27 @@ export default function Onboarding() {
   useEffect(() => {
     try { sessionStorage.setItem("pnptv:onboarding:stepIndex", String(stepIndex)); } catch {}
   }, [stepIndex]);
+
+  // On load, check if all steps are already done (e.g. browser closed before
+  // completeOnboarding() was called). If so, auto-complete without re-prompting.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    getOnboardingStatus().then(async (status) => {
+      if (status.complete) return; // already marked complete — router will redirect
+      const allDone = STEPS.every((s) => status.steps[s as OnboardingStepKey]);
+      if (allDone) {
+        try {
+          await completeOnboarding();
+          await refreshUser().catch(() => {});
+          try { sessionStorage.removeItem("pnptv:onboarding:stepIndex"); } catch {}
+          setShowFollowStep(true);
+        } catch {
+          // Let user continue through wizard normally; handleValues will retry
+        }
+      }
+    }).catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated]);
 
   const totalSteps = STEPS.length;
   const currentStep = STEPS[stepIndex];
