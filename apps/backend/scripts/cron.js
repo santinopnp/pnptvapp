@@ -334,6 +334,19 @@ const startCronJobs = async (bot = null) => {
       }
     });
 
+    // Leadership metrics daily snapshot — 03:05 UTC
+    cron.schedule('5 3 * * *', async () => {
+      try {
+        const fs = require('fs');
+        const { pool } = require(path.join(backendPath, 'config/postgres'));
+        const sql = fs.readFileSync(path.join(__dirname, 'daily_snapshot.sql'), 'utf8');
+        await pool.query(sql);
+        logger.info('[Metrics] Daily snapshot written to metrics_snapshots');
+      } catch (err) {
+        logger.error('[Metrics] Daily snapshot failed', { error: err.message });
+      }
+    });
+
     // Video fetch log retention — daily at 03:13 UTC
     cron.schedule(process.env.VIDEO_LOG_CLEANUP_CRON || '13 3 * * *', async () => {
       try {
