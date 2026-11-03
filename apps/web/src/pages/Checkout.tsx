@@ -19,8 +19,6 @@ import {
   Mail,
   Lock,
   Shield,
-  ChevronDown,
-  ChevronUp,
   RefreshCw,
   Zap,
 } from "lucide-react";
@@ -291,7 +289,6 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [recommendedId, setRecommendedId] = useState<string>("prime-diamond-pass-365d");
 
   const load = useCallback(() => {
@@ -360,129 +357,161 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
     );
   }
 
-  const selected = plans.find((p) => p.id === selectedId);
-  void selected; // used for type narrowing below
-
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
+
       {/* Hero */}
       <div
-        style={{ background: "linear-gradient(115deg, #0B1436 0%, #D4007A 58%, #E69138 100%)" }}
-        className="rounded-2xl px-5 py-7 mb-2 text-white"
+        style={{ background: "linear-gradient(135deg, #0B1436 0%, #1a0826 35%, #D4007A 75%, #E69138 100%)" }}
+        className="rounded-2xl px-5 py-6 text-white relative overflow-hidden"
       >
-        <h1 className="font-['Ethnocentric_Rg',_'Roboto_Mono',_monospace] font-normal text-[22px] uppercase tracking-wide mb-2">
+        <p className="text-[11px] font-bold uppercase tracking-widest mb-1.5" style={{ color: "#E69138" }}>
+          📺 PNP Latino TV by Santino &amp; Lex
+        </p>
+        <h1 className="font-['Ethnocentric_Rg',_'Roboto_Mono',_monospace] font-normal text-[21px] uppercase tracking-wide mb-2 leading-tight">
           Join PNPtv!
         </h1>
-        <p className="text-[15px] leading-[22px] opacity-90">
-          Full platform access, Ru$h tokens for tips, and access to all channels.
+        <p className="text-[13px] leading-[19px]" style={{ color: "rgba(255,255,255,0.80)" }}>
+          Full platform access · Ru$h tokens · exclusive channel by Santino and Lex
         </p>
       </div>
 
       {plans.map((plan) => {
         const tier = getPlanTier(plan);
+        const isPrime = tier === "PRIME";
         const isSelected = plan.id === selectedId;
-        const isExpanded = expandedId === plan.id;
         const isRecommended = plan.id === recommendedId;
         const days = plan.duration_days || plan.duration || 30;
         const features = plan.features || [];
+        const isYearly = days >= 365 && days < 36500;
+        const monthlyEquiv = isYearly ? plan.price / 12 : null;
 
         return (
-          <div key={plan.id}>
-            <button
-              type="button"
-              onClick={() => setSelectedId(plan.id)}
-              className={[
-                "w-full text-left px-3 py-3 sm:p-4 rounded-xl border-2 transition-all duration-200 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent",
-                isSelected
-                  ? "border-pnp-accent bg-pnp-accent/10"
-                  : "border-pnp-border bg-pnp-surface hover:border-pnp-controlBorder",
-              ].join(" ")}
-              style={{ touchAction: "manipulation", WebkitTapHighlightColor: "transparent" }}
-              aria-pressed={isSelected}
-            >
-              <div className="flex items-center justify-between gap-2">
+          <div
+            key={plan.id}
+            role="button"
+            tabIndex={0}
+            aria-pressed={isSelected}
+            onClick={() => setSelectedId(plan.id)}
+            onKeyDown={(e) => e.key === "Enter" && setSelectedId(plan.id)}
+            className={[
+              "rounded-2xl border-2 overflow-hidden transition-all duration-200 cursor-pointer active:scale-[0.99]",
+              isSelected
+                ? isPrime
+                  ? "border-amber-400"
+                  : "border-pnp-accent"
+                : "border-pnp-border hover:border-pnp-controlBorder",
+            ].join(" ")}
+            style={{
+              background: isPrime
+                ? isSelected
+                  ? "linear-gradient(160deg, rgba(217,119,6,0.12) 0%, #141007 100%)"
+                  : "linear-gradient(160deg, rgba(217,119,6,0.05) 0%, #141007 100%)"
+                : isSelected
+                  ? "linear-gradient(160deg, rgba(212,0,122,0.10) 0%, #0e0e18 100%)"
+                  : "var(--pnp-surface, #1e1e1e)",
+              WebkitTapHighlightColor: "transparent",
+            }}
+          >
+            {/* PRIME: PNP Latino TV channel banner */}
+            {isPrime && (
+              <div
+                className="px-4 py-2 flex items-center gap-2"
+                style={{
+                  background: "linear-gradient(90deg, rgba(230,145,56,0.22), rgba(230,145,56,0.08))",
+                  borderBottom: "1px solid rgba(230,145,56,0.25)",
+                }}
+              >
+                <span className="text-[15px] leading-none" aria-hidden="true">📺</span>
+                <span className="text-[11px] font-bold" style={{ color: "#E69138" }}>
+                  Includes PNP Latino TV by Santino &amp; Lex
+                </span>
+              </div>
+            )}
+
+            <div className="px-4 pt-3 pb-4">
+              {/* Plan header */}
+              <div className="flex items-start justify-between gap-3">
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-semibold text-pnp-textPrimary text-[17px] leading-tight">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-white text-[17px] leading-tight">
                       {plan.display_name || plan.name}
                     </span>
-                    <span
-                      className={[
-                        "text-[9px] font-bold px-1.5 py-0.5 rounded-full border flex-shrink-0",
-                        tier === "PRIME"
-                          ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
-                          : "border-blue-400/40 bg-blue-400/10 text-blue-400",
-                      ].join(" ")}
-                    >
-                      {tier === "PRIME" ? "PNP Latino TV" : tier}
-                    </span>
                     {isRecommended && (
-                      <span className="text-[9px] font-bold uppercase tracking-wider bg-amber-400 text-black px-1.5 py-0.5 rounded-full flex-shrink-0">
+                      <span className="text-[9px] font-bold uppercase tracking-wider bg-amber-400 text-black px-2 py-0.5 rounded-full flex-shrink-0">
                         Best value
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-pnp-textSecondary mt-0.5">{durationLabel(days)}</p>
+                  <p className="text-[11px] mt-0.5" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
+                    {durationLabel(days)} access
+                  </p>
                 </div>
 
-                <div className="flex-shrink-0 text-right">
-                  <div className="text-xl font-black text-pnp-textPrimary">{fmt(plan.price)}</div>
-                  <p className="text-[10px] text-pnp-textSecondary">USD</p>
+                <div className="text-right flex-shrink-0">
+                  <div
+                    className="text-2xl font-black leading-none"
+                    style={{ color: isPrime ? "#E69138" : "#ffffff" }}
+                  >
+                    {fmt(plan.price)}
+                  </div>
+                  {monthlyEquiv ? (
+                    <p className="text-[10px] mt-0.5 font-semibold" style={{ color: "#E69138" }}>
+                      ~{fmt(monthlyEquiv)}/mo
+                    </p>
+                  ) : (
+                    <p className="text-[10px] mt-0.5" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
+                      / month
+                    </p>
+                  )}
                 </div>
               </div>
 
+              {/* Features — always visible */}
               {features.length > 0 && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setExpandedId(isExpanded ? null : plan.id);
-                  }}
-                  className="flex items-center gap-1 mt-1.5 text-xs font-semibold transition-colors focus-visible:outline-none"
-                  style={{ color: "#D4007A" }}
-                  aria-expanded={isExpanded}
-                >
-                  {isExpanded ? "Hide features" : "Show features"}
-                  {isExpanded ? (
-                    <ChevronUp className="w-3 h-3" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="w-3 h-3" aria-hidden="true" />
-                  )}
-                </button>
-              )}
-
-              {isExpanded && features.length > 0 && (
-                <ul className="mt-2 space-y-1" role="list">
+                <ul className="mt-3 space-y-1.5" role="list">
                   {features.map((f, i) => (
-                    <li key={i} className="flex items-center gap-2 text-xs text-pnp-textSecondary">
-                      <CheckCircle
-                        className="w-3 h-3 flex-shrink-0"
-                        style={{ color: "#D4007A" }}
+                    <li
+                      key={i}
+                      className="flex items-start gap-2 text-[12px]"
+                      style={{ color: "rgba(255,255,255,0.78)" }}
+                    >
+                      <span
+                        className="flex-shrink-0 mt-px font-bold"
+                        style={{ color: isPrime ? "#E69138" : "#D4007A" }}
                         aria-hidden="true"
-                      />
+                      >
+                        ✓
+                      </span>
                       {f}
                     </li>
                   ))}
                 </ul>
               )}
 
-              {isSelected && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelect(plan);
-                  }}
-                  className="w-full min-h-[44px] mt-2.5 rounded-xl font-bold text-sm text-white transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
-                  style={{ background: "#D4007A" }}
-                >
-                  Continue — {fmt(plan.price)}
-                </button>
-              )}
-            </button>
+              {/* CTA */}
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onSelect(plan); }}
+                className="w-full min-h-[46px] mt-4 rounded-xl font-bold text-[14px] text-white transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1"
+                style={{
+                  background: isPrime
+                    ? "linear-gradient(135deg, #E69138 0%, #b8711f 100%)"
+                    : "linear-gradient(135deg, #D4007A 0%, #a0005e 100%)",
+                }}
+              >
+                {isPrime
+                  ? `Get PRIME — ${fmt(plan.price)}`
+                  : `Get Basic — ${fmt(plan.price)}`}
+              </button>
+            </div>
           </div>
         );
       })}
+
+      <p className="text-[10px] text-center pb-1" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
+        No auto-renewal · Cancel anytime
+      </p>
     </div>
   );
 }
