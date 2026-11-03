@@ -265,6 +265,7 @@ const COLOMBIA_EXEMPT_PREFIXES = [
   '/api/subscription/plans', '/api/webapp/plans',
   '/api/payment/', '/api/webapp/payment/', '/api/webapp/payments/',
   '/api/webhook/', '/pnp/webhook/',
+  '/api/checkout/stripe/',
   '/api/health', '/health',
   '/api/cms/', '/api/webapp/cms/',
   // Main Stage is free-to-access for everyone, including Colombia users
@@ -24984,6 +24985,144 @@ app.post('/api/checkout/creator-sub/verify', checkoutVerifyLimiter, requireCheck
   });
   return res.json({ ok: true, pending: true, checkoutPaymentId: result.checkoutPaymentId || null });
 }));
+
+// ── Stripe Checkout Session routes ────────────────────────────────────────────
+
+const stripeCheckoutLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  message: 'Too many Stripe session requests, please try again.',
+});
+
+/**
+ * POST /api/checkout/stripe/session
+ *
+ * Creates a Stripe Checkout Session for the given plan. Returns { sessionUrl }
+ * which the frontend redirects to. On return the user lands on
+ * /checkout?stripe_ok={CHECKOUT_SESSION_ID}.
+ *
+ * Auth: Bearer JWT from the checkout Privy app (requireCheckoutPrivyAuth).
+ * Body: { planId, planName?, email? }
+ */
+app.post(
+  '/api/checkout/stripe/session',
+  stripeCheckoutLimiter,
+  requireCheckoutPrivyAuth,
+  asyncHandler(async (req, res) => {
+    const rawPlanId   = req.body?.planId;
+    const rawPlanName = req.body?.planName;
+    const rawEmail    = req.body?.email;
+
+    const planId = typeof rawPlanId === 'string' ? rawPlanId.trim() : '';
+    if (!planId) {
+      return res.status(400).json({ ok: false, error: 'plan_id_required' });
+    }
+
+    const { privyUserId, email: privyEmail, pnptvUserId } = await resolveCheckoutBuyer(req, rawEmail);
+
+    // Fetch plan to get price and name
+    const PlanModel = require('../../models/Plan');
+    let plan;
+    try { plan = await PlanModel.getById(planId); } catch {}
+    if (!plan) return res.status(404).json({ ok: false, error: 'plan_not_found' });
+    if (!plan.is_active) return res.status(410).json({ ok: false, error: 'plan_inactive' });
+
+    const { createStripeSession } = require('../../services/stripeCheckoutService');
+    const result = await createStripeSession({
+      planId,
+      planName:    rawPlanName || plan.display_name || plan.name,
+      amountUsd:   Number(plan.price),
+      pnptvUserId: pnptvUserId || undefined,
+      privyUserId: privyUserId || undefined,
+      email:       privyEmail  || undefined,
+    });
+
+    if (!result.ok) {
+      logger.warn('[checkout/stripe/session] session creation failed', { planId, error: result.error });
+      return res.status(500).json({ ok: false, error: result.error });
+    }
+
+    logger.info('[checkout/stripe/session] session created', {
+      sessionId: result.sessionId, planId, pnptvUserId,
+    });
+    return res.json({ ok: true, sessionId: result.sessionId, sessionUrl: result.sessionUrl });
+  }),
+);
+
+/**
+ * GET /api/checkout/stripe/verify
+ *
+ * Verifies a Stripe Checkout Session after the user returns from the hosted
+ * checkout page. No auth required — the session ID IS the authorization.
+ *
+ * Query: ?session_id=cs_live_xxx
+ */
+app.get(
+  '/api/checkout/stripe/verify',
+  stripeCheckoutLimiter,
+  asyncHandler(async (req, res) => {
+    const sessionId = typeof req.query.session_id === 'string' ? req.query.session_id.trim() : '';
+    if (!sessionId) {
+      return res.status(400).json({ ok: false, error: 'session_id_required' });
+    }
+
+    const { verifyAndFulfillStripeSession } = require('../../services/stripeCheckoutService');
+    const result = await verifyAndFulfillStripeSession(sessionId);
+
+    if (!result.ok) {
+      const statusMap = {
+        invalid_session_id:    400,
+        missing_plan_metadata: 400,
+        payment_not_confirmed: 402,
+        plan_not_found:        404,
+        db_error:              500,
+        grant_failed:          500,
+      };
+      return res.status(statusMap[result.error] || 500).json({ ok: false, error: result.error });
+    }
+
+    return res.json({
+      ok:               true,
+      already:          result.already          || false,
+      pending:          result.pending           || false,
+      checkoutPaymentId: result.checkoutPaymentId || null,
+      pnptvUserId:      result.pnptvUserId       || null,
+      planId:           result.planId            || null,
+    });
+  }),
+);
+
+/**
+ * POST /api/webhooks/stripe
+ *
+ * Receives checkout.session.completed events from Stripe and grants
+ * entitlements. Uses req.rawBody (Buffer) set by the global express.json
+ * verify callback for signature verification.
+ *
+ * No session auth — authenticated via Stripe-Signature HMAC.
+ */
+app.post(
+  '/api/webhooks/stripe',
+  webhookLimiter,
+  asyncHandler(async (req, res) => {
+    const signature = req.headers['stripe-signature'];
+    if (!signature) {
+      return res.status(400).json({ ok: false, error: 'missing_stripe_signature' });
+    }
+    if (!req.rawBody) {
+      logger.error('[webhook/stripe] rawBody missing — express.json verify callback not firing');
+      return res.status(500).json({ ok: false, error: 'rawBody_missing' });
+    }
+
+    const { handleStripeWebhook } = require('../../services/stripeCheckoutService');
+    const result = await handleStripeWebhook(req.rawBody, signature);
+
+    if (!result.ok && result.error === 'invalid_signature') {
+      return res.status(400).json({ ok: false, error: 'invalid_signature' });
+    }
+    return res.json({ ok: true });
+  }),
+);
 
 /**
  * GET /api/admin/checkout-payments/review

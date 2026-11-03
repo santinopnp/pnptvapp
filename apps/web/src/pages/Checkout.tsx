@@ -891,17 +891,19 @@ interface PayStepProps {
   receiverAddress: string;
   geoCountry?: string | null;
   geoRate?: number | null;
+  planId?: string | null;
   onBack: () => void;
   onSuccess: (wasAlreadyActive?: boolean, pending?: boolean) => void;
   verifyFn: (args: { privyUserId: string; email?: string; txHash?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
 }
 
-function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddress, geoCountry, geoRate, onBack, onSuccess, verifyFn }: PayStepProps) {
+function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddress, geoCountry, geoRate, planId, onBack, onSuccess, verifyFn }: PayStepProps) {
   const { user, getAccessToken } = usePrivy();
   const { depositFunds } = useDepositFunds();
   const { wallets } = useWallets();
   const { sendTransaction: privySendTransaction } = useSendTransaction();
   const [paying, setPaying] = useState(false);
+  const [stripeLoading, setStripeLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [switchingMsg, setSwitchingMsg] = useState<string | null>(null);
 
@@ -1052,6 +1054,31 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
     }
   };
 
+  const handleStripeCheckout = async () => {
+    if (!planId || stripeLoading) return;
+    setStripeLoading(true);
+    setError(null);
+    try {
+      const token = await getAccessToken();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const res = await fetch("/api/checkout/stripe/session", {
+        method: "POST",
+        credentials: "include",
+        headers,
+        body: JSON.stringify({ planId, planName: label, email: email || undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.sessionUrl) {
+        throw new Error(data.error || "Could not create payment session.");
+      }
+      window.location.href = data.sessionUrl;
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Stripe checkout unavailable, please try again.");
+      setStripeLoading(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <h2 className="text-lg font-bold text-pnp-textPrimary mb-1">Review your order</h2>
@@ -1149,10 +1176,40 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
           )}
         </button>
 
+        {planId && (
+          <>
+            <div className="flex items-center gap-3 my-1">
+              <div className="flex-1 h-px" style={{ background: "rgba(255,255,255,0.08)" }} />
+              <span className="text-[10px] text-pnp-textSecondary/50 uppercase tracking-widest">or</span>
+              <div className="flex-1 h-px" style={{ background: "rgba(255,255,255,0.08)" }} />
+            </div>
+            <button
+              type="button"
+              onClick={handleStripeCheckout}
+              disabled={paying || stripeLoading}
+              className="w-full h-12 rounded-xl font-semibold text-sm transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-white/30 border"
+              style={{ background: "rgba(255,255,255,0.05)", borderColor: "rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.75)" }}
+              aria-label={`Pay ${fmt(amountUsd)} with Stripe`}
+            >
+              {stripeLoading ? (
+                <span className="flex items-center justify-center gap-2">
+                  <div className="w-4 h-4 border-2 border-white/40 border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+                  Redirecting…
+                </span>
+              ) : (
+                <span className="flex items-center justify-center gap-2">
+                  <Zap className="w-4 h-4" aria-hidden="true" />
+                  Pay {fmt(amountUsd)} with Stripe
+                </span>
+              )}
+            </button>
+          </>
+        )}
+
         <button
           type="button"
           onClick={onBack}
-          disabled={paying}
+          disabled={paying || stripeLoading}
           className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl text-sm font-medium text-pnp-textSecondary hover:text-pnp-textPrimary transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent/50"
           aria-label="Go back"
         >
@@ -1163,7 +1220,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
 
       <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-pnp-textSecondary/50 leading-relaxed">
         <Lock className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
-        Secured by Privy
+        Secured by Privy · Stripe
       </p>
     </div>
   );
@@ -1221,6 +1278,73 @@ function SuccessStep({
         {displayCta}
       </a>
     </div>
+  );
+}
+
+// ── Stripe return screen ──────────────────────────────────────────────────────
+
+function StripeReturnScreen({ sessionId, returnUrl }: { sessionId: string; returnUrl: string }) {
+  const [status, setStatus] = useState<"loading" | "success" | "pending" | "error">("loading");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch(`/api/checkout/stripe/verify?session_id=${encodeURIComponent(sessionId)}`, {
+      credentials: "include",
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.ok) setStatus(data.pending ? "pending" : "success");
+        else { setErrorMsg(data.error || "Verification failed"); setStatus("error"); }
+      })
+      .catch(() => { setErrorMsg("Network error — please contact support."); setStatus("error"); });
+  }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (status === "loading") {
+    return (
+      <div className="flex flex-col items-center justify-center gap-4 py-12">
+        <div className="w-8 h-8 border-2 border-pnp-accent border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+        <p className="text-sm text-pnp-textSecondary">Confirming your payment…</p>
+      </div>
+    );
+  }
+
+  if (status === "error") {
+    return (
+      <div className="space-y-4">
+        <div
+          className="flex items-start gap-3 p-4 rounded-xl border"
+          style={{ background: "rgba(255,69,58,0.08)", borderColor: "rgba(255,69,58,0.25)" }}
+          role="alert"
+        >
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5 text-pnp-error" aria-hidden="true" />
+          <div>
+            <p className="text-sm font-semibold text-pnp-textPrimary mb-0.5">Payment verification failed</p>
+            <p className="text-xs text-pnp-textSecondary">{errorMsg}</p>
+          </div>
+        </div>
+        <a
+          href="/checkout"
+          className="w-full h-12 rounded-xl font-bold text-sm text-white flex items-center justify-center transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent/50"
+          style={{ background: "#D4007A" }}
+        >
+          Try again
+        </a>
+      </div>
+    );
+  }
+
+  return (
+    <SuccessStep
+      title={status === "pending" ? "Payment received!" : "You're in!"}
+      subtitle={
+        status === "pending"
+          ? "Your membership will be active shortly once the payment settles."
+          : "Your membership is now active."
+      }
+      ctaLabel="Start watching →"
+      returnUrl={returnUrl}
+      pending={status === "pending"}
+    />
   );
 }
 
@@ -1341,6 +1465,7 @@ function CheckoutInner() {
       .catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const stripeSessionId = params.get("stripe_ok");
   const initialPlanId = params.get("plan");
   const rawReturn = params.get("return") || "";
   const returnUrl = rawReturn.startsWith("/") && !rawReturn.startsWith("//") ? rawReturn : "/";
@@ -1616,6 +1741,28 @@ function CheckoutInner() {
     </header>
   );
 
+  // Returning from Stripe hosted checkout — bypass normal flow
+  if (stripeSessionId) {
+    return (
+      <div className="min-h-dvh w-full flex flex-col bg-pnp-background">
+        <header className="flex items-center h-[60px] px-2 border-b border-pnp-border flex-shrink-0 bg-pnp-background">
+          <div className="w-[44px]" />
+          <div className="flex-1 flex justify-center">
+            <a href="/" aria-label="PNPtv! home" className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent rounded-lg">
+              <img src="/logo-lockup.webp" alt="PNPtv!" className="h-8 w-auto" />
+            </a>
+          </div>
+          <div className="w-[44px]" />
+        </header>
+        <main className="flex-1 flex flex-col items-center justify-start px-4 py-8 overflow-y-auto">
+          <div className="w-full max-w-sm">
+            <StripeReturnScreen sessionId={stripeSessionId} returnUrl={returnUrl} />
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   // Call type: no intent found
   if (checkoutType === "call" && callIntentError) {
     return (
@@ -1760,6 +1907,7 @@ function CheckoutInner() {
               receiverAddress={configReady ? receiverAddress : ""}
               geoCountry={geoCountry}
               geoRate={geoRate}
+              planId={selectedPlan?.id ?? null}
               onBack={() => {
                 if (checkoutType === "call") setStep("account");
                 else setStep("account");

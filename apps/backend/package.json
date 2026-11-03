@@ -74,6 +74,7 @@
     "sharp": "^0.35.5",
     "socket.io": "^4.8.4",
     "socket.io-parser": "4.2.7",
+    "stripe": "^23.1.0",
     "swagger-ui-express": "^5.0.0",
     "telegraf": "^4.16.3",
     "uuid": "^14.0.1",
