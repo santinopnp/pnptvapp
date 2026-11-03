@@ -3233,6 +3233,11 @@ export function WalletHomeSheet({ onClose }: { onClose: () => void }) {
                          className="block text-center py-2 rounded-lg text-xs font-bold text-white bg-pink-600 hover:bg-pink-500 transition">
                         💸 {_isEs ? "Dar Propinas" : "Send Tips"}
                       </a>
+                      <a href="/card" onClick={onClose}
+                         className="col-span-2 block text-center py-2 rounded-lg text-xs font-bold text-white transition"
+                         style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.12)" }}>
+                        💳 {_isEs ? "Mi tarjeta de débito" : "My debit card"}
+                      </a>
                     </div>
                   </div>
                 );
