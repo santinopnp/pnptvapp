@@ -834,9 +834,20 @@ export function BookCallModal({
                         {badge}
                       </span>
                     )}
-                    <span className="text-base font-bold" style={{ color: isSelected ? "#D4007A" : "#EBEBF5" }}>
-                      {label}
-                    </span>
+                    {pkg.title ? (
+                      <>
+                        <span className="text-sm font-bold leading-tight text-center line-clamp-2" style={{ color: isSelected ? "#D4007A" : "#EBEBF5" }}>
+                          {pkg.title}
+                        </span>
+                        <span className="text-[10px] opacity-60" style={{ color: isSelected ? "#D4007A" : "#8E8E93" }}>
+                          {label}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-base font-bold" style={{ color: isSelected ? "#D4007A" : "#EBEBF5" }}>
+                        {label}
+                      </span>
+                    )}
                     <span className="text-xl font-extrabold" style={{ color: isSelected ? "#E69138" : "#EBEBF5" }}>
                       ${parseFloat(price).toFixed(0)}<span className="text-[9px] font-normal opacity-50 ml-0.5">+fees</span>
                     </span>
@@ -1327,7 +1338,7 @@ export function BookCallModal({
               const intent = {
                 creatorId: creator.id,
                 packageId: activePackage.id,
-                packageLabel: `${activePackage.duration_minutes ?? duration} min call`,
+                packageLabel: activePackage.title || `${activePackage.duration_minutes ?? duration} min call`,
                 priceUsd: effectivePriceUsd,
                 creatorName: creator.username,
                 creatorHandle: creator.username,

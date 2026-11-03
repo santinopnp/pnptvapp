@@ -1111,14 +1111,20 @@ export default function CreatorProfilePage() {
   })();
   const subscribeLabel = `Subscribe · ${formatPrice(creator.creator_price_usd)}/mo${videoSummary}`;
 
-  // Unauthenticated visitors: show name-only teaser, no bio/photos/posts
+  // Unauthenticated visitors: show profile card (pic + bio) as teaser, gate full content behind join
   if (!isAuthenticated) {
     const returnTo = encodeURIComponent(`/c/${creator.username || username}`);
+    const truncatedBio = creator.bio
+      ? (creator.bio.length > 180 ? creator.bio.slice(0, 180).trimEnd() + "…" : creator.bio)
+      : null;
     return (
       <div className="min-h-screen flex flex-col" style={{ background: "#121212", color: "#fff" }}>
         <Helmet>
           <title>{displayName} · PNPtv!</title>
-          <meta name="description" content={`Join PNPtv! to see ${displayName}'s full profile.`} />
+          <meta name="description" content={creator.bio || `${displayName} on PNPtv!`} />
+          {creator.photo_url && <meta property="og:image" content={creator.photo_url} />}
+          <meta property="og:title" content={`${displayName} · PNPtv!`} />
+          {creator.bio && <meta property="og:description" content={creator.bio.slice(0, 200)} />}
         </Helmet>
         <div className="p-4">
           <button
@@ -1130,22 +1136,36 @@ export default function CreatorProfilePage() {
             <ChevronLeft size={20} />
           </button>
         </div>
-        <div className="flex-1 flex flex-col items-center justify-center px-6 pb-16 text-center gap-4">
-          <div
-            className="w-24 h-24 rounded-full flex items-center justify-center mb-2"
-            style={{ background: "rgba(212,0,122,0.12)", border: "2px solid rgba(212,0,122,0.3)" }}
-          >
-            <Lock size={34} style={{ color: "rgba(212,0,122,0.8)" }} />
+        <div className="flex-1 flex flex-col items-center px-6 pb-16 text-center gap-4" style={{ paddingTop: "2rem" }}>
+          <UserAvatar
+            userId={creator.id}
+            photoUrl={creator.photo_url}
+            displayName={displayName}
+            size="xl"
+            className="ring-2 ring-pnp-accent/40"
+          />
+          <div>
+            <h1 className="text-2xl font-bold text-white">{displayName}</h1>
+            {creator.username && (
+              <p className="text-sm mt-0.5" style={{ color: "rgba(255,255,255,0.4)" }}>@{creator.username}</p>
+            )}
           </div>
-          <h1 className="text-2xl font-bold text-white">{displayName}</h1>
-          <p className="text-sm max-w-xs" style={{ color: "rgba(255,255,255,0.45)", lineHeight: 1.6 }}>
+          {truncatedBio && (
+            <p className="text-sm max-w-xs leading-relaxed" style={{ color: "rgba(255,255,255,0.65)" }}>
+              {truncatedBio}
+            </p>
+          )}
+          <div
+            className="w-full max-w-xs rounded-2xl px-4 py-3 text-sm"
+            style={{ background: "rgba(212,0,122,0.08)", border: "1px solid rgba(212,0,122,0.2)", color: "rgba(255,255,255,0.55)" }}
+          >
             {t.lang === "es"
-              ? "Este perfil es para miembros. Únete gratis para ver el contenido completo, publicaciones y más."
-              : "This profile is members-only. Join free to see the full content, posts, and more."}
-          </p>
+              ? "Únete gratis para ver el perfil completo, publicaciones y más."
+              : "Join free to see the full profile, posts, and more."}
+          </div>
           <button
             onClick={() => navigate(`/login?returnTo=${returnTo}`)}
-            className="mt-2 w-full max-w-xs py-3 rounded-xl font-bold text-white text-sm transition-opacity hover:opacity-90"
+            className="w-full max-w-xs py-3 rounded-xl font-bold text-white text-sm transition-opacity hover:opacity-90"
             style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}
           >
             {t.lang === "es" ? "Unirse a PNPtv! — gratis" : "Join PNPtv! — free"}

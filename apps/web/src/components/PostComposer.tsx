@@ -840,17 +840,18 @@ export function PostComposer({
           });
         } else {
           // Image(s) or regular video — use multi-media endpoint with tus URLs
+          const mediaType = orderedIds.some((id) => { const f = uploadItems[id]?.file; return f && isVideoType(f); }) ? "video" : "image";
           const body: Record<string, unknown> = {
             content: trimmed,
-            mediaUrls,
-            mediaAltTexts,
-            isExclusive,
-            replyControl,
-            ...(coverUrl ? { coverUrl } : {}),
-            ...(selectedChannelId !== null ? { channelId: selectedChannelId } : {}),
-            ...(hangoutGroupId ? { hangoutGroupId } : {}),
+            media_urls: mediaUrls,
+            media_type: mediaType,
+            media_alt_texts: mediaAltTexts,
+            is_exclusive: isExclusive,
+            reply_control: replyControl,
+            ...(selectedChannelId !== null ? { channel_id: selectedChannelId } : {}),
+            ...(hangoutGroupId ? { hangout_group_id: hangoutGroupId } : {}),
             ...(category ? { category } : {}),
-            ...(taggedPerformers.length ? { taggedPerformerIds: taggedPerformers.map((p) => p.id) } : {}),
+            ...(taggedPerformers.length ? { tagged_user_ids: taggedPerformers.map((p) => p.id) } : {}),
           };
           const res = await fetch(`${API_BASE}/api/webapp/social/posts/with-tus-media`, {
             method: "POST",

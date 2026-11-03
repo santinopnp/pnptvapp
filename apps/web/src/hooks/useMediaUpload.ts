@@ -128,8 +128,11 @@ export function useMediaUpload(): UseMediaUploadReturn {
           const pct = Math.round((bytesUploaded / bytesTotal) * 100);
           updateItem(id, { progress: pct });
         },
-        onSuccess() {
-          const url = upload.url ?? "";
+        onSuccess({ lastResponse }: { lastResponse?: { getHeader?: (name: string) => string | null } } = {}) {
+          // @tus/server v2 returns the final public path in Upload-Location on the
+          // last PATCH response. upload.url is the creation URL (/api/.../tus/{id})
+          // which the backend rejects — read the actual file URL from the header.
+          const url = lastResponse?.getHeader?.("Upload-Location") ?? upload.url ?? "";
           updateItem(id, { status: "done", progress: 100, url });
           delete uploadsRef.current[id];
           finishBgTask();
