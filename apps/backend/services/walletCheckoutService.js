@@ -1599,6 +1599,32 @@ async function _fulfillEntitlement(client, { userId, entitlementSpec, surface, p
     }
   }
 
+  // Collaborative channel revenue split — for channels with a channel_revenue_splits
+  // config, distribute earnings to contributors instead of a single creator.
+  if (surface === 'channel' && scope_id && Number(amountUsd) > 0) {
+    try {
+      const { EARNINGS_HOLD_HOURS } = require('../config/monetizationConfig');
+      const collabSvc = require('./collaborativeChannelService');
+      const splitCfg = await collabSvc.getChannelSplitConfig(Number(scope_id));
+      if (splitCfg) {
+        const sourcePaymentId = `checkout_intent:${intentId}`;
+        await collabSvc.recordCollaborativeEarnings({
+          channelId: Number(scope_id),
+          grossAmount: Number(amountUsd),
+          sourcePaymentId,
+          holdHours: Number(EARNINGS_HOLD_HOURS),
+        });
+        logger.info('[walletCheckout] collaborative channel earnings recorded', {
+          channelId: scope_id, intentId, amountUsd,
+        });
+      }
+    } catch (e) {
+      logger.warn('[walletCheckout] collaborative channel earnings failed', {
+        scope_id, intentId, amountUsd, err: e.message,
+      });
+    }
+  }
+
   return { entitlementId: Number(rows[0].id), rushCredited: 0, giftedCredited: 0 };
 }
 

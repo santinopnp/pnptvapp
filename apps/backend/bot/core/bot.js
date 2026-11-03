@@ -105,6 +105,7 @@ const { registerGroupAdminPanelHandlers } = safeRequire('../handlers/group/group
 const { registerJoinRequestGate } = safeRequire('../handlers/group/joinRequestGate', { registerJoinRequestGate: _noop });
 const { registerLeaderboardHandlers } = safeRequire('../handlers/group/leaderboard', { registerLeaderboardHandlers: _noop });
 const { buildOnboardingPrompt } = safeRequire('../handlers/user/menu', { buildOnboardingPrompt: _noop });
+const { registerCollabChannelHandler } = safeRequire('../handlers/channel/collabChannelHandler', { registerCollabChannelHandler: _noop });
 
 // ─── Services (non-critical — wrapped in safeRequire) ───────────────────────
 const supportRoutingService = safeRequire('../../services/supportRoutingService', _noopObj);
@@ -2045,6 +2046,8 @@ const startBot = async () => {
       ['onboardingHandlers', () => require('../handlers/user/onboarding')(bot)],
       // Parche invite accept/decline inline keyboard callbacks
       ['parcheCallbacks', () => require('../../services/parcheNotificationService').registerParcheCallbacks(bot)],
+      // Exposed Spun Pigs collaborative channel — YES-reply consent handler
+      ['collabChannelHandler', () => registerCollabChannelHandler(bot)],
     ];
     let hLoaded = 0;
     for (const [name, register] of handlerList) {
