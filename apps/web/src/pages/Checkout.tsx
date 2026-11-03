@@ -24,7 +24,7 @@ import {
   RefreshCw,
   Zap,
 } from "lucide-react";
-import { shouldSkipToMeld, markStripeRateLimited, markMeldFailed, isMeldFailed } from "@/lib/browserEnv";
+import { shouldSkipToMeld, markStripeRateLimited, isStripeRateLimited, markMeldFailed, isMeldFailed } from "@/lib/browserEnv";
 import { grossUpForOnramp } from "@/components/payments/PayInWalletChips";
 import { CryptoInfoModal } from "@/components/payments/CryptoInfoModal";
 
@@ -931,16 +931,20 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
     try {
       let result;
 
-      if (shouldSkipToMeld()) {
-        // Popup-blocked environment — go straight to Meld.
-        result = await tryPay("meld");
+      if (shouldSkipToMeld() || isStripeRateLimited()) {
+        // Popup-blocked env or Stripe rate-limited (4h TTL) — skip to Meld.
+        if (isMeldFailed()) {
+          result = await tryPay("moonpay");
+        } else {
+          result = await tryPay("meld");
+        }
       } else {
-        // Tier 1: Stripe Link
+        // Tier 1: Stripe Link (default)
         try {
           result = await tryPay("stripe");
         } catch (stripeErr) {
           if (isUserCancel(stripeErr)) throw stripeErr;
-          // Rate-limit or any Stripe failure → persist flag, cascade to Meld.
+          // Rate-limit or any Stripe failure → persist 4h flag, cascade to Meld.
           const msg = (stripeErr instanceof Error ? stripeErr.message : String(stripeErr)).toLowerCase();
           if (msg.includes("rate") || msg.includes("too many")) markStripeRateLimited();
           setSwitchingMsg("Switching payment method…");
