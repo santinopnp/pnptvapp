@@ -274,12 +274,7 @@ async function initializeQueues() {
     jobId: 'cron-rush-ledger-sweep',
   });
 
-  // Lifetime100 abandoned-cart rescue — 7/22/37/52 of each hour
-  await cronQueue.add('lifetime100-rescue', {}, {
-    repeat: { pattern: '7,22,37,52 * * * *', tz: 'UTC' },
-    attempts: 2, removeOnFail: false,
-    jobId: 'cron-lifetime100-rescue',
-  });
+  // lifetime100-rescue retired 2026-10-20 (NowPayments removed)
 
   // Ads-endpoint health check — every hour at :50 (posts to #ops-ads-monitor only on failure)
   await cronQueue.add('ads-health-check', {}, {

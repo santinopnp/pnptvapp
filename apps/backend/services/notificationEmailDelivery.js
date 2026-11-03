@@ -288,7 +288,7 @@ async function sendNotificationViaEmail(userId, { type, message, entityType = nu
     const emailService = require('./emailService');
     await emailService.send({
       to: email,
-      from: 'PNPtv! <support@pnptv.app>',
+      from: process.env.PNPTV_FROM_EMAIL || 'PNPtv! <noreply@pnptv.app>',
       subject,
       html,
       text,

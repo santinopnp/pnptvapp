@@ -485,15 +485,8 @@ async function cronProcessor(job) {
     }
 
     case 'lifetime100-rescue': {
-      try {
-        const path = require('path');
-        const { runOnce } = require(path.join(__dirname, '../../scripts/rescue-lifetime100-2026-06-26'));
-        const result = await runOnce({ maxBatch: 50, verbose: false });
-        if (!result.ok) logger.warn('Lifetime100 rescue failed', { error: result.error });
-        else if (result.cohortSize > 0) logger.info('Lifetime100 rescue complete', result.stats);
-      } catch (err) {
-        logger.error('Lifetime100 rescue cron error', { error: err.message });
-      }
+      // NowPayments retired 2026-10-20 — no-op so queued jobs drain cleanly
+      logger.info('[BullMQ] lifetime100-rescue: NowPayments retired — no-op');
       return;
     }
 

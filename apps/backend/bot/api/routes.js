@@ -10100,15 +10100,10 @@ app.post('/api/webapp/social/posts/with-tus-media',
         return res.status(400).json({ error: `Media file not found: ${u}` });
       }
       // Filename format: tus-<userId>-<ts>-<rand>.<ext>
-      const basename = pathMod2.basename(u); // e.g. tus-abc-123-def.jpg
-      const parts = basename.split('-');
-      // parts[0]=tus, parts[1]=userId (may contain hyphens — UUIDs have 5 segments)
-      // Reconstruct userId: everything between first '-' and the timestamp segment
-      // UUID format: 8-4-4-4-12 = 5 hyphen-separated groups
-      // filename: tus-<g1>-<g2>-<g3>-<g4>-<g5>-<ts>-<rand>.<ext>
-      // So parts[1..5] = UUID groups, parts[6]=ts, parts[7]=rand+ext
-      const fileUserId = parts.slice(1, 6).join('-');
-      if (fileUserId !== String(user.id)) {
+      // userId can be numeric (Telegram) or UUID (5 hyphen-separated groups).
+      // Use prefix check to avoid splitting ambiguity.
+      const basename = pathMod2.basename(u);
+      if (!basename.startsWith(`tus-${String(user.id)}-`)) {
         return res.status(403).json({ error: `Media file does not belong to you: ${u}` });
       }
     }
