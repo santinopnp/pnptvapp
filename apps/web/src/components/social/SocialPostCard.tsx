@@ -53,7 +53,6 @@ import { MediaLightbox } from "@/components/hangouts/MediaLightbox";
 import { SocialMediaLightbox } from "@/components/social/MediaLightbox";
 // NP inline checkout retired 2026-08-09; PRIME CTAs deep-link to /subscribe.
 import { CryptoOnboardingWizard } from "@/components/payments/CryptoOnboardingWizard";
-import CreatorSubscribeWizard from "@/components/creators/CreatorSubscribeWizard";
 import { BookCallModal } from "@/components/creators/BookCallModal";
 import {
   getReplies,
@@ -278,6 +277,7 @@ function resolveChannelPromoCta(
   isPrime: boolean,
   lang: string,
   isLocked: boolean = false,
+  postAuthorId?: string,
 ): { label: string; href: string; canPlayInline: boolean; videoUrl: string | null } | null {
   if (!metadata || (metadata as { kind?: string }).kind !== "channel_promo") return null;
   const m = metadata as {
@@ -322,13 +322,13 @@ function resolveChannelPromoCta(
     case "subscription": {
       // Subscription channels: the media URL is public (CDN, no auth required).
       // Always allow inline play so subscribers see their content immediately.
-      // Non-subscribers who try to open the channel page will hit the proper paywall.
+      // Non-subscribers are sent to the Privy checkout for seamless card payment.
       const creator = m.creator_username || m.channel_name || "creator";
       return {
         label: isEs
           ? `Suscríbete a @${creator} →`
           : `Subscribe to @${creator} →`,
-        href: `/profile/${creator}?action=subscribe`,
+        href: `/checkout?type=creator_sub&creatorId=${encodeURIComponent(postAuthorId || "")}&handle=${encodeURIComponent(creator)}&price=${m.price_usd ?? 0}`,
         canPlayInline: !!videoUrl,
         videoUrl,
       };
@@ -506,6 +506,7 @@ export default function SocialPostCard({
     !!isPrime,
     lang,
     !!(post.content_locked || post.exclusive_status === "locked"),
+    String(post.author_id),
   );
   // For own posts/replies, always use the live auth-context photo so avatar
   // updates cascade instantly without a full feed refetch.
@@ -639,10 +640,6 @@ export default function SocialPostCard({
     skipGuideAndStart: () => {},
   };
 
-  // Creator-subscription CTAs reveal the canonical CreatorSubscribeWizard
-  // inline — same widget the creator-profile "Subscribe" button opens. This
-  // keeps the UX identical across every creator-sub entry point.
-  const [showCreatorSubWizard, setShowCreatorSubWizard] = useState(false);
   // PRIME plan picker — expands the collapsed banner into an inline plan grid,
   // then a coin grid when a specific plan is selected.
   const [showPrimePlanPicker, setShowPrimePlanPicker] = useState(false);
@@ -1457,25 +1454,6 @@ export default function SocialPostCard({
                 );
               }
 
-              // Creator-sub wizard reveal: mirrors CreatorProfilePage subscribe pill.
-              // Applies to both regular creator_sub exclusive posts AND channel-gated creator_sub.
-              if (!unlockPrime && showCreatorSubWizard) {
-                return (
-                  <div className="mt-2" onClick={(e) => e.stopPropagation()}>
-                    <CreatorSubscribeWizard
-                      creatorId={String(post.author_id)}
-                      creatorName={post.author_first_name || post.author_username}
-                      username={post.author_username}
-                      priceUsd={price}
-                      lang={lang === "es" ? "es" : "en"}
-                      compact
-                      onSuccess={() => { setShowCreatorSubWizard(false); window.location.reload(); }}
-                      onClose={() => setShowCreatorSubWizard(false)}
-                      storageKey={`pnp_creator_sub_${post.author_id}`}
-                    />
-                  </div>
-                );
-              }
               return (
                 <div
                   className="mt-2 rounded-xl overflow-hidden relative"
@@ -1508,7 +1486,7 @@ export default function SocialPostCard({
                         if (unlockPrime) {
                           inlineCheckout.start({ planId: post.plan_slug || "monthly-pass", isSubscription: false, storageKey: "pnp_pending_prime_paywall" });
                         } else {
-                          setShowCreatorSubWizard(true);
+                          window.location.href = `/checkout?type=creator_sub&creatorId=${encodeURIComponent(String(post.author_id))}&handle=${encodeURIComponent(post.author_username || "")}&price=${price}`;
                         }
                       }}
                       disabled={unlockPrime && inlineCheckout.launching}
@@ -2169,51 +2147,39 @@ export default function SocialPostCard({
               {/* Creator subscribe upsell micro-banner: shown on every free post from active creators */}
               {showCreatorSubscribeUpsell && !creatorUpsellDismissed && (
                 <div className="mt-2" onClick={(e) => e.stopPropagation()}>
-                  {showCreatorSubWizard ? (
-                    <CreatorSubscribeWizard
-                      creatorId={String(post.author_id)}
-                      creatorName={post.author_first_name || post.author_username}
-                      username={post.author_username}
-                      priceUsd={Number(post.author_creator_price || 15)}
-                      lang={lang === "es" ? "es" : "en"}
-                      compact
-                      onSuccess={() => { setShowCreatorSubWizard(false); window.location.reload(); }}
-                      onClose={() => setShowCreatorSubWizard(false)}
-                      storageKey={`pnp_creator_sub_${post.author_id}`}
-                    />
-                  ) : (
-                    <div
-                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-[11px] font-medium border border-amber-500/30 transition-all"
-                      style={{ background: "rgba(230, 145, 56, 0.12)", backdropFilter: "blur(4px)" }}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                        <span className="text-xs">⭐</span>
-                        <span className="text-amber-200 truncate">
-                          {lang === "es"
-                            ? `Suscríbete a mi contenido exclusivo y hangout $${post.author_creator_price || 15}/mes`
-                            : `Subscribe to my exclusive content & hangout $${post.author_creator_price || 15}/mo`}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 flex-shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setShowCreatorSubWizard(true)}
-                          className="px-2.5 py-0.5 rounded text-[10px] font-bold text-white shadow-sm transition-transform active:scale-95"
-                          style={{ background: "var(--pnp-gradient-brand)" }}
-                        >
-                          {lang === "es" ? `Suscribirme $${post.author_creator_price || 15}` : `Subscribe $${post.author_creator_price || 15}`}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={dismissCreatorUpsell}
-                          aria-label="Dismiss"
-                          className="text-white/50 hover:text-white text-xs px-1"
-                        >
-                          ×
-                        </button>
-                      </div>
+                  <div
+                    className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-[11px] font-medium border border-amber-500/30 transition-all"
+                    style={{ background: "rgba(230, 145, 56, 0.12)", backdropFilter: "blur(4px)" }}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                      <span className="text-xs">⭐</span>
+                      <span className="text-amber-200 truncate">
+                        {lang === "es"
+                          ? `Suscríbete a mi contenido exclusivo y hangout $${post.author_creator_price || 15}/mes`
+                          : `Subscribe to my exclusive content & hangout $${post.author_creator_price || 15}/mo`}
+                      </span>
                     </div>
-                  )}
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.location.href = `/checkout?type=creator_sub&creatorId=${encodeURIComponent(String(post.author_id))}&handle=${encodeURIComponent(post.author_username || "")}&price=${post.author_creator_price || 15}`;
+                        }}
+                        className="px-2.5 py-0.5 rounded text-[10px] font-bold text-white shadow-sm transition-transform active:scale-95"
+                        style={{ background: "var(--pnp-gradient-brand)" }}
+                      >
+                        {lang === "es" ? `Suscribirme $${post.author_creator_price || 15}` : `Subscribe $${post.author_creator_price || 15}`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={dismissCreatorUpsell}
+                        aria-label="Dismiss"
+                        className="text-white/50 hover:text-white text-xs px-1"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
 

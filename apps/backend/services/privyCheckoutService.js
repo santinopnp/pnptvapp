@@ -53,6 +53,7 @@ const ONRAMP_IDEMPOTENCY_WINDOW_MINUTES = 5;
 
 // ── Lazy singletons ───────────────────────────────────────────────────────────
 let _checkoutPrivyClient = null;
+let _checkoutSandboxPrivyClient = null;
 let _treasuryPrivyClient = null;
 
 /**
@@ -73,6 +74,24 @@ function getCheckoutClient() {
   const { PrivyClient } = require('@privy-io/server-auth');
   _checkoutPrivyClient = new PrivyClient(appId, appSecret);
   return _checkoutPrivyClient;
+}
+
+/**
+ * Return the PrivyClient scoped to the SANDBOX checkout Privy app (cmw0xudj800450gl3i8rywjkm).
+ * Used for JWT verification of tokens issued on checkout.codigosdemujeres.com.
+ *
+ * @returns {import('@privy-io/server-auth').PrivyClient | null}
+ */
+function getCheckoutSandboxClient() {
+  if (_checkoutSandboxPrivyClient) return _checkoutSandboxPrivyClient;
+
+  const appId = process.env.PRIVY_CHECKOUT_SANDBOX_APP_ID;
+  const appSecret = process.env.PRIVY_CHECKOUT_SANDBOX_APP_SECRET;
+  if (!appId || !appSecret) return null;
+
+  const { PrivyClient } = require('@privy-io/server-auth');
+  _checkoutSandboxPrivyClient = new PrivyClient(appId, appSecret);
+  return _checkoutSandboxPrivyClient;
 }
 
 /**
@@ -701,6 +720,88 @@ async function _fulfillTokens(row) {
   return { tokensCredited: pkg.tokens, newBalance: credit?.balance_after ?? null };
 }
 
+async function _fulfillCreatorSub(row) {
+  const creatorId = row.metadata?.creatorId;
+  if (!creatorId) throw new Error('_fulfillCreatorSub: missing creatorId in metadata');
+
+  const durationDays = 30;
+  const pool = getPool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const { rows } = await client.query(
+      `INSERT INTO user_entitlements
+         (user_id, add_on_id, creator_id, is_lifetime, expires_at,
+          source_plan_id, source_payment_id, auto_renew, grant_source)
+       VALUES (
+         $1, 'creator-subscription', $2, false,
+         NOW() + ($3::int * INTERVAL '1 day'),
+         $4, $5, false, 'wallet_checkout:privy_checkout'
+       )
+       ON CONFLICT (user_id, add_on_id, creator_id) DO UPDATE
+         SET expires_at        = GREATEST(user_entitlements.expires_at, NOW()) + ($3::int * INTERVAL '1 day'),
+             is_lifetime       = false,
+             auto_renew        = false,
+             source_payment_id = EXCLUDED.source_payment_id,
+             grant_source      = EXCLUDED.grant_source,
+             is_consumed       = false,
+             granted_at        = NOW(),
+             updated_at        = NOW()
+       RETURNING id`,
+      [
+        String(row.pnptv_user_id),
+        String(creatorId),
+        durationDays,
+        `creator_sub:${creatorId}`,
+        `checkout_payment:${row.id}`,
+      ]
+    );
+
+    await client.query('COMMIT');
+
+    setImmediate(async () => {
+      try {
+        const {
+          CREATOR_REVENUE_RATE, EARNINGS_HOLD_HOURS,
+        } = require('../config/monetizationConfig');
+        const gross = Number(row.amount_usd);
+        const amountCreator = Math.round(gross * CREATOR_REVENUE_RATE * 100) / 100;
+        const amountPlatform = Math.round((gross - amountCreator) * 100) / 100;
+        const sourcePaymentId = `checkout_payment:${row.id}`;
+        const earningsPool = await getPool().connect();
+        try {
+          await earningsPool.query(
+            `INSERT INTO creator_earnings
+               (creator_id, amount_gross, amount_creator, amount_platform, status,
+                available_at, source_payment_id, period_month)
+             VALUES ($1, $2, $3, $4, 'holding', NOW() + ($5 || ' hours')::interval, $6,
+                     date_trunc('month', CURRENT_DATE))
+             ON CONFLICT (source_payment_id, creator_id) WHERE source_payment_id IS NOT NULL
+               DO NOTHING`,
+            [String(creatorId), gross, amountCreator, amountPlatform,
+             String(EARNINGS_HOLD_HOURS), sourcePaymentId]
+          );
+        } finally {
+          earningsPool.release();
+        }
+      } catch (err) {
+        logger.warn('[privyCheckout] creator_earnings insert failed for creator_sub', {
+          creatorId, checkoutPaymentId: row.id, err: err.message,
+        });
+      }
+    });
+
+    await _invalidateUserCache(row.pnptv_user_id);
+    return { entitlementId: rows[0]?.id ? Number(rows[0].id) : null, wasAlreadyActive: false };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 async function _fulfillCall(row) {
   const { fulfillMeldCallBooking } = require('./walletCheckoutService');
   const m = row.metadata || {};
@@ -747,6 +848,7 @@ async function fulfillCheckoutPayment(checkoutPaymentId, { sendReceipt = true } 
     const kind = row.kind || 'plan';
     if (kind === 'tokens') result = await _fulfillTokens(row);
     else if (kind === 'call') result = await _fulfillCall(row);
+    else if (kind === 'creator_sub') result = await _fulfillCreatorSub(row);
     else result = await _fulfillPlan(row, { sendReceipt });
 
     if (kind !== 'plan') {
@@ -1383,6 +1485,7 @@ async function getCheckoutUserEmail(privyUserId) {
 
 module.exports = {
   getCheckoutClient,
+  getCheckoutSandboxClient,
   getCheckoutUserEmail,
   verifyCheckoutPayment,
   createPendingCheckoutPayment,

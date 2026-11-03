@@ -38,7 +38,6 @@ import { SharePostModal } from "@/components/SharePostModal";
 // into /subscribe (which uses the wallet). Local shim below preserves the
 // JSX call sites without pulling in the NP hook.
 import { CryptoOnboardingWizard } from "@/components/payments/CryptoOnboardingWizard";
-import CreatorSubscribeWizard from "@/components/creators/CreatorSubscribeWizard";
 import { BookCallModal } from "@/components/creators/BookCallModal";
 // NearbyBadge removed — PostCard shows city name inline instead
 import { MentionText } from "@/components/MentionText";
@@ -398,10 +397,6 @@ export default function PostCard({
     confirmGuideAndStart: () => {},
     skipGuideAndStart: () => {},
   };
-  // Creator-sub CTAs reveal the canonical CreatorSubscribeWizard inline —
-  // same widget the creator-profile "Subscribe" pill opens.
-  const [showCreatorSubWizard, setShowCreatorSubWizard] = useState(false);
-  const [showChannelPromoSubWizard, setShowChannelPromoSubWizard] = useState(false);
 
   const [translatedContent, setTranslatedContent] = useState<string | null>(
     null
@@ -746,15 +741,13 @@ export default function PostCard({
     (post.exclusive_status === "locked" || post.exclusive_status === undefined);
 
   // Paywall action: PRIME co-founders (Santino/Lex) unlock via PRIME popup;
-  // regular creators reveal the canonical CreatorSubscribeWizard inline —
-  // same widget the creator-profile "Subscribe" pill opens.
   const paywallAction = useCallback(() => {
     if (post.unlock_target === "prime") {
       inlineCheckout.start({ planId: post.plan_slug || "monthly-pass", isSubscription: false, storageKey: "pnp_pending_prime_paywall" });
     } else {
-      setShowCreatorSubWizard(true);
+      window.location.href = `/checkout?type=creator_sub&creatorId=${encodeURIComponent(String(post.author_id))}&handle=${encodeURIComponent(post.author_username || "")}&price=${creatorPriceUsd || 15}`;
     }
-  }, [inlineCheckout, post.unlock_target, post.plan_slug]);
+  }, [inlineCheckout, post.unlock_target, post.plan_slug, post.author_id, post.author_username, creatorPriceUsd]);
 
   // Hype rendered as an attribution chip on the ORIGINAL post (post_hypes,
   // migration 347). No wrapper posts to translate authorship for any more.
@@ -768,29 +761,11 @@ export default function PostCard({
     >
       {/* ── Exclusive lock overlay (non-owner, non-subscriber) ── */}
       {isExclusiveLocked && (
-        showCreatorSubWizard && post.unlock_target !== "prime" ? (
-          <div
-            className="absolute inset-0 z-10 rounded-xl overflow-hidden p-3"
-            style={{ background: "rgba(0,0,0,0.75)", borderRadius: "inherit", minHeight: 220 }}
-          >
-            <CreatorSubscribeWizard
-              creatorId={String(post.author_id)}
-              creatorName={post.author_first_name || post.author_username}
-              username={post.author_username}
-              priceUsd={Number(creatorPriceUsd || 15)}
-              lang={((user?.language as "en" | "es") || "en")}
-              compact
-              onSuccess={() => { setShowCreatorSubWizard(false); window.location.reload(); }}
-              onClose={() => setShowCreatorSubWizard(false)}
-              storageKey={`pnp_creator_sub_${post.author_id}`}
-            />
-          </div>
-        ) : (
-          <div
-            className="absolute inset-0 z-10 rounded-xl overflow-hidden flex flex-col items-center justify-center gap-2 px-6 text-center"
-            style={{ background: "rgba(0,0,0,0.55)", borderRadius: "inherit", minHeight: 220 }}
-            aria-label="Exclusive content locked"
-          >
+        <div
+          className="absolute inset-0 z-10 rounded-xl overflow-hidden flex flex-col items-center justify-center gap-2 px-6 text-center"
+          style={{ background: "rgba(0,0,0,0.55)", borderRadius: "inherit", minHeight: 220 }}
+          aria-label="Exclusive content locked"
+        >
             {post.is_video_exclusive && post.preview_gif_url && (
               <video
                 src={post.preview_gif_url}
@@ -835,8 +810,7 @@ export default function PostCard({
             >
               First time paying with crypto? See the 2-min guide →
             </a>
-          </div>
-        )
+        </div>
       )}
 
       {/* 🔁 X-style reposted-by banner. Card's primary author IS the reposter. */}
@@ -1461,12 +1435,8 @@ export default function PostCard({
               } else if (ctaAction === "prime-subscribe") {
                 setShowPrimePlanPicker(true);
               } else {
-                // creator-subscribe: inline wizard (works in feed AND profile)
-                if (onSubscribeCta) {
-                  onSubscribeCta();
-                } else {
-                  setShowChannelPromoSubWizard(true);
-                }
+                // creator-subscribe: send to Privy checkout (no wallet required)
+                window.location.href = `/checkout?type=creator_sub&creatorId=${encodeURIComponent(String(creatorIdMeta))}&handle=${encodeURIComponent(creatorUsername)}&price=${priceUsd ?? 0}`;
               }
             };
 
@@ -1514,20 +1484,6 @@ export default function PostCard({
                 >
                   {canWatch ? "▶ Watch now" : ctaLabel}
                 </button>
-                {showChannelPromoSubWizard && creatorIdMeta && (
-                  <div className="mt-3" onClick={(e) => e.stopPropagation()}>
-                    <CreatorSubscribeWizard
-                      creatorId={String(creatorIdMeta)}
-                      username={creatorUsername || undefined}
-                      priceUsd={Number(priceUsd) || 15}
-                      lang={userLang === "es" ? "es" : "en"}
-                      compact
-                      accessType={accessType === "prime" || accessType === "subscription" ? accessType : "subscription"}
-                      onSuccess={() => { setShowChannelPromoSubWizard(false); window.location.reload(); }}
-                      onClose={() => setShowChannelPromoSubWizard(false)}
-                    />
-                  </div>
-                )}
               </div>
             );
           })()}
@@ -1628,23 +1584,9 @@ export default function PostCard({
                     </div>
                   )}
 
-                  {/* Creator subscribe upsell micro-banner: shown on every free post from active creators.
-                      Tap reveals CreatorSubscribeWizard inline — same widget the profile Subscribe pill opens. */}
+                  {/* Creator subscribe upsell micro-banner: shown on every free post from active creators */}
                   {showCreatorSubscribeUpsell && !creatorUpsellDismissed && (
                     <div className="mt-2" onClick={(e) => e.stopPropagation()}>
-                      {showCreatorSubWizard ? (
-                        <CreatorSubscribeWizard
-                          creatorId={String(post.author_id)}
-                          creatorName={post.author_first_name || post.author_username}
-                          username={post.author_username}
-                          priceUsd={Number(post.author_creator_price || 15)}
-                          lang={userLang === "es" ? "es" : "en"}
-                          compact
-                          onSuccess={() => { setShowCreatorSubWizard(false); window.location.reload(); }}
-                          onClose={() => setShowCreatorSubWizard(false)}
-                          storageKey={`pnp_creator_sub_${post.author_id}`}
-                        />
-                      ) : (
                       <div
                         className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-[11px] font-medium border border-amber-500/30 transition-all"
                         style={{ background: "rgba(230, 145, 56, 0.12)", backdropFilter: "blur(4px)" }}
@@ -1660,7 +1602,9 @@ export default function PostCard({
                         <div className="flex items-center gap-1.5 flex-shrink-0">
                           <button
                             type="button"
-                            onClick={() => setShowCreatorSubWizard(true)}
+                            onClick={() => {
+                              window.location.href = `/checkout?type=creator_sub&creatorId=${encodeURIComponent(String(post.author_id))}&handle=${encodeURIComponent(post.author_username || "")}&price=${post.author_creator_price || 15}`;
+                            }}
                             className="px-2.5 py-0.5 rounded text-[10px] font-bold text-white shadow-sm transition-transform active:scale-95"
                             style={{ background: "var(--pnp-gradient-brand)" }}
                           >
@@ -1676,7 +1620,6 @@ export default function PostCard({
                           </button>
                         </div>
                       </div>
-                      )}
                     </div>
                   )}
                 </>

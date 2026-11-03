@@ -188,10 +188,29 @@ async function verifyCallCheckout(
   return res.json();
 }
 
+async function verifyCreatorSubCheckout(
+  payload: { creatorId: string; priceUsd: number; privyUserId: string; email?: string },
+  token?: string | null,
+): Promise<unknown> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const res = await fetch("/api/checkout/creator-sub/verify", {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body?.error || `Verification failed (${res.status})`);
+  }
+  return res.json();
+}
+
 // ── Step indicator ────────────────────────────────────────────────────────────
 
 type CheckoutStep = "plan" | "account" | "pay" | "success";
-type CheckoutType = "" | "tokens" | "call";
+type CheckoutType = "" | "tokens" | "call" | "creator_sub";
 
 function getSteps(type: CheckoutType): { key: CheckoutStep; label: string }[] {
   if (type === "tokens") {
@@ -202,7 +221,7 @@ function getSteps(type: CheckoutType): { key: CheckoutStep; label: string }[] {
       { key: "success", label: "Done" },
     ];
   }
-  if (type === "call") {
+  if (type === "call" || type === "creator_sub") {
     return [
       { key: "account", label: "Account" },
       { key: "pay", label: "Payment" },
@@ -1103,10 +1122,16 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       )}
 
       <div className="space-y-3">
+        {!embeddedWallet && !paying && (
+          <div className="flex items-center justify-center gap-2 text-xs text-pnp-textSecondary/60 py-1">
+            <div className="w-3 h-3 border-2 border-pnp-accent/40 border-t-transparent rounded-full animate-spin" />
+            Preparing secure wallet…
+          </div>
+        )}
         <button
           type="button"
           onClick={handlePay}
-          disabled={paying || !receiverAddress}
+          disabled={paying || !receiverAddress || !embeddedWallet}
           className="w-full h-12 rounded-xl font-bold text-base text-white transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
           style={{ background: "#D4007A" }}
           aria-label={`Pay ${fmt(gross)}`}
@@ -1243,6 +1268,43 @@ function CallSummaryBanner({ intent }: { intent: CallIntent }) {
   );
 }
 
+// ── Creator sub summary banner ────────────────────────────────────────────────
+
+interface CreatorSubIntent {
+  creatorId: string;
+  creatorName: string;
+  creatorHandle?: string;
+  priceUsd: number;
+}
+
+function CreatorSubSummaryBanner({ intent }: { intent: CreatorSubIntent }) {
+  return (
+    <div
+      className="px-4 py-3 border-b"
+      style={{ background: "rgba(212,0,122,0.06)", borderColor: "rgba(212,0,122,0.15)" }}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-pnp-textSecondary uppercase tracking-wider mb-0.5">
+            Creator Subscription
+          </p>
+          <p className="text-sm font-bold text-pnp-textPrimary truncate">
+            {intent.creatorName}
+            {intent.creatorHandle ? (
+              <span className="font-normal text-pnp-textSecondary"> @{intent.creatorHandle}</span>
+            ) : null}
+          </p>
+          <p className="text-xs text-pnp-textSecondary mt-0.5">30-day access · No auto-renewal</p>
+        </div>
+        <div className="flex-shrink-0 text-right">
+          <p className="text-lg font-black text-pnp-textPrimary">{fmt(intent.priceUsd)}</p>
+          <p className="text-[10px] text-pnp-textSecondary">USD / mo</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Inner checkout shell ──────────────────────────────────────────────────────
 
 function CheckoutInner() {
@@ -1287,7 +1349,7 @@ function CheckoutInner() {
 
   // Determine initial step
   const getInitialStep = (): CheckoutStep => {
-    if (checkoutType === "call") return "account";
+    if (checkoutType === "call" || checkoutType === "creator_sub") return "account";
     return "plan";
   };
 
@@ -1300,6 +1362,8 @@ function CheckoutInner() {
   const [tokenPackagesLoading, setTokenPackagesLoading] = useState(false);
   const [callIntent, setCallIntent] = useState<CallIntent | null>(null);
   const [callIntentError, setCallIntentError] = useState(false);
+  const [creatorSubIntent, setCreatorSubIntent] = useState<CreatorSubIntent | null>(null);
+  const [creatorSubIntentError, setCreatorSubIntentError] = useState(false);
   const [email, setEmail] = useState("");
   const [receiverAddress, setReceiverAddress] = useState<string>("");
   const [configReady, setConfigReady] = useState(false);
@@ -1386,6 +1450,17 @@ function CheckoutInner() {
     }
   }, [checkoutType]);
 
+  // For creator_sub type: read intent from URL params
+  useEffect(() => {
+    if (checkoutType !== "creator_sub") return;
+    const creatorId = params.get("creatorId");
+    const creatorName = params.get("creatorName") || params.get("handle") || "Creator";
+    const creatorHandle = params.get("handle") || undefined;
+    const priceUsd = Number(params.get("price"));
+    if (!creatorId || !priceUsd || priceUsd <= 0) { setCreatorSubIntentError(true); return; }
+    setCreatorSubIntent({ creatorId, creatorName, creatorHandle, priceUsd });
+  }, [checkoutType]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handlePlanSelect = useCallback((plan: SubscriptionPlan) => {
     setPendingPlan(plan);
     setShowCryptoModal(true);
@@ -1410,6 +1485,13 @@ function CheckoutInner() {
         label: `Private Call with ${callIntent.creatorHandle ? `@${callIntent.creatorHandle}` : callIntent.creatorName}`,
         sublabel: `Private call · ${callIntent.packageLabel}`,
         amountUsd: callIntent.priceUsd,
+      };
+    }
+    if (checkoutType === "creator_sub" && creatorSubIntent) {
+      return {
+        label: `Subscribe to ${creatorSubIntent.creatorHandle ? `@${creatorSubIntent.creatorHandle}` : creatorSubIntent.creatorName}`,
+        sublabel: `Creator subscription · 30 days`,
+        amountUsd: creatorSubIntent.priceUsd,
       };
     }
     if (selectedPlan) {
@@ -1440,6 +1522,14 @@ function CheckoutInner() {
           clientNotes: callIntent.clientNotes,
         }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
     }
+    if (checkoutType === "creator_sub" && creatorSubIntent) {
+      return (args, token) =>
+        verifyCreatorSubCheckout({
+          ...args,
+          creatorId: creatorSubIntent.creatorId,
+          priceUsd: creatorSubIntent.priceUsd,
+        }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
+    }
     if (selectedPlan) {
       return (args, token) => verifyCheckout({ ...args, planId: selectedPlan.id }, token);
     }
@@ -1464,6 +1554,15 @@ function CheckoutInner() {
         pendingSubtitle: "Your card was accepted. Your call is booked automatically in a few minutes, once the payment settles. We'll notify you when it's confirmed.",
         ctaLabel: "Go home →",
         returnUrl: "/",
+      };
+    }
+    if (checkoutType === "creator_sub") {
+      return {
+        title: "Subscribed!",
+        subtitle: "You now have access to this creator's exclusive content.",
+        pendingSubtitle: "Your card was accepted. Access unlocks in a few minutes once the payment settles.",
+        ctaLabel: creatorSubIntent?.creatorHandle ? `Visit @${creatorSubIntent.creatorHandle} →` : "Go home →",
+        returnUrl: creatorSubIntent?.creatorHandle ? `/profile/${creatorSubIntent.creatorHandle}` : "/",
       };
     }
     if (alreadyActivePlan) {
@@ -1491,7 +1590,7 @@ function CheckoutInner() {
   const handleBack = useCallback(() => {
     if (step === "success") { window.location.href = returnUrl; return; }
     if (step === "plan") { window.location.href = "/"; return; }
-    if (step === "account") { checkoutType === "call" ? (window.location.href = "/") : setStep("plan"); return; }
+    if (step === "account") { (checkoutType === "call" || checkoutType === "creator_sub") ? (window.location.href = "/") : setStep("plan"); return; }
     if (step === "pay") { checkoutType === "call" ? setStep("account") : setStep("account"); }
   }, [step, checkoutType, returnUrl]);
 
@@ -1535,6 +1634,22 @@ function CheckoutInner() {
     );
   }
 
+  // Creator sub type: invalid link
+  if (checkoutType === "creator_sub" && creatorSubIntentError) {
+    return (
+      <div className="min-h-dvh w-full flex flex-col bg-pnp-background">
+        {CheckoutHeader}
+        <div className="flex-1 flex flex-col items-center justify-center px-4 gap-4 text-center">
+          <AlertTriangle className="w-8 h-8 text-pnp-error" aria-hidden="true" />
+          <p className="text-sm text-pnp-textSecondary">
+            Invalid creator subscription link. Please go back and try again.
+          </p>
+          <a href="/" className="text-sm font-semibold" style={{ color: "#D4007A" }}>← Go back</a>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-dvh w-full flex flex-col bg-pnp-background">
       <Helmet>
@@ -1569,6 +1684,13 @@ function CheckoutInner() {
           {checkoutType === "call" && callIntent && step !== "success" && (
             <div className="mb-4">
               <CallSummaryBanner intent={callIntent} />
+            </div>
+          )}
+
+          {/* Creator sub summary banner */}
+          {checkoutType === "creator_sub" && creatorSubIntent && step !== "success" && (
+            <div className="mb-4">
+              <CreatorSubSummaryBanner intent={creatorSubIntent} />
             </div>
           )}
 
@@ -1673,9 +1795,13 @@ function CheckoutInner() {
 
 // ── Public export — wraps with its own PrivyProvider ─────────────────────────
 
+const SANDBOX_APP_ID = "cmw0xudj800450gl3i8rywjkm";
+const SANDBOX_HOSTNAME = "checkout.codigosdemujeres.com";
+
 export default function Checkout() {
-  const appId = import.meta.env.VITE_PRIVY_CHECKOUT_APP_ID as string;
-  const clientId = import.meta.env.VITE_PRIVY_CHECKOUT_CLIENT_DESKTOP as string | undefined;
+  const isSandbox = typeof window !== "undefined" && window.location.hostname === SANDBOX_HOSTNAME;
+  const appId = isSandbox ? SANDBOX_APP_ID : (import.meta.env.VITE_PRIVY_CHECKOUT_APP_ID as string);
+  const clientId = isSandbox ? undefined : (import.meta.env.VITE_PRIVY_CHECKOUT_CLIENT_DESKTOP as string | undefined);
 
   if (!appId) {
     return (

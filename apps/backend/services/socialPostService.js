@@ -2709,7 +2709,7 @@ class SocialPostService {
        RETURNING id, content, media_urls, quoted_post_id, category, reply_control,
                  likes_count, reposts_count, replies_count, is_exclusive, is_shareable,
                  content_tier, created_at`,
-      [userId, quotedPostId, content || null, mediaUrlsJson, resolvedCategory, replyControl || null]
+      [userId, quotedPostId, content || null, mediaUrlsJson, resolvedCategory, replyControl || 'everyone']
     );
     const post = rows[0];
 

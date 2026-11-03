@@ -24536,19 +24536,23 @@ const checkoutConfigLimiter = rateLimit({
  * Sets req.checkoutPrivy = { userId: string } on success.
  * Returns 401 on missing/invalid token.
  */
+const SANDBOX_CHECKOUT_ORIGIN = 'https://checkout.codigosdemujeres.com';
+
 const requireCheckoutPrivyAuth = asyncHandler(async (req, res, next) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   if (!token) {
     return res.status(401).json({ ok: false, error: 'checkout_privy_token_required' });
   }
+  const isSandbox = req.headers.origin === SANDBOX_CHECKOUT_ORIGIN;
   try {
-    const { getCheckoutClient } = require('../../services/privyCheckoutService');
-    const claims = await getCheckoutClient().verifyAuthToken(token);
-    req.checkoutPrivy = { userId: claims.userId };
+    const { getCheckoutClient, getCheckoutSandboxClient } = require('../../services/privyCheckoutService');
+    const client = isSandbox ? (getCheckoutSandboxClient() || getCheckoutClient()) : getCheckoutClient();
+    const claims = await client.verifyAuthToken(token);
+    req.checkoutPrivy = { userId: claims.userId, sandbox: isSandbox };
     return next();
   } catch (err) {
-    logger.warn('[checkout/verify] privy token verification failed', { err: err.message });
+    logger.warn('[checkout/verify] privy token verification failed', { err: err.message, sandbox: isSandbox });
     return res.status(401).json({ ok: false, error: 'checkout_privy_token_invalid' });
   }
 });
@@ -24927,6 +24931,61 @@ app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPri
 
   logger.info('[checkout/calls/verify] pending call purchase recorded', {
     pnptvUserId, packageId, creatorId, checkoutPaymentId: result.checkoutPaymentId,
+  });
+  return res.json({ ok: true, pending: true, checkoutPaymentId: result.checkoutPaymentId || null });
+}));
+
+/**
+ * POST /api/checkout/creator-sub/verify
+ *
+ * Records a pending creator subscription purchase via Privy checkout.
+ * The reconciliation worker fulfils it once the USDC inflow is confirmed.
+ *
+ * Auth: Bearer JWT from the checkout Privy app (requireCheckoutPrivyAuth).
+ * Body: { creatorId, priceUsd, email? }
+ */
+app.post('/api/checkout/creator-sub/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth, asyncHandler(async (req, res) => {
+  const str = (v) => (typeof v === 'string' ? v.trim() : '');
+  const creatorId = str(req.body?.creatorId);
+  const priceUsd  = Number(req.body?.priceUsd);
+
+  if (!creatorId) return res.status(400).json({ ok: false, error: 'creator_id_required' });
+  if (!priceUsd || priceUsd <= 0) return res.status(400).json({ ok: false, error: 'price_invalid' });
+
+  const { rows: creatorRows } = await query(
+    `SELECT id, creator_price_usd, creator_status FROM users WHERE id = $1 LIMIT 1`,
+    [creatorId]
+  );
+  const creator = creatorRows[0];
+  if (!creator) return res.status(404).json({ ok: false, error: 'creator_not_found' });
+  if (creator.creator_status !== 'active') return res.status(410).json({ ok: false, error: 'creator_inactive' });
+
+  const { privyUserId, email, pnptvUserId } = await resolveCheckoutBuyer(req, req.body?.email);
+  if (!pnptvUserId) {
+    return res.status(409).json({ ok: false, error: 'user_not_found', message: 'Log in to PNPtv to complete this purchase.' });
+  }
+
+  if (String(pnptvUserId) === String(creatorId)) {
+    return res.status(400).json({ ok: false, error: 'self_subscription_not_allowed' });
+  }
+
+  const { createPendingCheckoutPayment } = require('../../services/privyCheckoutService');
+  const result = await createPendingCheckoutPayment({
+    kind: 'creator_sub',
+    refId: `creator_sub:${creatorId}`,
+    privyUserId,
+    pnptvUserId,
+    email,
+    amountUsd: priceUsd,
+    metadata: { creatorId },
+    label: `Creator subscription @${creatorId}`,
+  });
+  if (!result.ok) {
+    return res.status(CHECKOUT_PENDING_STATUS[result.reason] || 500).json({ ok: false, error: result.reason });
+  }
+
+  logger.info('[checkout/creator-sub/verify] pending creator sub recorded', {
+    pnptvUserId, creatorId, priceUsd, checkoutPaymentId: result.checkoutPaymentId,
   });
   return res.json({ ok: true, pending: true, checkoutPaymentId: result.checkoutPaymentId || null });
 }));
