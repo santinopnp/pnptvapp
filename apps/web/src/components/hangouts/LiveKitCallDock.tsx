@@ -478,12 +478,14 @@ function LiveKitCallPanel({
 
   return (
     <div
-      className="lk-pnptv-call mx-3 mt-2 mb-1 md:mx-auto md:my-3 md:self-center flex-shrink-0 rounded-2xl overflow-hidden relative w-auto md:w-full"
+      className="lk-pnptv-call mx-3 mt-2 mb-1 md:mx-auto md:my-3 md:self-center flex-shrink-0 rounded-2xl overflow-hidden relative w-full"
       data-call-container
       data-lk-theme="default"
       style={{
         // Adaptive sizing: fits landscape phones (min-height shrinks with dvh)
         // and caps width on tablet/desktop so it doesn't stretch full-monitor.
+        // w-full ensures the dock always fills the chat column width on mobile
+        // (previously w-auto caused the container to shrink to video content).
         minHeight: "min(360px, calc(100dvh - 120px))",
         maxHeight: "min(80dvh, calc(100dvh - 5rem))",
         maxWidth: "min(64rem, calc(100vw - 1.5rem))",
@@ -523,11 +525,14 @@ function LiveKitCallPanel({
         />
       </LiveKitRoom>
 
+      {/* Close × — z-50 so it sits above LiveKit's own control bar (z-40)
+          and above CallOverlay (z-10/z-20). Safe-area insets ensure it
+          isn't clipped on notched phones. */}
       <button
         type="button"
         onClick={requestClose}
         aria-label="Close call"
-        className="absolute z-30 w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-black/60 text-white hover:bg-black/80 active:scale-95 flex items-center justify-center text-xl leading-none backdrop-blur-md border border-white/10 transition-transform"
+        className="absolute z-50 w-10 h-10 rounded-full bg-black/60 text-white hover:bg-black/80 active:scale-95 flex items-center justify-center text-xl leading-none backdrop-blur-md border border-white/10 transition-transform"
         style={{
           top: "calc(0.5rem + env(safe-area-inset-top, 0px))",
           right: "calc(0.5rem + env(safe-area-inset-right, 0px))",
@@ -537,22 +542,24 @@ function LiveKitCallPanel({
       </button>
 
       {/* 💸 Tip button — only rendered when caller passes tipRecipientId AND
-          it's not the current user (self-tip guard). Positioned adjacent to
-          the close X. Opens the inline TipSheet which handles USDC wallet pay. */}
+          it's not the current user (self-tip guard). Positioned to the left of
+          the close X with a consistent 3rem gap. Uses the same z-50 level.
+          On very narrow screens (< 360px) the button collapses to icon-only
+          via the hidden span so it never overlaps the × button. */}
       {tipRecipientId && (
         <button
           type="button"
           onClick={() => setShowTipSheet(true)}
           aria-label={`Send tip to ${tipRecipientName || 'creator'}`}
-          className="absolute z-30 h-10 sm:h-9 px-3 rounded-full text-white text-xs font-bold flex items-center gap-1.5 backdrop-blur-md border border-white/15 active:scale-95 transition-transform"
+          className="absolute z-50 h-10 px-2.5 sm:px-3 rounded-full text-white text-xs font-bold flex items-center gap-1 sm:gap-1.5 backdrop-blur-md border border-white/15 active:scale-95 transition-transform"
           style={{
             top: "calc(0.5rem + env(safe-area-inset-top, 0px))",
-            right: "calc(3.5rem + env(safe-area-inset-right, 0px))",
+            right: "calc(3rem + env(safe-area-inset-right, 0px))",
             background: "linear-gradient(135deg,rgba(212,0,122,0.9),rgba(230,145,56,0.9))",
           }}
         >
           <span aria-hidden="true">💸</span>
-          <span>Tip</span>
+          <span className="hidden xs:inline">Tip</span>
         </button>
       )}
 
@@ -807,8 +814,10 @@ function ViewModeToggle({ value, onChange }: { value: ViewMode; onChange: (v: Vi
     { id: "cinema", label: ss.modeCinema, title: ss.modeCinemaTitle },
   ];
   return (
+    // top-11 clears the CallOverlay header strip (~2.75rem on mobile, ~3rem on sm).
+    // Using top-11 (44px) guarantees the toggle never overlaps the host badge or timer.
     <div
-      className="absolute top-4 left-1/2 -translate-x-1/2 z-50 flex gap-1 p-1 rounded-2xl"
+      className="absolute top-11 left-1/2 -translate-x-1/2 z-50 flex gap-1 p-1 rounded-2xl"
       style={{ background: "rgba(0,0,0,0.55)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", border: "1px solid rgba(255,255,255,0.10)" }}
       role="tablist"
       aria-label={i18n.lang === "es" ? "Modo de vista de llamada" : "Call view mode"}
@@ -877,10 +886,12 @@ function FullscreenButton() {
     else if (target.webkitRequestFullscreen) { target.webkitRequestFullscreen(); }
   };
   return (
+    // top-11 matches ViewModeToggle so they form a visually coherent controls row.
+    // right offset accounts for the close × (2.5rem) plus a 0.25rem gap.
     <button ref={btnRef} type="button" onClick={toggle}
       aria-label={isFs ? ss.exitFullScreen : ss.enterFullScreen}
       title={isFs ? ss.exitFullScreen : ss.fullScreen}
-      className="absolute top-4 z-50 w-9 h-9 rounded-xl flex items-center justify-center transition-opacity hover:opacity-80"
+      className="absolute top-11 z-50 w-9 h-9 rounded-xl flex items-center justify-center transition-opacity hover:opacity-80"
       style={{ right: "calc(3.25rem + env(safe-area-inset-right, 0px))", background: "rgba(0,0,0,0.55)", color: "#EBEBF5", border: "1px solid rgba(255,255,255,0.10)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)" }}
     >
       {isFs ? (
@@ -940,9 +951,20 @@ export function CallStage() {
 
   return (
     <LayoutContextProvider value={layoutContext}>
+      {/* ViewModeToggle is pushed down below the overlay header strip (~3rem)
+          so it doesn't collide with the host badge / timer on mobile. The
+          FullscreenButton is right-aligned at the same vertical position. */}
       <ViewModeToggle value={mode} onChange={setMode} />
       <FullscreenButton />
-      <div className="absolute inset-0" style={{ paddingBottom: "96px" }}>
+      {/* Video area: fills container minus the control bar.
+          We use a CSS custom property --lk-cb-h (set on the container below)
+          for the control-bar height, falling back to 80px as the safe default.
+          This replaces the hardcoded 96px which was too tall on landscape phones
+          and didn't account for safe-area-inset-bottom. */}
+      <div
+        className="absolute inset-0"
+        style={{ paddingBottom: "calc(var(--lk-cb-h, 80px) + env(safe-area-inset-bottom, 0px))" }}
+      >
         {mode === "grid" && (
           <GridLayout tracks={tracks} style={{ height: "100%" }}>
             <ParticipantTile />
@@ -955,8 +977,19 @@ export function CallStage() {
           </FocusLayoutContainer>
         )}
         {mode === "cinema" && focusTrack && (
-          <div className="w-full h-full flex items-center justify-center">
+          // h-full is explicit here so the flex child fills the padded container;
+          // without it the tile collapses to zero height in some browsers.
+          <div className="w-full h-full flex items-center justify-center overflow-hidden">
             <FocusHeroTile trackRef={focusTrack} />
+          </div>
+        )}
+        {/* No-video empty state — shown when all participants have camera off */}
+        {tracks.filter((t) => t.publication?.source === Track.Source.Camera).length === 0 && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 pointer-events-none">
+            <svg className="w-8 h-8 text-white/20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z" />
+            </svg>
+            <p className="text-white/30 text-xs">Cameras are off</p>
           </div>
         )}
       </div>

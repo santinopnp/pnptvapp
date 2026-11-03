@@ -4,7 +4,6 @@ import {
   LiveKitRoom,
   VideoConference,
   RoomAudioRenderer,
-  ControlBar,
 } from "@livekit/components-react";
 import "@livekit/components-styles";
 import { getCallBooking } from "@/lib/api";
@@ -481,13 +480,18 @@ export default function CallRoom() {
 
   return (
     <div className="fixed inset-0" style={{ background: "#000" }} data-lk-theme="default">
-      {/* Leave button — positioned over the room */}
+      {/* Emergency leave button — top-left so it doesn't conflict with
+          VideoConference's own header and disconnect button (top-right area).
+          Acts as a reliable escape hatch if the LK UI fails to render.
+          Safe-area insets keep it visible on notched phones. */}
       <button
         type="button"
         onClick={() => navigate(-1)}
         aria-label={cs.leaveCall}
-        className="absolute top-4 right-4 z-50 w-10 h-10 flex items-center justify-center rounded-xl transition-opacity hover:opacity-80"
+        className="absolute z-50 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-opacity hover:opacity-80"
         style={{
+          top: "calc(0.75rem + env(safe-area-inset-top, 0px))",
+          left: "calc(0.75rem + env(safe-area-inset-left, 0px))",
           background: "rgba(255,69,58,0.15)",
           color: "#FF453A",
           border: "1px solid rgba(255,69,58,0.25)",
@@ -516,9 +520,12 @@ export default function CallRoom() {
         onDisconnected={() => setEnded(true)}
         style={{ height: "100dvh" }}
       >
+        {/* VideoConference already renders its own ControlBar internally.
+            Rendering a second <ControlBar> here caused duplicate controls on
+            mobile (two separate bars fighting for the same bottom-of-screen
+            space). RoomAudioRenderer is still needed separately so audio plays. */}
         <VideoConference />
         <RoomAudioRenderer />
-        <ControlBar variation="minimal" />
       </LiveKitRoom>
     </div>
   );

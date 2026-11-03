@@ -761,6 +761,10 @@
   --lk-control-active-hover-bg: rgba(123,97,255,0.45);
   --lk-border-radius: 999px;
   --lk-font-family: inherit;
+  /* --lk-cb-h: control bar height used by CallStage to reserve space for the video
+     area. 72px covers the pill bar (padding 0.4rem * 2) + button (44px) + gap.
+     Overridden at narrower/wider breakpoints below. */
+  --lk-cb-h: 72px;
 }
 
 .lk-pnptv-call[data-lk-theme="default"] .lk-control-bar {
@@ -862,6 +866,10 @@
 
 /* Narrow phones (iPhone SE etc.) — tighten the control bar */
 @media (max-width: 480px) {
+  .lk-pnptv-call[data-lk-theme="default"] {
+    /* Compact bar: 40px buttons + 0.3rem*2 padding + 0.5rem margin = ~58px */
+    --lk-cb-h: 58px;
+  }
   .lk-pnptv-call[data-lk-theme="default"] .lk-control-bar {
     margin: 0 0.5rem 0.5rem;
     padding: 0.3rem 0.35rem;
@@ -885,6 +893,10 @@
 
 /* Landscape phones — short viewports, compact everything */
 @media (max-height: 480px) and (orientation: landscape) {
+  .lk-pnptv-call[data-lk-theme="default"] {
+    /* Ultra-compact: 36px buttons + minimal padding ~54px */
+    --lk-cb-h: 54px;
+  }
   .lk-pnptv-call[data-lk-theme="default"] .lk-control-bar {
     margin: 0 0.5rem 0.35rem;
     padding: 0.25rem 0.4rem;
@@ -908,6 +920,10 @@
 
 /* Desktop / wide screens — more generous spacing, cap the grid at sensible size */
 @media (min-width: 1024px) {
+  .lk-pnptv-call[data-lk-theme="default"] {
+    /* Larger bar: 44px buttons + 0.45rem*2 padding + 1rem margin = ~82px */
+    --lk-cb-h: 82px;
+  }
   .lk-pnptv-call[data-lk-theme="default"] .lk-control-bar {
     margin: 0 1rem 1rem;
     padding: 0.45rem 0.6rem;
