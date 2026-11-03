@@ -433,16 +433,33 @@ async function provisionCreatorWallet(userId) {
   if (user.wallet_address) return { provisioned: false, address: user.wallet_address, reason: 'already_has_wallet' };
   if (!user.privy_id) return { provisioned: false, address: null, reason: 'no_privy_id_yet' };
 
-  try {
-    const privy  = _privyCreator();
-    const result = await privy.createWallets({ userId: user.privy_id, createEthereumWallet: true });
-
-    // Find the newly created embedded wallet address
+  // Helper: attempt wallet creation with one Privy client, return address or null.
+  async function _tryCreate(privyClient) {
+    const result = await privyClient.createWallets({ userId: user.privy_id, createEthereumWallet: true });
     const linkedAccounts = result?.linkedAccounts ?? [];
-    const embeddedWallet = linkedAccounts.find(
+    const embedded = linkedAccounts.find(
       (a) => a.type === 'wallet' && (a.walletClientType === 'privy' || a.walletClient === 'privy')
     );
-    const address = embeddedWallet?.address ? embeddedWallet.address.toLowerCase() : null;
+    return embedded?.address ? embedded.address.toLowerCase() : null;
+  }
+
+  try {
+    // Try the dedicated creator app first (PRIVY_CREATOR_APP_ID).
+    // If the user's privy_id belongs to a different app (e.g. the AUTH app),
+    // the creator app returns "User not found" — fall back to the auth app so
+    // existing creators that never touched the checkout flow still get wallets.
+    let address = null;
+    try {
+      address = await _tryCreate(_privyCreator());
+    } catch (creatorErr) {
+      const msg = String(creatorErr.message || '').toLowerCase();
+      if (msg.includes('user not found') || msg.includes('not found') || msg.includes('404')) {
+        logger.info('[payoutSplit] creator app unknown for user — retrying with auth app', { userId });
+        address = await _tryCreate(_privy());
+      } else {
+        throw creatorErr;
+      }
+    }
 
     if (address) {
       await query(
