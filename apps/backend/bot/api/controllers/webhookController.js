@@ -323,8 +323,10 @@ const handleLiveKitWebhook = async (req, res) => {
         // LiveKit identities now carry a per-mint suffix (e.g. "12345-a1b2c3d4") to support
         // multi-tab usage (B1 fix). Strip the suffix to recover the stable user_id for the
         // DB lookup. Idempotent: left_at IS NULL guard prevents double-stamping.
+        // Strip only the trailing per-mint suffix (user ids may contain '-').
         const rawIdentity = String(event.participant?.identity || '');
-        const userIdRaw = rawIdentity.split('-')[0];
+        const sepIdx = rawIdentity.lastIndexOf('-');
+        const userIdRaw = sepIdx > 0 ? rawIdentity.slice(0, sepIdx) : rawIdentity;
         if (userIdRaw) {
           await query(
             `UPDATE hangout_call_participants
@@ -359,6 +361,21 @@ const handleLiveKitWebhook = async (req, res) => {
              WHERE call_id = $1 AND left_at IS NULL`,
             [callId]
           );
+        }
+        // Tell open clients so the "Join call" banner disappears right away,
+        // and drop the 60s active-call cache used by listGroups.
+        if (callRows.length > 0) {
+          try {
+            const { getRedis } = require('../../../config/redis');
+            getRedis().del(`hangout:active_call:${groupId}`).catch(() => {});
+          } catch (_) { /* non-fatal */ }
+          try {
+            const io = require('../../../services/socketSingleton').get();
+            const gid = parseInt(groupId, 10);
+            if (io && Number.isFinite(gid)) {
+              io.to(`hangout:${gid}`).emit('hangout:call:ended', { groupId: gid, callId: callRows[0].id });
+            }
+          } catch (_) { /* non-fatal */ }
         }
         logger.info('LiveKit room_finished: hangout call marked ended, participants stamped', { groupId, roomName });
       }

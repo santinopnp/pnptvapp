@@ -71,9 +71,20 @@ const uploadHangoutMedia = async (req, res) => {
     );
     const isHangoutCreator = !!creatorBypassRow;
 
-    // Membership check — PRIME co-founder hangout topics auto-join qualifying members
+    // Membership check — topics fall back to the parent group's membership row
+    // (members who joined before a topic existed have no topic row; a ban or
+    // mute on the parent must also apply inside its topics).
+    // PRIME co-founder hangout topics auto-join qualifying members.
     const { rows: memberRows } = await query(
-      'SELECT is_banned, is_muted, muted_until FROM hangout_group_members WHERE group_id=$1 AND user_id=$2',
+      `SELECT m.is_banned, m.is_muted, m.muted_until, m.role
+       FROM hangout_group_members m
+       WHERE m.user_id = $2
+         AND m.group_id IN (
+           SELECT $1::int
+           UNION
+           SELECT parent_group_id FROM hangout_groups WHERE id = $1 AND parent_group_id IS NOT NULL
+         )
+       ORDER BY m.is_banned DESC NULLS LAST, m.is_muted DESC NULLS LAST`,
       [groupId, user.id]
     );
     if (!isHangoutCreator && memberRows.length === 0) {
@@ -122,13 +133,8 @@ const uploadHangoutMedia = async (req, res) => {
        )`,
       [groupId]
     );
-    const isOwnerOrMod = await (async () => {
-      const { rows: modRows } = await query(
-        'SELECT role FROM hangout_group_members WHERE group_id=$1 AND user_id=$2',
-        [groupId, user.id]
-      );
-      return modRows[0]?.role === 'owner' || modRows[0]?.role === 'admin';
-    })();
+    const isOwnerOrMod = isHangoutCreator
+      || memberRows.some((r) => !r.is_banned && ['owner', 'admin', 'moderator'].includes(r.role));
 
     if (groupSettingsRows[0]?.is_read_only && !isOwnerOrMod) {
       return res.status(403).json({ error: 'This group is read-only' });
@@ -163,9 +169,20 @@ const uploadHangoutMedia = async (req, res) => {
       }
     }
 
+    const msgType = (req.body?.messageType === 'video_note' ? 'video_note' : 'text');
+
     // Process the media into per-hangout directory (thumbnails, compression)
-    const mediaResult = await processHangoutMedia(req.file, groupId, user.id);
+    const mediaResult = await processHangoutMedia(req.file, groupId, user.id, { messageType: msgType });
     const caption = (req.body?.content || '').trim().slice(0, 500) || null;
+
+    // MediaRecorder webm/ogg files carry no duration header, so the browser
+    // shows 0:00 / Infinity until fully downloaded. The client knows the real
+    // recording length — accept it (clamped) as the initial duration.
+    const clientDuration = Number.parseFloat(req.body?.duration);
+    if (Number.isFinite(clientDuration) && clientDuration > 0 && clientDuration <= 3600
+        && (mediaResult.mediaType === 'audio' || mediaResult.mediaType === 'video')) {
+      mediaResult.metadata = { ...(mediaResult.metadata || {}), duration: Math.round(clientDuration * 10) / 10 };
+    }
 
     // ── Insert into PG + broadcast via Socket.IO ──
     const isValidPhoto = (p) => p && typeof p === 'string' && (p.startsWith('/') || p.startsWith('http'));
@@ -174,7 +191,6 @@ const uploadHangoutMedia = async (req, res) => {
     const photoUrl = isValidPhoto(rawPhoto) ? rawPhoto : null;
 
     const room = `hangout:${groupId}`;
-    const msgType = (req.body?.messageType === 'video_note' ? 'video_note' : 'text');
     const { rows: insertedRows } = await query(
       `INSERT INTO chat_messages (room, user_id, username, first_name, photo_url, content,
          media_url, media_type, media_mime, media_thumb_url, media_width, media_height, media_metadata, message_type)
@@ -263,8 +279,12 @@ const uploadHangoutMedia = async (req, res) => {
     const firstName = user.firstName || user.first_name || null;
     (async () => {
       try {
+        // Skip banned members and anyone who muted this hangout's notifications
         const membersResult = await query(
-          'SELECT user_id FROM hangout_group_members WHERE group_id = $1 AND user_id != $2',
+          `SELECT user_id FROM hangout_group_members
+           WHERE group_id = $1 AND user_id != $2
+             AND (is_banned = false OR is_banned IS NULL)
+             AND COALESCE(notification_mode, 'all') <> 'muted'`,
           [groupId, user.id]
         );
         const memberIds = membersResult.rows.map(r => r.user_id);
@@ -277,7 +297,9 @@ const uploadHangoutMedia = async (req, res) => {
 
         const redis = getRedis();
         const senderName = user.username || firstName || 'Someone';
-        const preview = mediaResult.mediaType === 'video' ? 'sent a video' : mediaResult.mediaType === 'audio' ? 'sent a voice message' : 'sent a photo';
+        const preview = msgType === 'video_note'
+          ? 'sent a video message'
+          : mediaResult.mediaType === 'video' ? 'sent a video' : mediaResult.mediaType === 'audio' ? 'sent a voice message' : 'sent a photo';
 
         await Promise.allSettled(offlineIds.map(async (targetId) => {
           const countKey = `hangout:unread:${groupId}:${targetId}`;
@@ -315,26 +337,32 @@ const uploadHangoutMedia = async (req, res) => {
     // Once done, patch the DB row and notify clients via socket so the thumbnail
     // and duration appear without the user having waited for them.
     if (mediaResult.backgroundTask) {
-      mediaResult.backgroundTask.then(async ({ thumbUrl, probeData }) => {
-        if (!thumbUrl && !probeData?.duration && !probeData?.width) return;
+      mediaResult.backgroundTask.then(async ({ thumbUrl, probeData = {}, transcoded }) => {
+        if (!thumbUrl && !probeData?.duration && !probeData?.width && !transcoded) return;
         try {
+          // Only overwrite the client-supplied duration when ffprobe found one.
+          const metaPatch = {
+            codec: probeData.codec || null,
+            fileSize: probeData.fileSize || null,
+          };
+          if (probeData.duration) metaPatch.duration = probeData.duration;
           await query(
             `UPDATE chat_messages
                SET media_thumb_url = COALESCE($1, media_thumb_url),
                    media_width      = COALESCE($2::int, media_width),
                    media_height     = COALESCE($3::int, media_height),
-                   media_metadata   = COALESCE(media_metadata, '{}'::jsonb) || $4::jsonb
+                   media_metadata   = COALESCE(media_metadata, '{}'::jsonb) || $4::jsonb,
+                   media_url        = COALESCE($6, media_url),
+                   media_mime       = COALESCE($7, media_mime)
              WHERE id = $5`,
             [
               thumbUrl || null,
               probeData.width || null,
               probeData.height || null,
-              JSON.stringify({
-                duration: probeData.duration || null,
-                codec: probeData.codec || null,
-                fileSize: probeData.fileSize || null,
-              }),
+              JSON.stringify(metaPatch),
               msg.id,
+              transcoded?.mediaUrl || null,
+              transcoded?.mediaMime || null,
             ]
           );
           if (io) {
@@ -344,7 +372,18 @@ const uploadHangoutMedia = async (req, res) => {
               media_thumb_url: thumbUrl || null,
               media_width: probeData.width || null,
               media_height: probeData.height || null,
+              media_url: transcoded?.mediaUrl || null,
+              media_mime: transcoded?.mediaMime || null,
+              duration: probeData.duration || null,
             });
+          }
+          // Original webm is no longer referenced — remove it once clients
+          // that started streaming it have had time to switch over.
+          if (transcoded?.originalPath) {
+            const t = setTimeout(() => {
+              require('fs').promises.unlink(transcoded.originalPath).catch(() => {});
+            }, 5 * 60 * 1000);
+            if (typeof t.unref === 'function') t.unref();
           }
         } catch (bgErr) {
           logger.warn('uploadHangoutMedia: background video patch failed', { error: bgErr.message, msgId: msg.id });
