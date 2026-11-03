@@ -616,7 +616,7 @@ class EntitlementAccessService {
     try {
       if (kind === 'channel') {
         const { rows } = await query(
-          `SELECT id, creator_id, access_type, price_usd, hangout_group_id, name, cover_image_url
+          `SELECT id, creator_id, access_type, price_usd, hangout_group_id, name, cover_image_url, is_system
              FROM creator_channels
              WHERE id = $1 LIMIT 1`,
           [String(resourceId)]
@@ -850,6 +850,10 @@ class EntitlementAccessService {
             priceUsd: resource.price_usd ? Number(resource.price_usd) : undefined,
             code: 'MEMBER_REQUIRED',
           };
+        }
+        // System channels (e.g. PNP Latino TV) are included in the PRIME bundle.
+        if (resource.is_system && (hasPrime || await EntitlementAccessService.hasEntitlement(userId, 'prime'))) {
+          return { allowed: true, reason: 'prime_bundle_system_channel' };
         }
         // Member/Prime but no scoped entitlement → must subscribe to this channel.
         if (accessType === 'subscription') {
