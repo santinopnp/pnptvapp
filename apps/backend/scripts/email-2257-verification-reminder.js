@@ -7,12 +7,12 @@
 const nodemailer = require("nodemailer");
 
 const transporter = nodemailer.createTransport({
-  host: process.env.EASYBOTS_SMTP_HOST || "smtp.hostinger.com",
-  port: parseInt(process.env.EASYBOTS_SMTP_PORT || "587"),
+  host: "smtp.hostinger.com",
+  port: 587,
   secure: false,
   auth: {
-    user: process.env.EASYBOTS_SMTP_USER || "hello@easybots.store",
-    pass: process.env.EASYBOTS_SMTP_PASS,
+    user: process.env.PNPTV_SMTP_USER || "hello@pnptv.app",
+    pass: process.env.PNPTV_SMTP_PASS,
   },
 });
 
@@ -84,7 +84,7 @@ async function main() {
   for (const r of all) {
     try {
       await transporter.sendMail({
-        from: '"PNPtv! 🎬" <hello@easybots.store>',
+        from: '"PNPtv! 🎬" <hello@pnptv.app>',
         to: r.email,
         subject: "⚠️ Verifica tu identidad para seguir haciendo streams — PNPtv!",
         html: buildHtml(r.name, r.rejected || false),

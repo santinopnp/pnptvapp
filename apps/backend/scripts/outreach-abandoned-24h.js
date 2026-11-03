@@ -271,7 +271,7 @@ async function main() {
 
     try {
       const result = await transporter.sendMail({
-        from: 'PNPtv! <hello@easybots.store>',
+        from: 'PNPtv! <hello@pnptv.app>',
         to:   row.email,
         subject,
         html: emailHtml(name, row.plan_id, lang),

@@ -197,13 +197,11 @@ function buildEmailHtml(name, tier) {
 // ── Sender ────────────────────────────────────────────────────────────────────
 
 function makeTransporter() {
-  // support@pnptv.app gets auto-suspended by Hostinger on bulk sends.
-  // hello@easybots.store is the same Hostinger infra but doesn't trigger the guard.
   return nodemailer.createTransport({
     host:   'smtp.hostinger.com',
     port:   587,
     secure: false,
-    auth:   { user: 'hello@easybots.store', pass: process.env.EASYBOTS_SMTP_PASS || process.env.PNPTV_SMTP_PASS },
+    auth:   { user: 'hello@pnptv.app', pass: process.env.PNPTV_SMTP_PASS },
     pool:   true, maxConnections: 1,
     rateDelta: 1200, rateLimit: 1,
   });
@@ -263,7 +261,7 @@ async function runTier(tier) {
   for (const u of emailTargets) {
     try {
       await transporter.sendMail({
-        from:    '"PNPtv!" <hello@easybots.store>',
+        from:    '"PNPtv!" <hello@pnptv.app>',
         replyTo: 'support@pnptv.app',
         to:      u.email,
         subject: emailSubject(tier),
@@ -290,12 +288,12 @@ async function main() {
   if (DRY_RUN) console.log(' MODE: DRY RUN\n');
 
   if (EMAIL_RETRY_T1) {
-    console.log('Retrying 6 Tier 1 emails via hello@easybots.store\n');
+    console.log('Retrying 6 Tier 1 emails via hello@pnptv.app\n');
     const t = makeTransporter();
     for (const u of T1_EMAIL_RETRY) {
       try {
         await t.sendMail({
-          from:    '"PNPtv!" <hello@easybots.store>',
+          from:    '"PNPtv!" <hello@pnptv.app>',
           replyTo: 'support@pnptv.app',
           to:      u.email,
           subject: emailSubject(1),

@@ -245,7 +245,7 @@ async function main() {
         to:      row.email,
         subject,
         html:    emailHtml(name, row.plan_id, row.amount, row.status, lang),
-        from:    'PNPtv! <hello@easybots.store>',
+        from:    'PNPtv! <hello@pnptv.app>',
       });
 
       await query(
