@@ -515,8 +515,18 @@ function initSocketIO(io) {
           photo: user.photoUrl || user.photo_url || null,
         };
         socket.to('mainstage').emit('mainstage:user-joined-room', _msUserInfo);
+        // Log session start — non-fatal, never blocks the join
+        getPool()
+          .query(`INSERT INTO main_stage_sessions (user_id, joined_at) VALUES ($1, NOW()) RETURNING id`, [String(user.id)])
+          .then(r => { socket.data.msSessionId = r.rows[0]?.id; })
+          .catch(() => {});
         socket.once('disconnect', () => {
           io.to('mainstage').emit('mainstage:user-left-room', { id: String(user.id) });
+          if (socket.data.msSessionId) {
+            getPool()
+              .query(`UPDATE main_stage_sessions SET left_at = NOW() WHERE id = $1`, [socket.data.msSessionId])
+              .catch(() => {});
+          }
         });
       }
     } catch (_kickCheckErr) {
