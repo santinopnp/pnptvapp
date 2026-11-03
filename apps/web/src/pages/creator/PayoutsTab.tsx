@@ -1,12 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { ConfirmDialog } from "@/components/creators/ConfirmDialog";
 import {
-  requestWithdrawal,
   getCashoutBalance,
   requestCashout,
   getCashoutHistory,
   getCreatorWallet,
-  type ModelWithdrawal,
   type CashoutBalance,
   type CashoutHistoryItem,
   type PayoutLane,
@@ -21,7 +18,6 @@ const MIN_CASHOUT_USD = 5;
 const POLL_INTERVAL_MS = 60_000;
 
 type CashoutLane = PayoutLane; // re-export for local readability
-type PayoutMethod = "bank_transfer" | "dash";
 
 // Single-lane payout — USDC on Base to the creator's Privy embedded wallet.
 // Simplified 2026-09-05 (previously we had 5 lanes with per-provider quirks).
@@ -29,6 +25,20 @@ type PayoutMethod = "bank_transfer" | "dash";
 const LANE_META: { id: PayoutLane; label: string; icon: string; destField: "address" }[] = [
   { id: "privy_wallet", label: "USDC on Base — my wallet", icon: "💎", destField: "address" },
 ];
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+interface TransactionItem {
+  id: string;
+  amount_creator: number;
+  amount_gross: number;
+  status: string;
+  created_at: string;
+  available_at: string | null;
+  is_tip: boolean;
+  source_type: 'tip' | 'subscription' | 'other';
+  payer: { id: string; username: string; display_name: string; avatar_url: string | null } | null;
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -50,14 +60,6 @@ function laneStatusColor(status: string): string {
 function laneLabelKey(lane: CashoutLane, _t: CreatorStrings): string {
   const meta = LANE_META.find((l) => l.id === lane);
   return meta?.label ?? lane;
-}
-
-// Legacy helper kept only for the RushCreatorPanel modal's live-preview logic
-// while the multi-lane UI is being unwound. Now returns just the address entry.
-function destForLane(lane: PayoutLane, destinations: PayoutDestinations): Record<string, string> | null {
-  const entry = (destinations as Record<string, { address?: string } | undefined>)[lane];
-  if (!entry?.address) return null;
-  return { address: entry.address };
 }
 
 function statusLabelKey(status: string, t: CreatorStrings): string {
@@ -308,6 +310,7 @@ function CashoutModal({ open, balance, onClose, onSuccess, t }: CashoutModalProp
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [destinations, setDestinations] = useState<PayoutDestinations>({});
   const [destLoading, setDestLoading] = useState(true);
+  const [destinationAddress, setDestinationAddress] = useState<string>("");
   const modalRef = useRef<HTMLDivElement>(null);
   const firstFocusableRef = useRef<HTMLButtonElement>(null);
 
@@ -348,6 +351,7 @@ function CashoutModal({ open, balance, onClose, onSuccess, t }: CashoutModalProp
         if (res.success) {
           setWalletAddress(res.wallet_address || null);
           setDestinations(res.destinations || {});
+          setDestinationAddress(res.wallet_address || "");
         }
       })
       .catch(() => {})
@@ -358,14 +362,16 @@ function CashoutModal({ open, balance, onClose, onSuccess, t }: CashoutModalProp
 
   const selectedMeta = LANE_META[0];
   const amountNum = parseFloat(amountStr) || 0;
-  const hasWallet = !!walletAddress && walletAddress.startsWith("0x");
+
+  const isValidAddress = (addr: string) => /^0x[0-9a-fA-F]{40}$/.test(addr);
+  const hasValidDest = isValidAddress(destinationAddress);
   const amountValid =
-    hasWallet &&
+    hasValidDest &&
     amountNum >= MIN_CASHOUT_USD &&
     amountNum <= balance.available_usd;
 
   const handleSubmit = async () => {
-    if (!hasWallet) {
+    if (!hasValidDest) {
       setSubmitError(t.modalAddDestFirst(selectedMeta?.label || lane));
       return;
     }
@@ -382,11 +388,10 @@ function CashoutModal({ open, balance, onClose, onSuccess, t }: CashoutModalProp
     setSubmitting(true);
     setSubmitError(null);
     try {
-      // Backend derives the destination from the server-side wallet lookup —
-      // no client-supplied destination needed.
       await requestCashout({
         amount_usd: amountNum,
         lane,
+        destination_address: destinationAddress,
       });
       onSuccess();
       onClose();
@@ -437,39 +442,34 @@ function CashoutModal({ open, balance, onClose, onSuccess, t }: CashoutModalProp
         </div>
 
         <div className="px-5 pb-6 overflow-y-auto flex-1">
-          {/* Single-lane Privy wallet display (no picker) */}
+          {/* Destination wallet address */}
           <p className="text-xs font-semibold text-white mb-2">{t.modalPayoutMethod}</p>
           <div className="mb-4">
-            <div
-              className="flex items-center justify-between px-3 py-3 rounded-lg"
-              style={{
-                background: hasWallet ? "rgba(212,0,122,0.15)" : "rgba(255,255,255,0.04)",
-                border: hasWallet ? "1px solid #D4007A" : "1px solid rgba(255,255,255,0.08)",
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <span className="text-base">💎</span>
-                <span className="flex flex-col">
-                  <span className="text-sm font-semibold text-white">USDC on Base</span>
-                  <span className="text-[11px]" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
-                    Your Privy wallet
-                  </span>
-                </span>
-              </span>
-              <span
-                className="text-xs font-mono truncate max-w-[180px]"
-                style={{ color: hasWallet ? "#8E8E93" : "rgba(142,142,147,0.6)" }}
+            <p className="text-[11px] mb-1.5" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
+              Send USDC (Base) to this wallet address:
+            </p>
+            <input
+              type="text"
+              value={destinationAddress}
+              onChange={(e) => { setDestinationAddress(e.target.value.trim()); setSubmitError(null); }}
+              placeholder="0x…"
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full px-3 py-2.5 rounded-lg text-sm text-white font-mono placeholder-white/30 bg-white/5 border border-white/10 focus:outline-none focus:border-[#D4007A]"
+            />
+            {walletAddress && destinationAddress !== walletAddress && (
+              <button
+                type="button"
+                onClick={() => setDestinationAddress(walletAddress)}
+                className="mt-1.5 text-[11px] underline"
+                style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}
               >
-                {walletAddress
-                  ? walletAddress.slice(0, 6) + "…" + walletAddress.slice(-4)
-                  : destLoading
-                    ? "…"
-                    : "Connect wallet first"}
-              </span>
-            </div>
-            {!hasWallet && !destLoading && (
-              <p className="mt-2 text-[11px]" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
-                Log in with Privy to link your embedded wallet — from there you can bridge or off-ramp to any exchange.
+                Use my Privy wallet ({walletAddress.slice(0, 6)}…{walletAddress.slice(-4)})
+              </button>
+            )}
+            {destLoading && !destinationAddress && (
+              <p className="mt-1.5 text-[11px]" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
+                Loading your Privy wallet…
               </p>
             )}
           </div>
@@ -523,228 +523,102 @@ function CashoutModal({ open, balance, onClose, onSuccess, t }: CashoutModalProp
   );
 }
 
-// ── Legacy payout method selector ────────────────────────────────────────────
+// ── Earning transactions ──────────────────────────────────────────────────────
 
-const DASH_ADDRESS_REGEX = /^[X7][1-9A-HJ-NP-Za-km-z]{33}$/;
-
-type LegacyPayoutMethod = "bank_transfer" | "dash";
-
-interface LegacyWithdrawCardProps {
-  withdrawable: number;
-  withdrawals: ModelWithdrawal[];
-  t: CreatorStrings;
-  onReload: () => Promise<void>;
+function transactionStatusColor(status: string): string {
+  if (status === 'paid_out') return '#5ED1C4';
+  if (status === 'available') return '#34C759';
+  if (status === 'holding') return '#FFB454';
+  if (status === 'in_payout') return '#FFB454';
+  return '#8E8E93';
 }
 
-function LegacyWithdrawCard({ withdrawable, withdrawals, t, onReload }: LegacyWithdrawCardProps) {
-  const [withdrawing, setWithdrawing] = useState(false);
-  const [withdrawError, setWithdrawError] = useState<string | null>(null);
-  const [withdrawSuccess, setWithdrawSuccess] = useState<string | null>(null);
-  const [showConfirm, setShowConfirm] = useState(false);
-  const [payoutMethod, setPayoutMethod] = useState<LegacyPayoutMethod>("bank_transfer");
-  const [dashAddress, setDashAddress] = useState("");
-  const [dashAddressError, setDashAddressError] = useState<string | null>(null);
+function EarningTransactions({ t }: { t: CreatorStrings }) {
+  const [items, setItems] = useState<TransactionItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const validateAndConfirm = () => {
-    setDashAddressError(null);
-    if (payoutMethod === "dash") {
-      const trimmed = dashAddress.trim();
-      if (!trimmed) {
-        setDashAddressError(t.legacyDashRequired);
-        return;
-      }
-      if (!DASH_ADDRESS_REGEX.test(trimmed)) {
-        setDashAddressError(t.legacyDashInvalid);
-        return;
-      }
-    }
-    setShowConfirm(true);
+  useEffect(() => {
+    fetch('/api/cashout/transactions?limit=30', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
+      .then(data => setItems(data.transactions || []))
+      .catch(e => setError(e.message))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const sourceLabel = (item: TransactionItem) => {
+    if (item.source_type === 'tip') return 'Tip';
+    if (item.source_type === 'subscription') return 'Sub';
+    return 'Payment';
   };
 
-  const handleWithdraw = async () => {
-    setShowConfirm(false);
-    setWithdrawing(true);
-    setWithdrawError(null);
-    setWithdrawSuccess(null);
-    try {
-      const paymentDetails: Record<string, string> = {};
-      if (payoutMethod === "dash" && dashAddress.trim()) {
-        paymentDetails.dash_address = dashAddress.trim();
-      }
-      const res = await requestWithdrawal(payoutMethod, paymentDetails);
-      const successMsg = payoutMethod === 'dash' || (payoutMethod as string) === 'dash_btcpay'
-        ? t.legacyDashSuccess
-        : t.legacyBankSuccess;
-      setWithdrawSuccess(
-        t.legacyWithdrawSuccessLine(t.withdrawAmount(res.data.withdrawal.amountUsd.toFixed(2)), successMsg)
-      );
-      await onReload();
-    } catch (err) {
-      setWithdrawError(err instanceof Error ? err.message : t.legacyWithdrawFailed);
-    } finally {
-      setWithdrawing(false);
-    }
-  };
+  // Suppress unused-import warning for t — kept for future i18n wiring
+  void t;
 
   return (
-    <>
-      {/* Withdraw card */}
-      <div className="glass-card-sm p-5" style={{ borderColor: "rgba(94,209,196,0.2)" }}>
-        <p className="text-sm font-semibold text-white mb-1">{t.requestWithdrawalTitle}</p>
-        <p className="text-xs mb-4" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
-          {t.availableBalance} <strong style={{ color: "#5ED1C4" }}>${withdrawable.toFixed(2)}</strong>
-        </p>
-
-        {/* Payout method selector */}
-        <div className="mb-4">
-          <label className="block text-xs font-medium mb-1.5" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
-            {t.legacyPayoutMethodLabel}
-          </label>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => { setPayoutMethod("bank_transfer"); setDashAddressError(null); }}
-              className="flex-1 text-xs font-semibold py-2 px-3 rounded-lg border transition-colors"
-              style={{
-                background: payoutMethod === "bank_transfer" ? "rgba(94,209,196,0.12)" : "rgba(255,255,255,0.04)",
-                borderColor: payoutMethod === "bank_transfer" ? "#5ED1C4" : "rgba(255,255,255,0.1)",
-                color: payoutMethod === "bank_transfer" ? "#5ED1C4" : "#8E8E93",
-              }}
-            >
-              {t.legacyBankTransferBtn}
-            </button>
-            <button
-              type="button"
-              onClick={() => { setPayoutMethod("dash"); setDashAddressError(null); }}
-              className="flex-1 text-xs font-semibold py-2 px-3 rounded-lg border transition-colors"
-              style={{
-                background: payoutMethod === "dash" ? "rgba(0,141,228,0.12)" : "rgba(255,255,255,0.04)",
-                borderColor: payoutMethod === "dash" ? "#008DE4" : "rgba(255,255,255,0.1)",
-                color: payoutMethod === "dash" ? "#008DE4" : "#8E8E93",
-              }}
-            >
-              {t.legacyDashBtn}
-            </button>
-          </div>
+    <div className="glass-card-sm p-4">
+      <p className="text-sm font-semibold text-white mb-3">Transaction Details</p>
+      {loading ? (
+        <div className="space-y-2 animate-pulse">
+          {[0, 1, 2].map(i => <div key={i} className="h-12 rounded-lg bg-white/5" />)}
         </div>
-
-        {payoutMethod === "bank_transfer" && (
-          <div
-            className="mb-4 px-3 py-3 rounded-lg text-xs"
-            style={{ background: "rgba(255,255,255,0.04)", color: "var(--pnp-text-secondary, #8E8E93)", lineHeight: "1.6" }}
-          >
-            <strong style={{ color: "#fff", display: "block", marginBottom: 4 }}>{t.legacyBankTransferTitle}</strong>
-            {t.legacyBankTransferBody}
-          </div>
-        )}
-
-        {payoutMethod === "dash" && (
-          <div className="mb-4">
-            <label className="block text-xs font-medium mb-1.5" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
-              {t.legacyDashAddressLabel}
-            </label>
-            <input id="pnp-payoutstab-2"
-              type="text"
-              value={dashAddress}
-              onChange={(e) => { setDashAddress(e.target.value); setDashAddressError(null); }}
-              placeholder={t.legacyDashAddressPlaceholder}
-              className="w-full text-xs px-3 py-2 rounded-lg border outline-none font-mono"
-              style={{
-                background: "rgba(255,255,255,0.05)",
-                borderColor: dashAddressError ? "#ef4444" : "rgba(255,255,255,0.12)",
-                color: "#fff",
-              }}
-            />
-            {dashAddressError && (
-              <p className="mt-1 text-xs" style={{ color: "#ef4444" }}>{dashAddressError}</p>
-            )}
-            <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
-              {t.legacyDashHelpBody}
-            </p>
-          </div>
-        )}
-
-        {withdrawSuccess && (
-          <div className="mb-3 px-3 py-2 rounded-lg text-xs" style={{ background: "rgba(94,209,196,0.1)", color: "#5ED1C4" }}>
-            {withdrawSuccess}
-          </div>
-        )}
-        {withdrawError && (
-          <div className="mb-3 px-3 py-2 rounded-lg text-xs text-red-300" style={{ background: "rgba(239,68,68,0.1)" }}>
-            {withdrawError}
-          </div>
-        )}
-
-        <button
-          onClick={validateAndConfirm}
-          disabled={withdrawing || withdrawable <= 0}
-          className="text-xs font-semibold px-4 py-2 rounded-lg transition-colors disabled:opacity-40"
-          style={{ background: "linear-gradient(135deg, #5ED1C4, #00D4E8)", color: "#000" }}
-        >
-          {withdrawing ? t.processing : withdrawable <= 0 ? t.noBalance : t.withdrawAmount(withdrawable.toFixed(2))}
-        </button>
-      </div>
-
-      {/* Withdrawal history */}
-      <div className="glass-card-sm p-4">
-        <p className="text-sm font-semibold text-white mb-3">{t.withdrawalHistoryTitle}</p>
-        {withdrawals.length === 0 ? (
-          <p className="text-xs text-center py-4" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>{t.noWithdrawalsYet}</p>
-        ) : (
-          <div className="space-y-2">
-            {withdrawals.map((w) => (
-              <div key={w.id} className="flex items-center justify-between py-2 border-b border-white/5 last:border-0">
-                <div>
-                  <p className="text-sm font-medium text-white">${w.amountUsd.toFixed(2)}</p>
-                  <p className="text-xs" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
-                    {new Date(w.requestedAt).toLocaleDateString()} &middot; {w.method.replace("_", " ")}
-                  </p>
-                </div>
-                <span
-                  className="text-xs font-semibold px-2 py-0.5 rounded-full"
-                  style={{
-                    background: w.status === "completed" ? "rgba(94,209,196,0.15)" :
-                                w.status === "pending" ? "rgba(255,180,84,0.15)" : "rgba(142,142,147,0.15)",
-                    color: w.status === "completed" ? "#5ED1C4" :
-                           w.status === "pending" ? "#FFB454" : "#8E8E93",
-                  }}
-                >
-                  {statusLabelKey(w.status, t)}
-                </span>
+      ) : error ? (
+        <p className="text-xs text-center py-4" style={{ color: '#FF453A' }}>{error}</p>
+      ) : items.length === 0 ? (
+        <p className="text-xs text-center py-4" style={{ color: 'var(--pnp-text-secondary, #8E8E93)' }}>
+          No transactions yet
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {items.map(item => (
+            <div key={item.id} className="flex items-center gap-3 py-2 border-b border-white/5 last:border-0">
+              {/* Avatar */}
+              <div
+                className="w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center text-[11px] font-bold"
+                style={{ background: 'rgba(212,0,122,0.15)', color: '#D4007A' }}
+              >
+                {item.payer ? (item.payer.display_name || item.payer.username || '?')[0].toUpperCase() : '?'}
               </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Withdrawal confirmation dialog */}
-      <ConfirmDialog
-        open={showConfirm}
-        title={t.withdrawConfirmTitle}
-        message={
-          payoutMethod === "dash"
-            ? t.legacyWithdrawDashConfirmMsg(withdrawable.toFixed(2), dashAddress.trim())
-            : t.withdrawConfirmMsg(withdrawable.toFixed(2))
-        }
-        confirmLabel={t.withdrawBtn}
-        cancelLabel={t.cancelBtn}
-        onConfirm={handleWithdraw}
-        onCancel={() => setShowConfirm(false)}
-      />
-    </>
+              {/* Info */}
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-medium text-white truncate">
+                  {item.payer ? (item.payer.display_name || item.payer.username) : 'Anonymous'}
+                  <span className="ml-1.5 text-[10px] font-normal px-1.5 py-0.5 rounded-full"
+                    style={{ background: 'rgba(255,255,255,0.07)', color: '#8E8E93' }}>
+                    {sourceLabel(item)}
+                  </span>
+                </p>
+                <p className="text-[10px] mt-0.5" style={{ color: 'var(--pnp-text-secondary, #8E8E93)' }}>
+                  {new Date(item.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: '2-digit' })}
+                </p>
+              </div>
+              {/* Amount + status */}
+              <div className="text-right flex-shrink-0">
+                <p className="text-sm font-semibold" style={{ color: '#5ED1C4' }}>
+                  +${item.amount_creator.toFixed(2)}
+                </p>
+                <p className="text-[10px]" style={{ color: transactionStatusColor(item.status) }}>
+                  {item.status === 'paid_out' ? 'Paid' :
+                   item.status === 'available' ? 'Available' :
+                   item.status === 'holding' ? 'Holding' :
+                   item.status === 'in_payout' ? 'In Payout' : item.status}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
 // ── Main PayoutsTab ───────────────────────────────────────────────────────────
 
 interface PayoutsTabProps {
-  withdrawable: number;
-  withdrawals: ModelWithdrawal[];
   t: CreatorStrings;
-  onReload: () => Promise<void>;
 }
 
-export function PayoutsTab({ withdrawable, withdrawals, t, onReload }: PayoutsTabProps) {
+export function PayoutsTab({ t }: PayoutsTabProps) {
   const [balance, setBalance] = useState<CashoutBalance | null>(null);
   const [balanceLoading, setBalanceLoading] = useState(true);
   const [balanceError, setBalanceError] = useState<string | null>(null);
@@ -835,7 +709,7 @@ export function PayoutsTab({ withdrawable, withdrawals, t, onReload }: PayoutsTa
         </div>
       )}
 
-      {/* USDT Balance card */}
+      {/* USDC Balance card */}
       <BalanceCard
         balance={balance}
         loading={balanceLoading}
@@ -845,7 +719,7 @@ export function PayoutsTab({ withdrawable, withdrawals, t, onReload }: PayoutsTa
         t={t}
       />
 
-      {/* USDT Cash-out history */}
+      {/* USDC Cash-out history */}
       {(!balanceLoading && !balanceError) && (
         <div className="glass-card-sm p-4">
           <p className="text-sm font-semibold text-white mb-3">{t.cashoutHistoryTitle}</p>
@@ -857,6 +731,9 @@ export function PayoutsTab({ withdrawable, withdrawals, t, onReload }: PayoutsTa
           />
         </div>
       )}
+
+      {/* Transaction details — who paid, how much, when */}
+      <EarningTransactions t={t} />
 
       {/* Cash-out modal */}
       {modalOpen && balance && (

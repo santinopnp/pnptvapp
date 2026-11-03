@@ -129,6 +129,21 @@ function _privy() {
   return _privyClient;
 }
 
+// ── Privy creator-wallet client (dedicated app, lazy) ─────────────────────────
+// Uses PRIVY_CREATOR_APP_ID / PRIVY_CREATOR_APP_SECRET when available so that
+// creator embedded wallets are provisioned under a separate Privy app from the
+// end-user auth app.  Falls back to the main app creds so the code works in
+// environments that have not yet set the dedicated vars.
+let _privyCreatorClient = null;
+function _privyCreator() {
+  if (_privyCreatorClient) return _privyCreatorClient;
+  const { PrivyClient } = require('@privy-io/server-auth');
+  const appId     = process.env.PRIVY_CREATOR_APP_ID     || process.env.PRIVY_APP_ID;
+  const appSecret = process.env.PRIVY_CREATOR_APP_SECRET || process.env.PRIVY_APP_SECRET;
+  _privyCreatorClient = new PrivyClient(appId, appSecret);
+  return _privyCreatorClient;
+}
+
 // ── payment_transactions logging ─────────────────────────────────────────────
 
 async function _logTx({ paymentId, purpose, txHash, fromAddress, toAddress, amountUsd, status, error, attempt }) {
@@ -419,7 +434,7 @@ async function provisionCreatorWallet(userId) {
   if (!user.privy_id) return { provisioned: false, address: null, reason: 'no_privy_id_yet' };
 
   try {
-    const privy  = _privy();
+    const privy  = _privyCreator();
     const result = await privy.createWallets({ userId: user.privy_id, createEthereumWallet: true });
 
     // Find the newly created embedded wallet address

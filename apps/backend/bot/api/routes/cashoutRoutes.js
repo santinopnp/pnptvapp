@@ -108,6 +108,65 @@ router.get('/history', authGuard, creatorGuard, requireActiveCreator, async (req
   }
 });
 
+router.get('/transactions', authGuard, creatorGuard, requireActiveCreator, async (req, res) => {
+  try {
+    const limit = Math.min(parseInt(req.query.limit || '50', 10), 100);
+    const { rows } = await query(
+      `SELECT
+         ce.id,
+         ce.amount_creator::float   AS amount_creator,
+         ce.amount_gross::float     AS amount_gross,
+         ce.status,
+         ce.created_at,
+         ce.available_at,
+         ce.is_tip,
+         CASE
+           WHEN ce.is_tip                     THEN 'tip'
+           WHEN ce.subscription_id IS NOT NULL THEN 'subscription'
+           ELSE 'other'
+         END AS source_type,
+         u.id       AS payer_id,
+         u.username AS payer_username,
+         COALESCE(u.display_name, u.username) AS payer_display_name,
+         u.avatar_url AS payer_avatar_url
+       FROM creator_earnings ce
+       LEFT JOIN creator_subscriptions cs ON cs.id = ce.subscription_id
+       LEFT JOIN creator_tips ct          ON ct.earnings_id = ce.id
+       LEFT JOIN users u ON u.id = CASE
+                                     WHEN ce.is_tip THEN ct.payer_id
+                                     ELSE cs.subscriber_id
+                                   END
+       WHERE ce.creator_id = $1
+         AND ce.status NOT IN ('void')
+       ORDER BY ce.created_at DESC
+       LIMIT $2`,
+      [String(req.user.id), limit]
+    );
+    res.json({
+      success: true,
+      transactions: rows.map(r => ({
+        id: r.id,
+        amount_creator: r.amount_creator,
+        amount_gross: r.amount_gross,
+        status: r.status,
+        created_at: r.created_at,
+        available_at: r.available_at,
+        is_tip: r.is_tip,
+        source_type: r.source_type,
+        payer: r.payer_id ? {
+          id: r.payer_id,
+          username: r.payer_username,
+          display_name: r.payer_display_name,
+          avatar_url: r.payer_avatar_url,
+        } : null,
+      })),
+    });
+  } catch (e) {
+    logger.error('GET /api/cashout/transactions failed', { userId: req.user?.id, error: e.message });
+    respondError(res, e);
+  }
+});
+
 // ── Webhooks (no auth — HMAC-validated) ──────────────────────────────────────
 // Mounted by the caller under /api/webhooks/bitrefill and /api/webhooks/transak.
 

@@ -9988,6 +9988,9 @@ export interface CashoutRequestBody {
   // Destination is derived server-side from the creator's Privy wallet
   // (simplified 2026-09-05). Kept optional for legacy callers that still send it.
   destination?: Record<string, unknown>;
+  // Creator-supplied destination Base wallet address (optional override).
+  // When present, funds are sent here instead of the server-side Privy wallet lookup.
+  destination_address?: string;
 }
 
 export interface CashoutRequestResponse {

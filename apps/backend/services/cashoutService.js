@@ -191,8 +191,11 @@ async function _dispatchAndFinalize(order, earningIds, walletAddress, creatorId)
  * @param {string} opts.creatorId
  * @param {number} opts.amountUsd     — minimum requested amount; must be > 0 and <= available_usd. The
  *                                       actual amount paid (order.amount_usd) may be slightly higher.
- * @param {string} opts.lane          — 'meru' | 'btc' | 'dash' | 'usdt_tron' | 'usdt_base'
- * @param {object} opts.destination   — lane-specific payload; see validateLaneDestination
+ * @param {string} opts.lane          — currently only 'privy_wallet'
+ * @param {object} [opts.destination] — optional override; if `destination.address` is a valid Base EVM
+ *                                       address it is used as the payout destination instead of the
+ *                                       creator's stored wallet_address. Useful when a creator wants to
+ *                                       withdraw directly to an external wallet they control.
  * @returns {Promise<{ order: object, dispatch: object }>}
  */
 async function requestCashout({ creatorId, amountUsd, lane, destination }) {
@@ -212,24 +215,37 @@ async function requestCashout({ creatorId, amountUsd, lane, destination }) {
     throw err('INVALID_LANE', `lane must be one of: ${validLanes.join(', ')}`);
   }
 
-  // For the privy_wallet lane the client does NOT supply the destination — we
-  // always send to the creator's own Privy embedded wallet (address stored on
-  // their profile). This eliminates the "did you paste the right address?"
-  // failure mode entirely.
+  // Resolve the payout destination address.
+  //
+  // Priority order:
+  //   1. destination.address supplied by the caller (must be a valid EVM address)
+  //      — allows creators to withdraw directly to any Base wallet they control.
+  //   2. Creator's stored preferred_wallet_address / wallet_address from DB
+  //      (classic behaviour: send to the Privy embedded wallet).
+  //
+  // If neither yields a valid address we throw NO_WALLET_CONFIGURED so the
+  // frontend can prompt the creator to connect / finish wallet setup.
   const walletRow = await query(
     `SELECT COALESCE(NULLIF(preferred_wallet_address, ''), NULLIF(wallet_address, '')) AS addr
        FROM users WHERE id = $1 LIMIT 1`,
     [String(creatorId)]
   );
   const walletAddress = walletRow.rows[0]?.addr || null;
-  if (!walletAddress || !isValidEvmAddress(walletAddress)) {
+
+  const callerAddress = destination?.address;
+  if (callerAddress && isValidEvmAddress(callerAddress)) {
+    // Caller supplied a valid override address — use it.
+    destination = { address: callerAddress.toLowerCase(), chain: 'base', token: 'USDC' };
+  } else if (walletAddress && isValidEvmAddress(walletAddress)) {
+    // Fall back to stored wallet address (original behaviour).
+    destination = { address: walletAddress, chain: 'base', token: 'USDC' };
+  } else {
     throw err(
       'NO_WALLET_CONFIGURED',
       'Connect a wallet first — log in with Privy and finish the wallet setup, then try again.',
       400
     );
   }
-  destination = { address: walletAddress, chain: 'base', token: 'USDC' };
 
   // Minimum cashout floor: $50. Override via MIN_CASHOUT_USD_PER_REQUEST env var if a specific need arises.
   const MIN_CASHOUT_USD = parseFloat(process.env.MIN_CASHOUT_USD_PER_REQUEST || '50');
