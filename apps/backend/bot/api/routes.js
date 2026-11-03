@@ -16406,18 +16406,6 @@ async function _resolveCanonicalPurchase(userId, surface, spec, dbQuery) {
     if (c.creator_subscription_paused) throwErr('subscriptions paused', 423);
     const price = Number(c.creator_price_usd);
     if (!(price > 0)) throwErr('creator has no subscription price', 400);
-
-    // Channels require an active Basic Membership.
-    const { rows: memberRows } = await dbQuery(
-      `SELECT 1 FROM user_entitlements
-        WHERE user_id = $1 AND add_on_id = 'pnp-member'
-          AND is_consumed = FALSE
-          AND (is_lifetime = TRUE OR expires_at > NOW())
-        LIMIT 1`,
-      [String(userId)]
-    );
-    if (memberRows.length === 0) throwErr('basic_membership_required', 402);
-
     return {
       amountUsd: price,
       resolvedSpec: {

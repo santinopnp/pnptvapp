@@ -901,7 +901,6 @@ export function WalletPayCard({
       const isChain = /wrong network|unrecognized chain|chain mismatch|switch chain|network mismatch/i.test(msg);
       const isSubscriptionsPaused = /subscriptions paused/i.test(msg);
       const isCreatorLocked = /creator locked/i.test(msg);
-      const isBasicRequired = /basic_membership_required/i.test(msg);
 
       if (isRateLimited) {
         // Too many retries — route to crypto fallback if available, otherwise surface a clear message.
@@ -938,11 +937,9 @@ export function WalletPayCard({
           ? (es ? "Las suscripciones de este creador están pausadas temporalmente." : "This creator's subscriptions are currently paused.")
         : isCreatorLocked
           ? (es ? "Este creador no acepta suscripciones en este momento." : "This creator isn't accepting subscriptions right now.")
-        : isBasicRequired
-          ? (es ? "Necesitas una Membresía Basic para suscribirte a canales. Obtén tu membresía en /subscribe." : "A Basic Membership is required to subscribe to channels. Get yours at /subscribe.")
           : msg;
       setError(friendly);
-      if (!isUserCancel && !isSubscriptionsPaused && !isCreatorLocked && !isBasicRequired) {
+      if (!isUserCancel && !isSubscriptionsPaused && !isCreatorLocked) {
         reportWalletClientError("sendTransaction", err, {
           surface, amountUsd, address: activeWallet?.address,
           walletType: activeWallet?.walletClientType,

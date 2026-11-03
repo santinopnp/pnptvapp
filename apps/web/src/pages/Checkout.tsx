@@ -37,11 +37,12 @@ import { CryptoInfoModal } from "@/components/payments/CryptoInfoModal";
 // USDC contract on Base — explicit address avoids symbol-resolution ambiguity in the widget.
 const USDC_BASE_ADDRESS = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 
-// Only Basic Membership shows on /subscribe. Channels (PNP Latino TV, creator
-// channels) are purchased separately and require an active Basic Membership.
-// Other plan IDs remain purchasable via direct deep-link (?plan=<id>).
+// Only these three plans show on /subscribe. All others (lifetime, promo,
+// custom) remain purchasable via direct deep-link (?plan=<id>).
 const VISIBLE_PLAN_IDS = new Set([
   "member_monthly",
+  "monthly-pass",
+  "prime-diamond-pass-365d",
 ]);
 const MEMBER_PLAN_IDS = new Set(["member_monthly"]);
 
