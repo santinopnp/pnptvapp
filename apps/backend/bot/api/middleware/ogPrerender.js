@@ -177,7 +177,7 @@ async function getPostOg(postId) {
 async function getProfileOg(userId) {
   try {
     const { rows } = await getPool().query(
-      `SELECT first_name, username, bio, photo_file_id
+      `SELECT first_name, username, bio, photo_file_id, cover_url
        FROM users WHERE id = $1 AND is_deleted = false`,
       [userId]
     );
@@ -187,18 +187,20 @@ async function getProfileOg(userId) {
     const desc = user.bio
       ? user.bio.slice(0, 160) + (user.bio.length > 160 ? '...' : '')
       : `Check out @${handle}'s profile on PNPtv! — The queer PNP community.`;
-    const image = user.photo_file_id && (user.photo_file_id.startsWith('/') || user.photo_file_id.startsWith('http'))
-      ? (user.photo_file_id.startsWith('http') ? user.photo_file_id : `${BASE_URL}${user.photo_file_id}`)
-      : DEFAULT_IMAGE;
+    const toAbs = (u) => !u ? null : u.startsWith('http') ? u : `${BASE_URL}${u}`;
+    const cover = toAbs(user.cover_url);
+    const avatar = toAbs(user.photo_file_id);
+    const image = cover || avatar || DEFAULT_IMAGE;
+    const useCover = !!(cover);
     return {
       title: `@${handle} — PNPtv! Clouds & Slam Network!`,
       description: desc,
       image,
-      imageWidth: 400,
-      imageHeight: 400,
+      imageWidth: useCover ? 1200 : 400,
+      imageHeight: useCover ? 420 : 400,
       url: `${BASE_URL}/profile/${userId}`,
       type: 'profile',
-      twitterCard: 'summary',
+      twitterCard: useCover ? 'summary_large_image' : 'summary',
     };
   } catch (err) {
     logger.warn('OG prerender: profile lookup failed', { userId, error: err.message });
