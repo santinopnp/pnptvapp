@@ -46,7 +46,7 @@ async function createStripeSession({ planId, planName, amountUsd, pnptvUserId, p
   const baseUrl = 'https://pnptv.app';
   const session = await stripe.checkout.sessions.create({
     mode: 'payment',
-    payment_method_types: ['card', 'crypto'],
+    // payment_method_types no longer accepted — methods come from Dashboard settings
     line_items: [{
       price_data: {
         currency: 'usd',
