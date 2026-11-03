@@ -257,7 +257,6 @@ import {
   getWalletEthMainnetBalance,
   getWalletUsdcMainnetBalance,
   getCctpAttestation,
-  requestGasTopup,
   reportWalletClientError,
   linkPrivyIdentity,
   type WalletCheckoutSurface,
@@ -579,7 +578,6 @@ export function WalletPayCard({
   const [loading, setLoading] = _useState(false);
   const [paying, setPaying] = _useState(false);
   const [error, setError] = _useState<string | null>(null);
-  const [gasTopupFailed, setGasTopupFailed] = _useState(false);
   const [success, setSuccess] = _useState(false);
   const [paymentComplete, setPaymentComplete] = _useState(false); // brief "Payment complete" tile before close
   const [lastTxHash, setLastTxHash] = _useState<string | null>(null);
@@ -804,7 +802,7 @@ export function WalletPayCard({
       setError(t.subscribe.priceUnavailableReload);
       return;
     }
-    setError(null); setGasTopupFailed(false); setPaying(true);
+    setError(null); setPaying(true);
     try {
       // Live balance gate: re-fetch before creating the intent so we don't
       // waste a gas topup on a user who has 0 USDC. The component-level `usdc`
@@ -856,49 +854,11 @@ export function WalletPayCard({
 
       let txHash: `0x${string}`;
       if (isEmbedded) {
-        // Privy embedded wallets are pure EOAs — the wallet itself has to pay
-        // gas out of its own ETH. requestGasTopup seeds ~$0.20 in Base ETH
-        // from a platform treasury when the wallet is empty.
-        //
-        // Previously this was best-effort (we proceeded on failure and let the
-        // tx revert with "insufficient funds for gas"), which meant a doomed
-        // signing UI opened whenever the treasury was depleted or rate-limited.
-        // Now we HARD-BLOCK on real top-up failure for embedded wallets,
-        // falling back to the ETH balance snapshot when the top-up endpoint
-        // itself is unreachable (transport error).
-        let gasReady = false;
-        try {
-          const topupResult = await requestGasTopup(activeWallet.address);
-          if (topupResult.ok || topupResult.skipped) {
-            gasReady = true;
-          } else {
-            reportWalletClientError("gasTopup", new Error(topupResult.reason || "topup_failed"), {
-              surface, amountUsd, address: activeWallet.address, walletType: activeWallet.walletClientType,
-            });
-            // Some code paths return ok=false with reason=already_funded /
-            // sufficient when Alchemy already shows a non-zero ETH balance;
-            // honor those as a successful outcome.
-            if (/already_funded|sufficient/i.test(topupResult.reason || "")) gasReady = true;
-          }
-        } catch (gasErr: unknown) {
-          reportWalletClientError("gasTopup", gasErr, {
-            surface, amountUsd, address: activeWallet.address, walletType: activeWallet.walletClientType,
-          });
-          // Transport error — fall back to the component-level ETH balance
-          // snapshot. If it's > 0 we assume the wallet already has some gas
-          // and a tx attempt may still succeed. If it's 0 or null, abort.
-          if ((eth ?? 0) > 0) gasReady = true;
-        }
-        if (!gasReady) {
-          setError(es
-            ? "No pudimos cargar el gas de tu billetera. Conectá una wallet externa (MetaMask/Trust) con ETH propio, o reintentá en un minuto."
-            : "Could not prepare wallet gas. Connect an external wallet (MetaMask/Trust) with your own ETH, or retry in a minute.");
-          setGasTopupFailed(true);
-          return; // finally{} resets `paying`
-        }
+        // sponsor:true — Privy uses fee sponsorship (User Pays from USDC) so
+        // no separate ETH top-up is needed. Gas is bundled with the transfer.
         const res = await privySendTransaction(
           { chainId: 8453, to: _USDC_BASE as `0x${string}`, data, value: "0" },
-          { sponsor: false, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
+          { sponsor: true, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
         );
         txHash = res.hash as `0x${string}`;
       } else {
@@ -1411,15 +1371,6 @@ export function WalletPayCard({
         </div>
       )}
       {error && offerOpenInBrowser && <OpenInBrowserButton es={es} />}
-      {gasTopupFailed && (
-        <button
-          type="button"
-          onClick={handleConnectExternal}
-          className="w-full py-2 rounded-xl text-xs font-semibold text-white/80 border border-white/15 bg-white/[0.04] active:scale-[0.98] transition-transform"
-        >
-          {es ? "🔗 Conectar wallet externa (MetaMask / Trust)" : "🔗 Connect external wallet (MetaMask / Trust)"}
-        </button>
-      )}
       {connectError && (
         <div className="text-[11px] text-red-300 bg-red-500/10 border border-red-500/30 rounded-md px-2 py-1.5">
           {connectError}
@@ -2176,15 +2127,13 @@ export function WalletHomeSheet({ onClose }: { onClose: () => void }) {
         metadata: { source: "wallet_dust_convert", asset },
       });
 
-      try { await requestGasTopup(activeWallet.address); } catch { /* non-fatal */ }
-
       let txHash: `0x${string}`;
       if (asset === "eth") {
         const weiExpected = (intent as { amountWeiExpected?: string }).amountWeiExpected;
         if (!intent.receivingAddress || !weiExpected) throw new Error("intent_missing_fields");
         const res = await privySendTransaction(
           { chainId: 8453, to: intent.receivingAddress as `0x${string}`, value: weiExpected },
-          { sponsor: false, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
+          { sponsor: true, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
         );
         txHash = res.hash as `0x${string}`;
       } else {
@@ -2195,7 +2144,7 @@ export function WalletHomeSheet({ onClose }: { onClose: () => void }) {
         });
         const res = await privySendTransaction(
           { chainId: 8453, to: _USDC_BASE as `0x${string}`, data, value: "0" },
-          { sponsor: false, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
+          { sponsor: true, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
         );
         txHash = res.hash as `0x${string}`;
       }
@@ -2619,12 +2568,9 @@ export function WalletHomeSheet({ onClose }: { onClose: () => void }) {
           args: [to as `0x${string}`, parseUnits(amtNum.toFixed(6), 6)],
         });
         if (isActiveEmbedded) {
-          // Base EOA — needs its own ETH for gas. requestGasTopup seeds ~$0.20
-          // when the wallet is empty; best-effort.
-          await requestGasTopup(activeWallet.address);
           const res = await privySendTransaction(
             { chainId: 8453, to: _USDC_BASE, data, value: "0" },
-            { sponsor: false, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
+            { sponsor: true, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
           );
           txHash = res.hash;
         } else {
@@ -2641,10 +2587,9 @@ export function WalletHomeSheet({ onClose }: { onClose: () => void }) {
         // Native ETH transfer on Base
         const valueWei = parseEther(amtNum.toFixed(18));
         if (isActiveEmbedded) {
-          await requestGasTopup(activeWallet.address);
           const res = await privySendTransaction(
             { chainId: 8453, to: to as `0x${string}`, value: valueWei.toString() },
-            { sponsor: false, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
+            { sponsor: true, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
           );
           txHash = res.hash;
         } else {

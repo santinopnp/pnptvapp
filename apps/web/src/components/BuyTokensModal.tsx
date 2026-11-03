@@ -10,7 +10,6 @@ import {
   getWalletUsdcMainnetBalance,
   activateTokenCode,
   assertPaymentUrl,
-  requestGasTopup,
   reportWalletClientError,
   getEmbeddedWalletUsdc,
   sweepEmbeddedToRush,
@@ -256,20 +255,9 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
       if (!intent.amountWeiExpected) throw new Error("intent_missing_eth_amount");
       const valueWei = BigInt(intent.amountWeiExpected);
       if (isEmbedded) {
-        // Base EOA — needs its own ETH for gas. requestGasTopup seeds ~$0.20
-        // when the wallet is empty; best-effort so we still attempt the tx if
-        // treasury is unavailable (fallback to pre-existing behavior).
-        // Instrumented (2026-09-06): capture topup failures so we can spot
-        // treasury outages or user daily-cap hits behind silent tx errors.
-        const topupResult = await requestGasTopup(activeWallet.address);
-        if (!topupResult.ok && !topupResult.skipped) {
-          reportWalletClientError("gasTopup", new Error(topupResult.reason || "topup_failed"), {
-            surface: "rush", amountUsd: amountUsdOverride, address: activeWallet.address, walletType: activeWallet.walletClientType,
-          });
-        }
         const res = await privySendTransaction(
           { chainId: 8453, to: intent.receivingAddress as `0x${string}`, value: valueWei.toString() },
-          { sponsor: false, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
+          { sponsor: true, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
         );
         txHash = res.hash;
       } else {
@@ -291,15 +279,9 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
         args: [intent.receivingAddress as `0x${string}`, parseUnits(intent.amountUsdc.toFixed(6), 6)],
       });
       if (isEmbedded) {
-        const topupResult = await requestGasTopup(activeWallet.address);
-        if (!topupResult.ok && !topupResult.skipped) {
-          reportWalletClientError("gasTopup", new Error(topupResult.reason || "topup_failed"), {
-            surface: "rush", amountUsd: amountUsdOverride, address: activeWallet.address, walletType: activeWallet.walletClientType,
-          });
-        }
         const res = await privySendTransaction(
           { chainId: 8453, to: USDC_BASE_ADDRESS, data, value: "0" },
-          { sponsor: false, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
+          { sponsor: true, address: activeWallet.address, uiOptions: { showWalletUIs: true } }
         );
         txHash = res.hash;
       } else {
@@ -734,15 +716,6 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
         await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x2105" }] });
       } catch (_) {}
 
-      // Seed ETH for gas — embedded wallets holding only USDC have 0 ETH.
-      // Same pattern as _executeIntent. Best-effort: still attempt tx on failure.
-      const topupResult = await requestGasTopup(embeddedWallet.address);
-      if (!topupResult.ok && !topupResult.skipped) {
-        reportWalletClientError("gasTopup", new Error(topupResult.reason || "topup_failed"), {
-          surface: "sweep", address: embeddedWallet.address,
-        });
-      }
-
       const data = encodeFunctionData({
         abi: USDC_TRANSFER_ABI,
         functionName: "transfer",
@@ -751,7 +724,7 @@ export function BuyTokensModal({ isOpen, onClose, onSuccess, dpnsHandle: _dpnsHa
 
       const tx = await privySendTransaction(
         { chainId: 8453, to: USDC_BASE_ADDRESS, data, value: "0" },
-        { sponsor: false, address: embeddedWallet.address, uiOptions: { showWalletUIs: true } }
+        { sponsor: true, address: embeddedWallet.address, uiOptions: { showWalletUIs: true } }
       );
 
       const bonusCampaign = new URLSearchParams(window.location.search).get("walletBonus");
