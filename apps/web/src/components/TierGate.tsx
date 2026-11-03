@@ -89,9 +89,9 @@ function PrimeUpsell() {
     <div className="page-container flex items-center justify-center min-h-[60vh]">
       <Card className="max-w-md w-full p-6">
         <div className="text-center mb-6">
-          <div className="w-16 h-16 rounded-full bg-[#D4007A]/20 flex items-center justify-center mx-auto mb-4">
+          <div className="w-16 h-16 rounded-full bg-pnp-accent/20 flex items-center justify-center mx-auto mb-4">
             <svg
-              className="w-8 h-8 text-[#D4007A]"
+              className="w-8 h-8 text-pnp-accent"
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
@@ -154,9 +154,9 @@ function MemberUpsell() {
     <div className="page-container flex items-center justify-center min-h-[60vh]">
       <Card className="max-w-md w-full p-6">
         <div className="text-center mb-6">
-          <div className="w-16 h-16 rounded-full bg-[#D4007A]/20 flex items-center justify-center mx-auto mb-4">
+          <div className="w-16 h-16 rounded-full bg-pnp-accent/20 flex items-center justify-center mx-auto mb-4">
             <svg
-              className="w-8 h-8 text-[#D4007A]"
+              className="w-8 h-8 text-pnp-accent"
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"

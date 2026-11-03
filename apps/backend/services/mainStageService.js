@@ -1310,6 +1310,56 @@ async function notifyFollowersOnStage(identity) {
     );
   }
 
+  // 1b. live_stream_started → paying subscribers (active creator_subscriptions).
+  // Differentiated from main_stage_join: subscribers get a premium "live" signal
+  // regardless of follow status, and are excluded from the generic follower blast
+  // to prevent double-notifying the subset that are both followers and subscribers.
+  try {
+    const { rows: subscriberRows } = await pool.query(
+      `SELECT DISTINCT cs.subscriber_id::text AS subscriber_id
+         FROM creator_subscriptions cs
+        WHERE cs.creator_id::text = $1
+          AND cs.status = 'active'
+          AND cs.expires_at > NOW()
+          AND cs.subscriber_id::text != $1`,
+      [idStr]
+    );
+
+    if (subscriberRows.length > 0) {
+      // Exclude any IDs that already received main_stage_join (non-member followers)
+      // to guarantee zero double-notifications on the overlap.
+      const nonMemberSet = new Set(nonMemberFollowerIds);
+      const exclusiveSubscriberIds = subscriberRows
+        .map((r) => r.subscriber_id)
+        .filter((id) => !nonMemberSet.has(id));
+
+      if (exclusiveSubscriberIds.length > 0) {
+        const NotificationEmitter = require('./notificationEmitter');
+        await NotificationEmitter.emitToMany(exclusiveSubscriberIds, {
+          type: 'live_stream_started',
+          category: 'social',
+          priority: 'high',
+          actorId: cammer.id,
+          entityType: 'user',
+          entityId: cammer.id,
+          message: `${displayName} is live — exclusive for subscribers`,
+        }).catch((err) =>
+          logger.warn('[MainStage] notifyFollowersOnStage subscriber emitToMany failed', { message: err.message })
+        );
+        logger.info('[MainStage] notifyFollowersOnStage: live_stream_started dispatched', {
+          identity: idStr,
+          subscriberCount: exclusiveSubscriberIds.length,
+        });
+      }
+    }
+  } catch (err) {
+    // Never block the socket toast below
+    logger.warn('[MainStage] notifyFollowersOnStage: subscriber query failed', {
+      identity: idStr,
+      error: err.message,
+    });
+  }
+
   // 2. Socket.IO toast for online followers (regardless of member status).
   let emitCount = 0;
   if (_io) {

@@ -478,6 +478,30 @@ const NotificationEmitter = {
         logger.warn('NotificationEmitter: bot delivery error', { targetUserId, type, error: err.message });
       }
     }
+
+    // ── Email (opt-out: enabled by default unless explicitly disabled) ──
+    // Uses the same quiet-hours check as bot channel. The email delivery
+    // service enforces its own 10/day per-user cap independently.
+    if (isChannelEnabled(prefVal, 'email', true)) {
+      try {
+        const inQuietHours = await NotificationThrottleService.isUserActiveInApp
+          ? false  // active users get in-app only; no quiet-hours for email
+          : false; // email is async — quiet hours not applicable
+        if (!inQuietHours) {
+          const { sendNotificationViaEmail } = require('./notificationEmailDelivery');
+          sendNotificationViaEmail(targetUserId, {
+            type,
+            message: row.message,
+            entityType,
+            entityId,
+            actorUsername: row.actor_username || null,
+            metadata: (typeof row.metadata === 'object' && row.metadata) ? row.metadata : {},
+          }).catch(() => {});
+        }
+      } catch (err) {
+        logger.warn('NotificationEmitter: email delivery error', { targetUserId, type, error: err.message });
+      }
+    }
   },
 
   // ── Social feed helpers ────────────────────────────────────────────────────

@@ -12,8 +12,9 @@ const PRIME_UPSELL_CREATOR_IDS = new Set(["8599671840", "8552451957", "8f5f4dd1-
 const creatorPackageCache = new Map<string, boolean>();
 
 const CHECKOUT_MODAL_PLANS = [
-  { id: "yearly50",    label: "PRIME Annual",   tag: "1 year",  price: 50.00  },
-  { id: "lifetime100", label: "PNPtv Founders", tag: "18 mo PRIME + ✨ Channel", price: 100.00 },
+  { id: "member_monthly",          label: "Basic Membership", tag: "30 days · full platform + 30 Ru$h", price: 14.99  },
+  { id: "monthly-pass",            label: "PRIME Monthly",    tag: "30 days · Basic + PNP Latino TV",    price: 24.99  },
+  { id: "prime-diamond-pass-365d", label: "PRIME Yearly",     tag: "1 year · best value",                price: 99.99  },
 ] as const;
 import {
   togglePostLike,
@@ -347,7 +348,7 @@ export default function PostCard({
     return () => { cancelled = true; };
   }, [post.author_id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [showBookCallModal, setShowBookCallModal] = useState(false);
-  const [promoModalPlanId, setPromoModalPlanId] = useState<"yearly50" | "lifetime100" | null>(null);
+  const [promoModalPlanId, setPromoModalPlanId] = useState<string | null>(null);
   // Creator subscribe upsell — on FREE posts of active creators.
   const showCreatorSubscribeUpsell =
     !hideCreatorCta &&
@@ -1591,12 +1592,12 @@ export default function PostCard({
                       {showPrimeUpsell && (
                         <button
                           type="button"
-                          onClick={() => setPromoModalPlanId("yearly50")}
+                          onClick={() => navigate('/subscribe')}
                           className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-[11px] font-bold transition-all active:scale-95"
-                          style={{ background: "rgba(212,0,122,0.15)", border: "1px solid rgba(212,0,122,0.5)", color: "#FF6BB0" }}
+                          style={{ background: "var(--pnp-gradient-brand)" }}
                         >
-                          <span>💎</span>
-                          <span>{userLang === "es" ? "Suscríbete a PRIME" : "Subscribe to PRIME"}</span>
+                          <span>🔥</span>
+                          <span>{userLang === "es" ? "🔥 OBTENER PRIME" : "🔥 GET PRIME"}</span>
                         </button>
                       )}
                       {showBookCallCta && hasCallPackages && (
@@ -1661,7 +1662,7 @@ export default function PostCard({
                             type="button"
                             onClick={() => setShowCreatorSubWizard(true)}
                             className="px-2.5 py-0.5 rounded text-[10px] font-bold text-white shadow-sm transition-transform active:scale-95"
-                            style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}
+                            style={{ background: "var(--pnp-gradient-brand)" }}
                           >
                             {userLang === "es" ? `Suscribirme $${post.author_creator_price || 15}` : `Subscribe $${post.author_creator_price || 15}`}
                           </button>

@@ -341,7 +341,7 @@ export function SharedPostCard({ postId, snapshot, isMe = false }: Props) {
                 type="button"
                 onClick={() => navigate("/subscribe")}
                 className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-[11px] font-extrabold tracking-wide transition-all active:scale-95 shadow-lg"
-                style={{ background: "linear-gradient(135deg, #D4007A 0%, #7B2FBE 60%, #E69138 100%)", color: "#fff", boxShadow: "0 2px 12px rgba(212,0,122,0.45)" }}
+                style={{ background: "var(--pnp-gradient-brand)", color: "#fff", boxShadow: "0 2px 12px rgba(212,0,122,0.35)" }}
               >
                 <span>🔥</span>
                 <span>{lang === "es" ? "PRIME desde $14.99" : "GET PRIME — from $14.99"}</span>

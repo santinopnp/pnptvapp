@@ -31,18 +31,16 @@ function AnimatedCounter({ value }: { value: number }) {
 }
 
 const PRIME_PLANS = [
-  { id: "prime-week-pass-7d",      label: "PRIME Week Pass",        duration: "7 days",       price: "15",    isRecurring: false, recommended: false },
-  { id: "monthly-pass",            label: "PRIME Monthly",          duration: "30 days",      price: "24.99", isRecurring: true,  recommended: true  },
-  { id: "prime-diamond-pass-365d", label: "PRIME Diamond",          duration: "1 year",       price: "99.99", isRecurring: false, recommended: false },
-  { id: "lifetime80",              label: "Founders Membership",    duration: "18 mo PRIME",  price: "100",   isRecurring: false, recommended: false },
+  { id: "member_monthly",          label: "Basic Membership",      duration: "30 days",  price: "14.99", isRecurring: true,  recommended: false },
+  { id: "monthly-pass",            label: "PRIME Monthly",         duration: "30 days",  price: "24.99", isRecurring: true,  recommended: true  },
+  { id: "prime-diamond-pass-365d", label: "PRIME Yearly",          duration: "1 year",   price: "99.99", isRecurring: false, recommended: false },
 ] as const;
 
 type CheckoutModalPlan = { id: string; label: string; tag?: string; price: number; weekend?: boolean };
 const CHECKOUT_MODAL_PLANS: CheckoutModalPlan[] = [
-  { id: "prime-week-pass-7d",      label: "PRIME Week Pass", tag: "7 days",  price: 14.99 },
-  { id: "monthly-pass",            label: "PRIME Monthly",   tag: "30 days", price: 24.99 },
-  { id: "prime-diamond-pass-365d", label: "PRIME Diamond",   tag: "1 year",  price: 99.99 },
-  { id: "prime-lifetime-249",      label: "PRIME Lifetime",  tag: "Forever", price: 249.99 },
+  { id: "member_monthly",          label: "Basic Membership", tag: "30 days · full platform + 30 Ru$h", price: 14.99 },
+  { id: "monthly-pass",            label: "PRIME Monthly",    tag: "30 days · Basic + PNP Latino TV",    price: 24.99 },
+  { id: "prime-diamond-pass-365d", label: "PRIME Yearly",     tag: "1 year · best value",                price: 99.99 },
 ];
 import { MentionText } from "@/components/MentionText";
 import { MentionInput } from "@/components/MentionInput";
@@ -1515,7 +1513,7 @@ export default function SocialPostCard({
                       }}
                       disabled={unlockPrime && inlineCheckout.launching}
                       className="px-5 py-2.5 rounded-xl text-xs font-bold text-white shadow-lg transition-all hover:scale-[1.02] active:scale-95 disabled:opacity-60"
-                      style={{ background: unlockPrime ? "linear-gradient(135deg, #D4007A, #7B61FF)" : "linear-gradient(135deg, #D4007A, #E69138)" }}
+                      style={{ background: "var(--pnp-gradient-brand)" }}
                     >
                       {unlockPrime && inlineCheckout.launching ? (lang === "es" ? "Abriendo…" : "Opening…") : `🔒 ${ctaLabel}`}
                     </button>
@@ -2201,7 +2199,7 @@ export default function SocialPostCard({
                           type="button"
                           onClick={() => setShowCreatorSubWizard(true)}
                           className="px-2.5 py-0.5 rounded text-[10px] font-bold text-white shadow-sm transition-transform active:scale-95"
-                          style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}
+                          style={{ background: "var(--pnp-gradient-brand)" }}
                         >
                           {lang === "es" ? `Suscribirme $${post.author_creator_price || 15}` : `Subscribe $${post.author_creator_price || 15}`}
                         </button>
@@ -2237,9 +2235,9 @@ export default function SocialPostCard({
                   {showPrimeUpsell && (
                     <button
                       type="button"
-                      onClick={() => { setPromoModalPlanId(null); setShowPromoModal(true); }}
+                      onClick={() => navigate('/subscribe')}
                       className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-[11px] font-extrabold tracking-wide transition-all active:scale-95 shadow-lg"
-                      style={{ background: "linear-gradient(135deg, #D4007A 0%, #7B2FBE 60%, #E69138 100%)", color: "#fff", boxShadow: "0 2px 12px rgba(212,0,122,0.45)" }}
+                      style={{ background: "var(--pnp-gradient-brand)", color: "#fff", boxShadow: "0 2px 12px rgba(212,0,122,0.35)" }}
                     >
                       <span>🔥</span>
                       <span>{lang === "es" ? "PRIME desde $14.99" : "GET PRIME — from $14.99"}</span>
@@ -2279,7 +2277,7 @@ export default function SocialPostCard({
                   <a
                     href={`/c/${encodeURIComponent(post.author_username)}`}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-white shadow-sm transition-all hover:scale-[1.02]"
-                    style={{ background: "linear-gradient(135deg, #D4007A, #7B61FF)" }}
+                    style={{ background: "var(--pnp-gradient-brand)" }}
                   >
                     <span>▶</span>
                     {lang === "es"
@@ -3126,7 +3124,7 @@ export default function SocialPostCard({
                     <h2 className="text-white text-base font-bold leading-none">
                       {selectedPlan
                         ? selectedPlan.label
-                        : (es ? "Elige tu plan PRIME" : "Choose your PRIME plan")}
+                        : (es ? "Elige tu membresía" : "Choose a membership")}
                     </h2>
                   </div>
                 </div>
@@ -3155,7 +3153,7 @@ export default function SocialPostCard({
                       type="button"
                       onClick={() => { window.location.href = `/checkout?plan=${selectedPlan.id}`; }}
                       className="w-full py-3.5 rounded-xl font-bold text-sm text-white transition-all active:scale-[0.98]"
-                      style={{ background: "linear-gradient(135deg, #D4007A, #9B00B0)", minHeight: 52, boxShadow: "0 4px 20px rgba(212,0,122,0.4)" }}
+                      style={{ background: "var(--pnp-gradient-brand)", minHeight: 52, boxShadow: "0 4px 20px rgba(212,0,122,0.35)" }}
                     >
                       {`Pay $${selectedPlan.price} · ${selectedPlan.label}`}
                     </button>

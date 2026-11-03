@@ -397,6 +397,25 @@ async function broadcastGoingLive(bot, creatorId, channelRef, opts = {}, streamI
       return { dispatched: 0, skippedDedup: true };
     }
 
+    // Cross-service dedup: claim the same Redis key used by
+    // mainStageService.notifyFollowersOnStage so both services share a single
+    // "first caller wins" gate. If mainStageService ran first and set this key,
+    // we skip the follower fan-out to avoid doubling push notifications.
+    // If we run first, we claim the key and mainStageService will skip its
+    // emitToMany pass when it fires.
+    const redis = getRedis();
+    const sharedDedupeKey = `mainstage:socket:sent:${creatorId}`;
+    const claimedSharedKey = redis
+      ? await redis.set(sharedDedupeKey, '1', 'EX', 15 * 60, 'NX').catch(() => null)
+      : null;
+    if (claimedSharedKey === null && redis) {
+      // mainStageService already fired the follower notification — skip the
+      // push fan-out here so followers don't receive two identical alerts.
+      // DMs, groups, X post, and Main Stage socket event still proceed below.
+      logger.info('goingLiveBroadcast: shared dedup key present — skipping push fan-out (mainStageService fired first)', { creatorId, channelRef });
+    }
+    const skipPushFanout = claimedSharedKey === null && redis !== null;
+
     const [creatorName, dmFollowers, pushFollowers, creatorPhotoUrl] = await Promise.all([
       resolveCreatorName(creatorId),
       loadFollowers(creatorId),
@@ -460,11 +479,13 @@ async function broadcastGoingLive(bot, creatorId, channelRef, opts = {}, streamI
       return { dispatched: 0, skippedDedup: false };
     }
 
-    // 4. Telegram DM to opted-in followers
-    // 5. Web-push to opted-in followers (deep link → /live/{channelRef})
+    // 4. Telegram DM to opted-in followers (always — Telegram DMs are separate
+    //    from the push channel controlled by the shared dedup key)
+    // 5. Web-push to opted-in followers — skipped when mainStageService already
+    //    fired push via the NotificationEmitter path (skipPushFanout = true).
     const [dmSent, pushSent] = await Promise.all([
       bot ? sendTelegramDMs(bot, dmFollowers, creatorName, channelRef, customMessage) : Promise.resolve(0),
-      sendPushNotifications(pushFollowers, creatorName, channelRef, creatorPhotoUrl),
+      skipPushFanout ? Promise.resolve(0) : sendPushNotifications(pushFollowers, creatorName, channelRef, creatorPhotoUrl),
     ]);
 
     logger.info('goingLiveBroadcast: fan-out complete', {
@@ -474,6 +495,7 @@ async function broadcastGoingLive(bot, creatorId, channelRef, opts = {}, streamI
       pushFollowers: pushFollowers.length,
       dmSent,
       pushSent,
+      skipPushFanout,
     });
 
     return { dispatched: dmSent + pushSent, skippedDedup: false };
