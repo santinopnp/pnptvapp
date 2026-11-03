@@ -27,6 +27,9 @@ DECLARE
   v_new_follows      NUMERIC;
   v_retention_30d    NUMERIC;
 
+  -- Community extra
+  v_mainstage_sessions NUMERIC;
+
   -- Trust & Safety (rolling 30d)
   v_reports_30d      NUMERIC;
   v_mod_sla_pct      NUMERIC;
@@ -111,6 +114,10 @@ BEGIN
       AND is_deleted = false
   ) returned;
 
+  SELECT COUNT(*) INTO v_mainstage_sessions
+  FROM main_stage_sessions
+  WHERE joined_at >= NOW() - INTERVAL '30 days';
+
   -- ── Trust & Safety ──────────────────────────────────────────────────────────
 
   SELECT COUNT(*) INTO v_reports_30d
@@ -149,6 +156,7 @@ BEGIN
     (snap_date, 'community.messages_30d',      v_messages_sent),
     (snap_date, 'community.new_follows_30d',   v_new_follows),
     (snap_date, 'community.retention_30d_pct', v_retention_30d),
+    (snap_date, 'community.mainstage_sessions_30d', v_mainstage_sessions),
     (snap_date, 'trust.reports_30d',           v_reports_30d),
     (snap_date, 'trust.mod_sla_pct',           v_mod_sla_pct)
   ON CONFLICT (snapshot_date, metric) DO UPDATE
