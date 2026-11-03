@@ -291,28 +291,28 @@ function finalizeConfirmedPayment({
     }
   });
 
-  // On-chain split for onramp payments (on-chain BYOUSDC skips — Privy policy
-  // handles the split server-side via the user's wallet signing).
-  if (isOnramp) {
-    setImmediate(async () => {
-      if (process.env.PRIME_SPLIT_DISABLED === 'true') {
-        logger.info('[privyCheckout] split skipped — PRIME_SPLIT_DISABLED', { checkoutPaymentId, amountUsd: receivedUsd });
-      } else {
-        try {
-          const result = await executeSplit(receivedUsd);
-          logger.info('[privyCheckout] split executed', { checkoutPaymentId, amountUsd: receivedUsd, result });
-        } catch (err) {
-          logger.error('[privyCheckout] split failed — manual settle required', {
-            checkoutPaymentId, amountUsd: receivedUsd, err: err.message,
-          });
-        }
+  // On-chain 35/35/20/10 split — runs for ALL confirmed payments (both
+  // on-ramp and BYOUSDC). The split signer is Carlos's TEE wallet, which is
+  // also the receiver, so both payment modes deposit into the same wallet
+  // and the split executes from there. Kill switch: PRIME_SPLIT_DISABLED=true.
+  setImmediate(async () => {
+    if (process.env.PRIME_SPLIT_DISABLED === 'true') {
+      logger.info('[privyCheckout] split skipped — PRIME_SPLIT_DISABLED', { checkoutPaymentId, amountUsd: receivedUsd });
+    } else {
+      try {
+        const result = await executeSplit(receivedUsd);
+        logger.info('[privyCheckout] split executed', { checkoutPaymentId, amountUsd: receivedUsd, isOnramp, result });
+      } catch (err) {
+        logger.error('[privyCheckout] split failed — manual settle required', {
+          checkoutPaymentId, amountUsd: receivedUsd, isOnramp, err: err.message,
+        });
       }
-      await new Promise(r => setTimeout(r, 15_000));
-      await _triggerEarnDeposits(receivedUsd).catch(err =>
-        logger.warn('[privyCheckout] earn deposit error', { err: err.message })
-      );
-    });
-  }
+    }
+    await new Promise(r => setTimeout(r, 15_000));
+    await _triggerEarnDeposits(receivedUsd).catch(err =>
+      logger.warn('[privyCheckout] earn deposit error', { err: err.message })
+    );
+  });
 
   // Slack payment success notification.
   setImmediate(async () => {
