@@ -167,6 +167,18 @@ async function handleStripeWebhook(rawBody, signature) {
     }
   }
 
+  if (event.type === 'crypto_onramp_session.fulfillment.fulfilled') {
+    const session = event.data.object;
+    try {
+      await handleOnrampWebhookFulfilled(session);
+    } catch (err) {
+      logger.error('[stripeOnramp] webhook handler error', {
+        sessionId: session.id, err: err.message,
+      });
+      return { ok: false, error: 'onramp_fulfill_error' };
+    }
+  }
+
   return { ok: true };
 }
 
@@ -275,4 +287,169 @@ async function _fulfillStripePayment({ sessionId, planId, pnptvUserId, privyUser
   return { ok: true, pending: true, checkoutPaymentId, planId };
 }
 
-module.exports = { createStripeSession, verifyAndFulfillStripeSession, handleStripeWebhook };
+// ── Stripe Hosted On-ramp ─────────────────────────────────────────────────────
+
+/**
+ * Creates a Stripe Hosted On-ramp session.
+ *
+ * The on-ramp lets users buy USDC with a card on Stripe's hosted page at
+ * https://crypto.link.com. The purchased USDC goes directly to receiverAddress
+ * (one of our split wallets). We record a pending checkout_payment; the existing
+ * Alchemy reconciliation cron confirms it once the USDC lands on-chain.
+ *
+ * Uses stripe.rawRequest() because stripe.crypto.onrampSessions is not yet
+ * available in stripe-node v23.
+ *
+ * @param {object}  opts
+ * @param {string}  opts.planId
+ * @param {string}  opts.planName
+ * @param {number}  opts.amountUsd
+ * @param {string}  opts.receiverAddress    — where USDC should land (our split wallet)
+ * @param {string}  [opts.pnptvUserId]
+ * @param {string}  [opts.privyUserId]
+ * @param {string}  [opts.email]
+ * @returns {Promise<{ ok: boolean, sessionId?: string, redirectUrl?: string, checkoutPaymentId?: number, error?: string }>}
+ */
+async function createOnrampSession({ planId, planName, amountUsd, receiverAddress, pnptvUserId, privyUserId, email }) {
+  if (!receiverAddress || !/^0x[a-fA-F0-9]{40}$/.test(receiverAddress)) {
+    return { ok: false, error: 'receiver_address_required' };
+  }
+
+  const stripe = getStripe();
+
+  let session;
+  try {
+    // stripe.crypto.onrampSessions not in SDK v23 — use rawRequest()
+    session = await stripe.rawRequest('POST', '/v1/crypto/onramp_sessions', {
+      transaction_details: {
+        destination_currency:  'usdc',
+        destination_network:   'base',
+        destination_amount:    String(amountUsd.toFixed(2)),
+        wallet_addresses:      { base: receiverAddress },
+        lock_wallet_address:   true,
+      },
+      metadata: {
+        planId,
+        planName:    planName    || '',
+        pnptvUserId: pnptvUserId || '',
+        privyUserId: privyUserId || '',
+        email:       email       || '',
+        source:      'checkout_onramp',
+      },
+    });
+  } catch (err) {
+    logger.error('[stripeOnramp] session creation failed', { planId, err: err.message });
+    return { ok: false, error: 'stripe_api_error', message: err.message };
+  }
+
+  if (!session?.redirect_url) {
+    logger.error('[stripeOnramp] session has no redirect_url', { sessionId: session?.id });
+    return { ok: false, error: 'no_redirect_url' };
+  }
+
+  logger.info('[stripeOnramp] session created', {
+    sessionId: session.id, planId, receiverAddress, amountUsd,
+  });
+
+  // Record a pending checkout_payment — Alchemy reconciliation cron confirms once USDC arrives
+  const txHash = `onramp_${session.id}`;
+  let checkoutPaymentId;
+  try {
+    const { rows } = await query(
+      `INSERT INTO checkout_payments
+         (tx_hash, plan_id, pnptv_user_id, privy_user_id, amount_usd,
+          recipient_address, chain, token, status, buyer_email, kind, metadata)
+       VALUES ($1,$2,$3,$4,$5,$6,'base','USDC','pending',$7,'plan',$8)
+       ON CONFLICT (lower(tx_hash)) DO UPDATE
+         SET status = 'pending',
+             pnptv_user_id = COALESCE(EXCLUDED.pnptv_user_id, checkout_payments.pnptv_user_id)
+       RETURNING id`,
+      [
+        txHash,
+        planId,
+        pnptvUserId || null,
+        privyUserId || null,
+        amountUsd,
+        receiverAddress,
+        email || null,
+        JSON.stringify({ source: 'stripe_onramp', sessionId: session.id }),
+      ],
+    );
+    checkoutPaymentId = rows[0]?.id;
+  } catch (err) {
+    logger.warn('[stripeOnramp] pending payment insert failed — continuing anyway', { err: err.message });
+  }
+
+  return {
+    ok: true,
+    sessionId:        session.id,
+    redirectUrl:      session.redirect_url,
+    checkoutPaymentId: checkoutPaymentId || null,
+  };
+}
+
+/**
+ * Handles crypto_onramp_session.fulfillment.fulfilled webhook.
+ * Confirms the pending checkout_payment that was created by createOnrampSession().
+ * Grants entitlements if the user is known.
+ */
+async function handleOnrampWebhookFulfilled(session) {
+  const sessionId = session.id;
+  const { planId, pnptvUserId, privyUserId, email } = session.metadata || {};
+
+  if (!planId) {
+    logger.warn('[stripeOnramp] webhook: no planId in metadata', { sessionId });
+    return;
+  }
+
+  const txHash = `onramp_${sessionId}`;
+
+  // Update pending → confirmed
+  const { rows } = await query(
+    `UPDATE checkout_payments SET status = 'confirmed', fulfilled_at = NOW()
+       WHERE tx_hash = $1
+     RETURNING id, pnptv_user_id, plan_id`,
+    [txHash],
+  );
+
+  const row = rows[0];
+  if (!row) {
+    // Session not in DB (created before we added pending recording, or race)
+    logger.warn('[stripeOnramp] webhook: no pending row found', { txHash });
+    return;
+  }
+
+  const resolvedUserId = row.pnptv_user_id || pnptvUserId || null;
+  if (!resolvedUserId) {
+    logger.info('[stripeOnramp] webhook: payment confirmed, no user linked yet', { txHash });
+    return;
+  }
+
+  const PlanModel = require('../models/Plan');
+  let plan;
+  try { plan = await PlanModel.getById(row.plan_id || planId); } catch {}
+  if (!plan?.addOns?.length) {
+    logger.warn('[stripeOnramp] webhook: plan not found or no addOns', { planId: row.plan_id });
+    return;
+  }
+
+  try {
+    const { _grantEntitlements } = require('./privyCheckoutService');
+    const grantResult = await _grantEntitlements({
+      pnptvUserId: resolvedUserId, plan, txHash, checkoutPaymentId: row.id,
+    });
+    logger.info('[stripeOnramp] entitlements granted via webhook', {
+      sessionId, planId, pnptvUserId: resolvedUserId, newGrantCount: grantResult.newGrantCount,
+    });
+  } catch (err) {
+    logger.error('[stripeOnramp] entitlement grant failed', { sessionId, err: err.message });
+  }
+}
+
+module.exports = {
+  createStripeSession,
+  verifyAndFulfillStripeSession,
+  handleStripeWebhook,
+  createOnrampSession,
+  handleOnrampWebhookFulfilled,
+};

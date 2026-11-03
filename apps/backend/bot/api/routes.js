@@ -25050,6 +25050,71 @@ app.post(
 );
 
 /**
+ * POST /api/checkout/stripe/onramp-session
+ *
+ * Creates a Stripe Hosted On-ramp session. The user is redirected to
+ * https://crypto.link.com where they buy USDC that lands directly in
+ * our receiverAddress (the split wallet). We record a pending payment;
+ * the Alchemy reconciliation cron confirms it once USDC arrives.
+ *
+ * Auth: Bearer JWT from the checkout Privy app (requireCheckoutPrivyAuth).
+ * Body: { planId, planName?, email? }
+ */
+app.post(
+  '/api/checkout/stripe/onramp-session',
+  stripeCheckoutLimiter,
+  requireCheckoutPrivyAuth,
+  asyncHandler(async (req, res) => {
+    const rawPlanId   = req.body?.planId;
+    const rawPlanName = req.body?.planName;
+    const rawEmail    = req.body?.email;
+
+    const planId = typeof rawPlanId === 'string' ? rawPlanId.trim() : '';
+    if (!planId) {
+      return res.status(400).json({ ok: false, error: 'plan_id_required' });
+    }
+
+    const { privyUserId, email: privyEmail, pnptvUserId } = await resolveCheckoutBuyer(req, rawEmail);
+
+    const PlanModel = require('../../models/Plan');
+    let plan;
+    try { plan = await PlanModel.getById(planId); } catch {}
+    if (!plan)           return res.status(404).json({ ok: false, error: 'plan_not_found' });
+    if (!plan.is_active) return res.status(410).json({ ok: false, error: 'plan_inactive' });
+
+    // Use Carlos's split wallet (35%) as the on-ramp destination — same as the
+    // existing embedded-wallet checkout flow and the /api/checkout/config endpoint.
+    const receiverAddress = (process.env.PRIVY_SPLIT_CARLOS_ADDRESS || '').trim();
+    if (!receiverAddress || !/^0x[a-fA-F0-9]{40}$/.test(receiverAddress)) {
+      return res.status(503).json({ ok: false, error: 'receiver_not_configured' });
+    }
+
+    const { createOnrampSession } = require('../../services/stripeCheckoutService');
+    const result = await createOnrampSession({
+      planId,
+      planName:        rawPlanName || plan.display_name || plan.name,
+      amountUsd:       Number(plan.price),
+      receiverAddress,
+      pnptvUserId:     pnptvUserId || undefined,
+      privyUserId:     privyUserId || undefined,
+      email:           privyEmail  || undefined,
+    });
+
+    if (!result.ok) {
+      logger.warn('[checkout/stripe/onramp-session] failed', { planId, error: result.error });
+      return res.status(500).json({ ok: false, error: result.error, message: result.message });
+    }
+
+    return res.json({
+      ok:               true,
+      sessionId:        result.sessionId,
+      redirectUrl:      result.redirectUrl,
+      checkoutPaymentId: result.checkoutPaymentId,
+    });
+  }),
+);
+
+/**
  * GET /api/checkout/stripe/verify
  *
  * Verifies a Stripe Checkout Session after the user returns from the hosted

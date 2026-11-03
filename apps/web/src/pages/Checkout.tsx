@@ -1062,17 +1062,21 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       const token = await getAccessToken();
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (token) headers["Authorization"] = `Bearer ${token}`;
-      const res = await fetch("/api/checkout/stripe/session", {
+      const res = await fetch("/api/checkout/stripe/onramp-session", {
         method: "POST",
         credentials: "include",
         headers,
         body: JSON.stringify({ planId, planName: label, email: email || undefined }),
       });
       const data = await res.json();
-      if (!res.ok || !data.sessionUrl) {
+      if (!res.ok || !data.redirectUrl) {
         throw new Error(data.error || "Could not create payment session.");
       }
-      window.location.href = data.sessionUrl;
+      // Store pending payment ID so the user can see status when they return
+      if (data.checkoutPaymentId) {
+        try { sessionStorage.setItem("pnptv:stripe_onramp_pending", String(data.checkoutPaymentId)); } catch {}
+      }
+      window.location.href = data.redirectUrl;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Stripe checkout unavailable, please try again.");
       setStripeLoading(false);
@@ -1466,6 +1470,10 @@ function CheckoutInner() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stripeSessionId = params.get("stripe_ok");
+  // Detect return from Stripe On-ramp (no dedicated return URL — user navigates back)
+  const [stripeOnrampPending, setStripeOnrampPending] = useState<string | null>(() => {
+    try { return sessionStorage.getItem("pnptv:stripe_onramp_pending"); } catch { return null; }
+  });
   const initialPlanId = params.get("plan");
   const rawReturn = params.get("return") || "";
   const returnUrl = rawReturn.startsWith("/") && !rawReturn.startsWith("//") ? rawReturn : "/";
@@ -1740,6 +1748,45 @@ function CheckoutInner() {
       </div>
     </header>
   );
+
+  // Returning from Stripe On-ramp (pending payment in sessionStorage)
+  if (stripeOnrampPending && !stripeSessionId && !params.get("plan")) {
+    return (
+      <div className="min-h-dvh w-full flex flex-col bg-pnp-background">
+        <header className="flex items-center h-[60px] px-2 border-b border-pnp-border flex-shrink-0 bg-pnp-background">
+          <div className="w-[44px]" />
+          <div className="flex-1 flex justify-center">
+            <a href="/" aria-label="PNPtv! home" className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent rounded-lg">
+              <img src="/logo-lockup.webp" alt="PNPtv!" className="h-8 w-auto" />
+            </a>
+          </div>
+          <div className="w-[44px]" />
+        </header>
+        <main className="flex-1 flex flex-col items-center justify-start px-4 py-8 overflow-y-auto">
+          <div className="w-full max-w-sm space-y-5">
+            <SuccessStep
+              title="Payment processing"
+              subtitle="Your USDC purchase is being confirmed. Your membership will activate automatically in a few minutes — no action needed."
+              pendingSubtitle="Your USDC purchase is being confirmed. Your membership will activate automatically in a few minutes — no action needed."
+              ctaLabel="Got it →"
+              returnUrl={returnUrl}
+              pending={true}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                try { sessionStorage.removeItem("pnptv:stripe_onramp_pending"); } catch {}
+                setStripeOnrampPending(null);
+              }}
+              className="w-full text-xs text-pnp-textSecondary/50 hover:text-pnp-textSecondary transition-colors text-center py-2"
+            >
+              Dismiss and start a new checkout
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   // Returning from Stripe hosted checkout — bypass normal flow
   if (stripeSessionId) {
