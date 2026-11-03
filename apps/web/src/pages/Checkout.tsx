@@ -886,7 +886,21 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
     const localCurrency = geoCountry ? {
       CO: "cop", MX: "mxn", BR: "brl", AR: "ars", CL: "clp",
     }[geoCountry.toUpperCase()] : undefined;
-    const defaultAsset = (provider === "meld" && localCurrency) ? localCurrency : "usd";
+    const useMeld = provider === "meld" && !!localCurrency;
+    const defaultAsset = useMeld ? localCurrency! : "usd";
+    // defaultAmount must be in defaultAsset units. For local currencies convert
+    // gross (USD) to the local equivalent using the live geo rate or the FX
+    // fallback — otherwise 28 USD gets read as "28 COP" by the Meld widget.
+    let defaultAmount: string;
+    if (useMeld && geoCountry) {
+      const fx = FX_RATES[geoCountry.toUpperCase()];
+      const rate = (geoRate && geoRate > 0) ? geoRate : (fx?.rate ?? 1);
+      const localAmt = gross * rate;
+      // Integer for high-rate currencies (COP ~4200, ARS ~950, CLP ~940).
+      defaultAmount = localAmt >= 100 ? String(Math.round(localAmt)) : localAmt.toFixed(2);
+    } else {
+      defaultAmount = String(gross);
+    }
 
     return await depositFunds({
       // Privy requires destination.wallet to be a Privy-managed address.
@@ -894,7 +908,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       destination: { wallet: walletAddress, asset: "usdc", chain: "base" },
       fiat: {
         environment: "production",
-        defaultAmount: String(gross),
+        defaultAmount,
         preferredProvider: provider,
         source: { defaultAsset },
       },
