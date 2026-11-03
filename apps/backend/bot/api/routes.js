@@ -25021,7 +25021,7 @@ app.post(
     const { privyUserId, email: privyEmail, pnptvUserId } = await resolveCheckoutBuyer(req, rawEmail);
 
     // Fetch plan to get price and name
-    const PlanModel = require('../../models/Plan');
+    const PlanModel = require('../../models/planModel');
     let plan;
     try { plan = await PlanModel.getById(planId); } catch {}
     if (!plan) return res.status(404).json({ ok: false, error: 'plan_not_found' });
@@ -25076,7 +25076,7 @@ app.post(
 
     const { privyUserId, email: privyEmail, pnptvUserId } = await resolveCheckoutBuyer(req, rawEmail);
 
-    const PlanModel = require('../../models/Plan');
+    const PlanModel = require('../../models/planModel');
     let plan;
     try { plan = await PlanModel.getById(planId); } catch {}
     if (!plan)           return res.status(404).json({ ok: false, error: 'plan_not_found' });
