@@ -141,8 +141,8 @@ const T = {
 
   // Step 4 — Pay in PnP
   s4Intro: {
-    en: "On the PNPtv checkout screen pick Now Payments, then the same token and the same network you bought, and tap your wallet icon: MetaMask or Trust Wallet.",
-    es: "En la pantalla de pago de PnP elige Now Payments, luego el mismo token y la misma red que compraste, y toca el icono de tu wallet: MetaMask o Trust Wallet.",
+    en: "On the PNPtv checkout screen pick the same token and network you bought, then tap your wallet icon: MetaMask or Trust Wallet.",
+    es: "En la pantalla de pago de PnP elige el mismo token y la misma red que compraste, y toca el icono de tu wallet: MetaMask o Trust Wallet.",
   },
   s4Callout: {
     en: (ex: string) => `Concrete example: ${ex}`,
@@ -167,8 +167,8 @@ const T = {
     es: "🎁 Ganaste 30 Ru$h gratis para usar con Santino por completar el tutorial.",
   },
   s5FooterNote: {
-    en: "It takes a few minutes depending on the network. If it's been over an hour, contact support with the Payment ID from NOWPayments.",
-    es: "Tarda minutos según la red. Si pasa más de una hora, contacta a soporte con el Payment ID de NOWPayments.",
+    en: "It takes a few minutes depending on the network. If it's been over an hour, contact support at support@pnptv.app.",
+    es: "Tarda minutos según la red. Si pasa más de una hora, contacta a soporte en support@pnptv.app.",
   },
 } as const;
 

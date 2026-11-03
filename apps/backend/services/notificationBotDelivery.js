@@ -13,6 +13,7 @@
 const logger = require('../utils/logger');
 const { query } = require('../config/postgres');
 const { cache } = require('../config/redis');
+const { telegramRetry } = require('../bot/utils/telegramRetry');
 
 // Bot reference — set from bot.js or lazy-loaded
 let _bot = null;
@@ -151,11 +152,14 @@ async function sendNotificationViaTelegram(userId, { type, message, entityType =
 
   if (publicPhotoUrl) {
     try {
-      await bot.telegram.sendPhoto(telegramId, publicPhotoUrl, {
-        caption,
-        parse_mode: 'HTML',
-        reply_markup: replyMarkup,
-      });
+      await telegramRetry(
+        () => bot.telegram.sendPhoto(telegramId, publicPhotoUrl, {
+          caption,
+          parse_mode: 'HTML',
+          reply_markup: replyMarkup,
+        }),
+        { label: `sendPhoto:${type}:${telegramId}` },
+      );
       return;
     } catch (err) {
       const code = err.response?.error_code;
@@ -173,10 +177,13 @@ async function sendNotificationViaTelegram(userId, { type, message, entityType =
   }
 
   try {
-    await bot.telegram.sendMessage(telegramId, caption, {
-      parse_mode: 'HTML',
-      reply_markup: replyMarkup,
-    });
+    await telegramRetry(
+      () => bot.telegram.sendMessage(telegramId, caption, {
+        parse_mode: 'HTML',
+        reply_markup: replyMarkup,
+      }),
+      { label: `sendMessage:${type}:${telegramId}` },
+    );
   } catch (err) {
     const code = err.response?.error_code;
     if (code === 403 || code === 400) return;

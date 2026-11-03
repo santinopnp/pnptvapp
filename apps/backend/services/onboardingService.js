@@ -17,7 +17,9 @@ const POLICY_EFFECTIVE_AT = new Date('2026-10-20T00:00:00Z');
 
 // Ordered wizard steps. The frontend drives display order; here we just need
 // the full set to determine completion.
-const ALL_STEPS = ['tiers', 'age', 'terms', 'privacy', 'rules', 'values', 'crypto'];
+// 'crypto' removed — CryptoOnboardingWizard referenced NowPayments (retired) and
+// was never wired into the main wizard; handled as a separate optional guide flow.
+const ALL_STEPS = ['tiers', 'age', 'terms', 'privacy', 'rules', 'values'];
 
 /**
  * Returns the onboarding status for a user.
