@@ -4343,6 +4343,36 @@ export function getSubscriptionPlans(): Promise<{
   return request("/api/subscription/plans");
 }
 
+// ── Widget endpoints ─────────────────────────────────────────────────────────
+
+export interface WidgetPromo {
+  active: boolean;
+  badge?: string;
+  title?: string;
+  subtitle?: string;
+  cta?: string;
+  url?: string;
+  gradient?: string;
+}
+
+export interface AvailablePerformer {
+  id: string;
+  username: string;
+  displayName: string;
+  photoUrl: string;
+  lowestPrice: number;
+  lowestDuration: number;
+  packageTitle?: string;
+}
+
+export function getWidgetPromo(): Promise<WidgetPromo> {
+  return request<WidgetPromo>("/api/webapp/widget/promo");
+}
+
+export function getWidgetCallsAvailable(): Promise<{ performers: AvailablePerformer[] }> {
+  return request<{ performers: AvailablePerformer[] }>("/api/webapp/widget/calls-available");
+}
+
 // ── My Access ───────────────────────────────────────────────────────────────
 // Structured access map for the user's current entitlements, with channel/
 // hangout/creator metadata already joined. Backed by /api/me/access.

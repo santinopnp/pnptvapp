@@ -25,7 +25,7 @@ import { Toast } from "@/components/Toast";
 import { PolicyUpdateModal } from "@/components/safety/PolicyUpdateModal";
 import { ContentReviewNotice } from "@/components/safety/ContentReviewNotice";
 import { useNearbyToggle } from "@/components/NearbyBadge";
-import { getMessageThreads, getHangoutGroups, markThreadAsRead, getProfile, getForYouRecommendations, followUser, getCryptoGuideStatus, getPublicCreatorProfile, toggleSuperGod, getWalletUsdcBalance, getSubscriptionPlans, getWalletBalance, getTokenPackages, updateProfile, getExchangeRates, type MessageThread, type HangoutGroup, type ForYouRecommendations, type ForYouSuggestedCreator, type ForYouSuggestedFollow, type ForYouContextHint, type CryptoGuideStatus, type CreatorPublicProfile, type SubscriptionPlan, type TokenPackage } from "@/lib/api";
+import { getMessageThreads, getHangoutGroups, markThreadAsRead, getProfile, getForYouRecommendations, followUser, getCryptoGuideStatus, getPublicCreatorProfile, toggleSuperGod, getWalletUsdcBalance, getSubscriptionPlans, getWalletBalance, getTokenPackages, updateProfile, getExchangeRates, getWidgetPromo, getWidgetCallsAvailable, type MessageThread, type HangoutGroup, type ForYouRecommendations, type ForYouSuggestedCreator, type ForYouSuggestedFollow, type ForYouContextHint, type CryptoGuideStatus, type CreatorPublicProfile, type SubscriptionPlan, type TokenPackage, type WidgetPromo, type AvailablePerformer } from "@/lib/api";
 import { useTier } from "@/hooks/useTier";
 import { useI18n } from "@/lib/i18n";
 import { connectSocket } from "@/lib/socket";
@@ -3019,6 +3019,8 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
   const [selectedHomePlan, setSelectedHomePlan] = useState<SubscriptionPlan | null>(null);
   const [homeCallOpen, setHomeCallOpen] = useState(false);
   const [homeCallLexOpen, setHomeCallLexOpen] = useState(false);
+  const [widgetPromo, setWidgetPromo] = useState<WidgetPromo | null>(null);
+  const [availablePerformers, setAvailablePerformers] = useState<AvailablePerformer[]>([]);
   const formatLocalPrice = useLocalPrice();
 
   // Founders aggressive promo — active for 60 min after onboarding completion.
@@ -3044,7 +3046,17 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
   // contracts back. Cycles every ~12s, stops on first user interaction.
   const [fabExpanded, setFabExpanded] = useState(false);
   const fabCycleTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const fabCta = isLivePage ? "Buy Ru$h" : inFoundersWindow ? `Founders $99` : isHomePanelRoute ? "Get PRIME" : "Tap to Pay";
+  const fabCta = isLivePage
+    ? "Buy Ru$h"
+    : inFoundersWindow
+    ? "Founders $99"
+    : widgetPromo?.active && widgetPromo.title
+    ? widgetPromo.title
+    : availablePerformers.length > 0
+    ? "Book a Call 📞"
+    : isHomePanelRoute
+    ? "Get PRIME"
+    : "Tap to Pay";
   useEffect(() => {
     if (!isAuthenticated) return;
     const clearAll = () => { fabCycleTimers.current.forEach(clearTimeout); fabCycleTimers.current = []; };
@@ -3063,7 +3075,7 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
     return () => { clearAll(); };
   }, [isAuthenticated]);
 
-  // Fetch subscription plans + wallet balance when home panel opens.
+  // Fetch subscription plans + wallet balance + promo + available performers when home panel opens.
   useEffect(() => {
     if (!homePanelOpen) return;
     setHomePlansError(null);
@@ -3075,11 +3087,15 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
         ? getWalletUsdcBalance(activeWalletAddr).catch(() => null)
         : Promise.resolve(null),
       getWalletBalance().catch(() => null),
-    ]).then(([plansRes, balRes, rushRes]) => {
+      getWidgetPromo().catch(() => ({ active: false } as WidgetPromo)),
+      getWidgetCallsAvailable().catch(() => ({ performers: [] as AvailablePerformer[] })),
+    ]).then(([plansRes, balRes, rushRes, promoRes, callsRes]) => {
       const HIDDEN_IDS = new Set(["prime-trial-3d", "lifetime-pass", "mondays_spundays_promo_20"]);
       setHomePlans((plansRes.plans || []).filter((p) => p.active && !HIDDEN_IDS.has(p.id)));
       setHomeUsdcBalance(balRes && balRes.hasWallet ? balRes.usdc : null);
       if (rushRes?.success) setHomeRushBalance((rushRes.regularBalance ?? 0) + (rushRes.giftedBalance ?? 0));
+      setWidgetPromo(promoRes.active ? promoRes : null);
+      setAvailablePerformers(callsRes.performers || []);
     }).catch(() => {
       setHomePlansError("No se pudieron cargar los planes. Intenta de nuevo.");
     }).finally(() => setHomePlanLoading(false));
@@ -3453,6 +3469,29 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
                     </>
                   ) : (
                     <>
+                      {widgetPromo?.active && (
+                        <div
+                          className="mx-0 mb-3 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 active:scale-[0.98] transition cursor-pointer"
+                          style={{ background: widgetPromo.gradient || "linear-gradient(135deg,#D4007A,#9B00B0)" }}
+                          onClick={() => { setHomePanelOpen(false); navigate(widgetPromo.url || "/subscribe"); }}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { setHomePanelOpen(false); navigate(widgetPromo.url || "/subscribe"); } }}
+                        >
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            {widgetPromo.badge && (
+                              <span className="text-[10px] font-black uppercase tracking-widest text-white/70">{widgetPromo.badge}</span>
+                            )}
+                            <span className="text-sm font-black text-white leading-tight truncate">{widgetPromo.title}</span>
+                            {widgetPromo.subtitle && (
+                              <span className="text-[11px] text-white/70 leading-tight">{widgetPromo.subtitle}</span>
+                            )}
+                          </div>
+                          <span className="text-xs font-bold text-white whitespace-nowrap shrink-0 bg-white/20 px-2.5 py-1 rounded-lg">
+                            {widgetPromo.cta || "Ver oferta"}
+                          </span>
+                        </div>
+                      )}
                       {inFoundersWindow && (
                         <div
                           className="mb-3 rounded-2xl overflow-hidden"
@@ -3596,6 +3635,36 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
                           </div>
                         </div>
                       )}
+                      {availablePerformers.length > 0 && (
+                        <div className="mt-2 pt-2 border-t border-white/[0.08]">
+                          <p className="text-[10px] font-semibold uppercase tracking-widest text-white/40 mb-2">
+                            {lang === "es" ? "Disponibles ahora 📞" : "Available now 📞"}
+                          </p>
+                          <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 scrollbar-none">
+                            {availablePerformers.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => { setHomePanelOpen(false); navigate(`/c/${p.username}`); }}
+                                className="flex-shrink-0 flex flex-col items-center gap-1 p-2 rounded-xl transition active:scale-95 w-[80px]"
+                                style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.10)" }}
+                              >
+                                <div className="relative">
+                                  <img
+                                    src={p.photoUrl}
+                                    alt={p.displayName}
+                                    className="w-10 h-10 rounded-full object-cover bg-white/10"
+                                    onError={(e) => { (e.target as HTMLImageElement).src = "/og-image.png"; }}
+                                  />
+                                  <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#1a1a2e]" />
+                                </div>
+                                <span className="text-[10px] font-bold text-white leading-tight text-center line-clamp-1 w-full">{p.displayName}</span>
+                                <span className="text-[9px] text-white/50 leading-tight">${p.lowestPrice}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -3616,7 +3685,7 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
             ...(avoidRightEdge
               ? { left: "calc(0.75rem + env(safe-area-inset-left, 0px))" }
               : { right: "calc(0.75rem + env(safe-area-inset-right, 0px))" }),
-            width: fabExpanded && !homePanelOpen ? (inFoundersWindow ? 168 : 148) : 52,
+            width: fabExpanded && !homePanelOpen ? 168 : 52,
             height: 52,
             borderRadius: 26,
             overflow: "hidden",
@@ -3632,12 +3701,12 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
         >
           <span style={{
             fontSize: 11, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase",
-            maxWidth: fabExpanded && !homePanelOpen ? (inFoundersWindow ? 108 : 90) : 0,
+            maxWidth: fabExpanded && !homePanelOpen ? 108 : 0,
             opacity: fabExpanded && !homePanelOpen ? 1 : 0,
             overflow: "hidden", whiteSpace: "nowrap",
             transition: "max-width 0.4s cubic-bezier(0.34,1.56,0.64,1), opacity 0.22s linear 0.18s",
             marginRight: fabExpanded && !homePanelOpen ? 5 : 0,
-          }}>{inFoundersWindow ? `Founders $99` : "Get PRIME"}</span>
+          }}>{fabCta}</span>
           <span style={{ fontSize: homePanelOpen ? 18 : 22, flexShrink: 0, lineHeight: 1 }}>{homePanelOpen ? "×" : "💎"}</span>
           {showFabBadge && !homePanelOpen && (
             <span

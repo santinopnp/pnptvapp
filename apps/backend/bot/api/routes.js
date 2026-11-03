@@ -25146,6 +25146,126 @@ app.post('/api/donate/verify', requireSessionAuth, asyncHandler(async (req, res)
 
 // ── End Donate ────────────────────────────────────────────────────────────────
 
+// ── Widget endpoints ──────────────────────────────────────────────────────────
+
+// GET /api/webapp/widget/calls-available — up to 3 performers accepting calls right now.
+// Returns only creators with private_calls_enabled=true, creator_status='active',
+// and an active `user:{id}:accepting_calls` Redis key (value='1').
+// Sorted by lowest active call_packages price ASC, capped at 3.
+app.get('/api/webapp/widget/calls-available', requireSessionAuth, asyncHandler(async (req, res) => {
+  const redis = getRedis();
+  const pool = getPool();
+
+  // 1. Fetch all eligible creators from DB.
+  const { rows: creators } = await pool.query(
+    `SELECT u.id, u.username, u.first_name,
+            CASE
+              WHEN u.photo_file_id IS NULL           THEN NULL
+              WHEN u.photo_file_id LIKE 'http%'      THEN u.photo_file_id
+              WHEN u.photo_file_id LIKE '/uploads/%' THEN u.photo_file_id
+              ELSE '/uploads/avatars/' || u.photo_file_id
+            END AS photo_url
+       FROM users u
+      WHERE u.private_calls_enabled = true
+        AND u.creator_status = 'active'
+        AND u.is_active = true
+        AND u.is_deleted = false`
+  );
+
+  if (creators.length === 0) {
+    return res.json({ performers: [] });
+  }
+
+  // 2. Check Redis accepting_calls keys in parallel.
+  const acceptingVals = await Promise.all(
+    creators.map((c) => redis.get(`user:${String(c.id)}:accepting_calls`).catch(() => null))
+  );
+  const acceptingIds = creators
+    .filter((_, i) => acceptingVals[i] === '1')
+    .map((c) => String(c.id));
+
+  if (acceptingIds.length === 0) {
+    return res.json({ performers: [] });
+  }
+
+  // 3. Fetch lowest active call_package per accepting creator.
+  const { rows: packages } = await pool.query(
+    `SELECT creator_id::text, MIN(price_usd) AS lowest_price,
+            (array_agg(duration_minutes ORDER BY price_usd ASC))[1] AS lowest_duration,
+            (array_agg(title ORDER BY price_usd ASC))[1] AS package_title
+       FROM call_packages
+      WHERE creator_id::text = ANY($1::text[])
+        AND is_active = true
+      GROUP BY creator_id`,
+    [acceptingIds]
+  );
+
+  const pkgMap = new Map(packages.map((p) => [p.creator_id, p]));
+
+  // 4. Build result: only creators who have at least one active package, sorted by price ASC.
+  const performers = creators
+    .filter((c) => acceptingIds.includes(String(c.id)) && pkgMap.has(String(c.id)))
+    .map((c) => {
+      const pkg = pkgMap.get(String(c.id));
+      return {
+        id: String(c.id),
+        username: c.username || String(c.id),
+        displayName: c.first_name || c.username || 'Creator',
+        photoUrl: c.photo_url || '/og-image.png',
+        lowestPrice: parseFloat(pkg.lowest_price),
+        lowestDuration: parseInt(pkg.lowest_duration, 10),
+        packageTitle: pkg.package_title || null,
+      };
+    })
+    .sort((a, b) => a.lowestPrice - b.lowestPrice)
+    .slice(0, 3);
+
+  return res.json({ performers });
+}));
+
+// GET /api/webapp/widget/promo — returns the active promo card config (or { active: false }).
+// Redis key: pnpapp:widget:promo (JSON, no TTL — permanent until overwritten).
+app.get('/api/webapp/widget/promo', requireSessionAuth, asyncHandler(async (req, res) => {
+  const redis = getRedis();
+  try {
+    const raw = await redis.get('pnpapp:widget:promo');
+    if (!raw) return res.json({ active: false });
+    const parsed = JSON.parse(raw);
+    return res.json(parsed);
+  } catch (err) {
+    logger.warn('widget/promo: Redis read/parse error', { error: err.message });
+    return res.json({ active: false });
+  }
+}));
+
+// POST /api/webapp/admin/widget/promo — set or update the promo card config.
+// Body: { active, badge?, title?, subtitle?, cta?, url?, gradient? }
+// Persists to Redis with no TTL (permanent until next update).
+app.post('/api/webapp/admin/widget/promo', requireSessionAuth, adminGuard, asyncHandler(async (req, res) => {
+  const redis = getRedis();
+  const { active, badge, title, subtitle, cta, url, gradient } = req.body;
+
+  if (typeof active !== 'boolean') {
+    return res.status(400).json({ ok: false, error: '`active` (boolean) is required' });
+  }
+
+  const payload = {
+    active,
+    badge: badge || undefined,
+    title: title || undefined,
+    subtitle: subtitle || undefined,
+    cta: cta || undefined,
+    url: url || undefined,
+    gradient: gradient || undefined,
+  };
+
+  await redis.set('pnpapp:widget:promo', JSON.stringify(payload));
+  logger.info('widget/promo updated', { by: req.session?.user?.id, active });
+  return res.json({ ok: true });
+}));
+
+// ── End Widget endpoints ───────────────────────────────────────────────────────
+
 // Export app WITHOUT 404/error handlers
 // These will be added in bot.js AFTER the webhook callback
 module.exports = app;
