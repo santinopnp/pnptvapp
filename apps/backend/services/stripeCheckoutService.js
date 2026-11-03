@@ -319,22 +319,28 @@ async function createOnrampSession({ planId, planName, amountUsd, receiverAddres
 
   let session;
   try {
-    // stripe.crypto.onrampSessions not in SDK v23 — use rawRequest()
+    // stripe.crypto.onrampSessions not in SDK v23 — use rawRequest().
+    // NOTE: wallet_address / lock_wallet_address / destination_amount are
+    // rejected or silently dropped on accounts without crypto-onramp
+    // pre-configured-session approval. We send only the hint fields that
+    // Stripe accepts today; destination_currency/network and amount only
+    // land on the hosted page once the Stripe account has the on-ramp
+    // product activated (dashboard.stripe.com/settings/crypto).
     session = await stripe.rawRequest('POST', '/v1/crypto/onramp_sessions', {
       transaction_details: {
-        destination_currency:  'usdc',
-        destination_network:   'base',
-        destination_amount:    String(amountUsd.toFixed(2)),
-        wallet_addresses:      { base: receiverAddress },
-        lock_wallet_address:   true,
+        destination_currency:   'usdc',
+        destination_network:    'base',
+        source_currency:        'usd',
+        source_exchange_amount: String(amountUsd.toFixed(2)),
       },
       metadata: {
         planId,
-        planName:    planName    || '',
-        pnptvUserId: pnptvUserId || '',
-        privyUserId: privyUserId || '',
-        email:       email       || '',
-        source:      'checkout_onramp',
+        planName:        planName        || '',
+        pnptvUserId:     pnptvUserId     || '',
+        privyUserId:     privyUserId     || '',
+        email:           email           || '',
+        receiverAddress,
+        source:          'checkout_onramp',
       },
     });
   } catch (err) {
