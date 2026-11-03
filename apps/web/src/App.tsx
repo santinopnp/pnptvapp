@@ -371,8 +371,7 @@ function PrivyAutoLogin() {
     const method = user?.lastLoginMethod;
     const t = setTimeout(() => {
       try { localStorage.setItem(flag, "1"); } catch { /* ignore */ }
-      if (method === "telegram" || method === "mini_app") login({ loginMethods: ["telegram"] });
-      else if (method === "x") login({ loginMethods: ["twitter"] });
+      if (method === "x") login({ loginMethods: ["twitter"] });
       else if (method === "oidc") login({ loginMethods: ["email", "google"] });
       else login();
     }, 1800);
@@ -857,7 +856,7 @@ export default function App() {
                       // single-wallet-per-user, gas top-ups, and never-log-out flows
                       // without depending on an external signer the user might lose.
                       loginMethodsAndOrder: {
-                        primary: ["email", "google", "telegram", "twitter"],
+                        primary: ["email", "google", "twitter"],
                       },
                       // "off" prevents auto-creating a Privy embedded wallet at login for
                       // every user — free tier has a wallet-slot cap and most users never
