@@ -5,6 +5,8 @@ import {
   usePrivy,
   useLoginWithEmail,
   useDepositFunds,
+  useWallets,
+  useSendTransaction,
 } from "@privy-io/react-auth";
 import { base } from "viem/chains";
 import { Skeleton } from "@pnptv/ui-kit";
@@ -109,7 +111,7 @@ function getPlanTier(plan: SubscriptionPlan): "PRIME" | "BASIC" {
 }
 
 async function verifyCheckout(
-  payload: { planId: string; privyUserId: string; email?: string },
+  payload: { planId: string; privyUserId: string; email?: string; txHash?: string },
   token?: string | null,
 ): Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean; message?: string }> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -845,15 +847,22 @@ interface PayStepProps {
   geoRate?: number | null;
   onBack: () => void;
   onSuccess: (wasAlreadyActive?: boolean, pending?: boolean) => void;
-  verifyFn: (args: { privyUserId: string; email?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
+  verifyFn: (args: { privyUserId: string; email?: string; txHash?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
 }
 
 function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddress, geoCountry, geoRate, onBack, onSuccess, verifyFn }: PayStepProps) {
   const { user, getAccessToken } = usePrivy();
   const { depositFunds } = useDepositFunds();
+  const { wallets } = useWallets();
+  const { sendTransaction: privySendTransaction } = useSendTransaction();
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [switchingMsg, setSwitchingMsg] = useState<string | null>(null);
+
+  // Privy-managed embedded wallet — destination for depositFunds.
+  // Must be a Privy wallet (not an arbitrary EOA); created on login via
+  // createOnLogin: "users-without-wallets" in PrivyProvider config.
+  const embeddedWallet = wallets.find(w => w.walletClientType === "privy");
 
   const gross = Number(grossUpForOnramp(amountUsd));
   const fee = +(gross - amountUsd).toFixed(2);
@@ -869,6 +878,8 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
   };
 
   const tryPay = async (provider: "stripe" | "meld" | "moonpay") => {
+    const walletAddress = embeddedWallet?.address;
+    if (!walletAddress) throw new Error("Wallet not ready — please wait a moment and try again.");
     // For Meld: pass local currency as defaultAsset so the flow opens in the
     // user's currency (Meld supports 50+ currencies). For Stripe/MoonPay: lock
     // to USD since those providers have limited currency support.
@@ -878,7 +889,9 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
     const defaultAsset = (provider === "meld" && localCurrency) ? localCurrency : "usd";
 
     return await depositFunds({
-      destination: { wallet: receiverAddress, asset: "usdc", chain: "base" },
+      // Privy requires destination.wallet to be a Privy-managed address.
+      // USDC lands here first; we sweep to receiverAddress after confirmation.
+      destination: { wallet: walletAddress, asset: "usdc", chain: "base" },
       fiat: {
         environment: "production",
         defaultAmount: String(gross),
@@ -887,12 +900,10 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       },
       // Passing crypto alongside fiat shows a method picker — users who already
       // hold USDC/ETH can skip the card flow entirely. Requires app-pays gas
-      // sponsorship enabled for Base (and any other source chains) in the
-      // Privy dashboard under Funding → Fee sponsorship.
+      // sponsorship enabled for Base in the Privy dashboard (Funding → Fee sponsorship).
       crypto: {
         source: { mode: "all" },
         slippageBps: 50,
-        depositAddressStrategy: "prefer_destination",
       },
     });
   };
@@ -933,17 +944,39 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
         }
       }
 
-      setSwitchingMsg(null);
-
       if (!user) {
         throw new Error("Session expired. Please refresh the page and try again.");
       }
-      if (result.method === "fiat" && (result.status === "confirmed" || result.status === "submitted")) {
-        const token = await getAccessToken();
-        const verifyResult = await verifyFn({ privyUserId: user.id, email: email || undefined }, token);
+      if (result.status !== "confirmed" && result.status !== "submitted") {
+        throw new Error("Payment completed but the result was unexpected. Please contact support — your payment was received.");
+      }
+
+      const token = await getAccessToken();
+
+      if (result.status === "confirmed" && embeddedWallet) {
+        // USDC has settled in the embedded wallet — sweep it to receiverAddress
+        // so the backend can verify the on-chain transfer immediately.
+        setSwitchingMsg("Finalizing payment…");
+        const usdcAmount = BigInt(Math.floor(amountUsd * 1_000_000));
+        const to32 = receiverAddress.slice(2).toLowerCase().padStart(64, "0");
+        const amt32 = usdcAmount.toString(16).padStart(64, "0");
+        const sweepData = `0xa9059cbb${to32}${amt32}` as `0x${string}`;
+        const sweepRes = await privySendTransaction(
+          { chainId: 8453, to: USDC_BASE_ADDRESS as `0x${string}`, data: sweepData, value: "0" },
+          { sponsor: true, address: embeddedWallet.address, uiOptions: { showWalletUIs: false } }
+        );
+        setSwitchingMsg(null);
+        const verifyResult = await verifyFn(
+          { privyUserId: user.id, email: email || undefined, txHash: sweepRes.hash as string },
+          token
+        );
         onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
       } else {
-        throw new Error("Payment completed but the result was unexpected. Please contact support — your payment was received.");
+        // status === "submitted": fiat onramp is still settling — record as
+        // pending; the reconciliation worker will confirm once USDC arrives.
+        setSwitchingMsg(null);
+        const verifyResult = await verifyFn({ privyUserId: user.id, email: email || undefined }, token);
+        onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
       }
     } catch (err: unknown) {
       setSwitchingMsg(null);
@@ -1625,7 +1658,7 @@ export default function Checkout() {
           loginMethodsAndOrder: {
             primary: ["email"],
           },
-          embeddedWallets: { ethereum: { createOnLogin: "off" } },
+          embeddedWallets: { ethereum: { createOnLogin: "users-without-wallets" } },
           appearance: {
             theme: "dark",
             accentColor: "#D4007A",
