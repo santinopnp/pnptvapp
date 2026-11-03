@@ -6,13 +6,13 @@
  *                     pre-selected, i.e. user clicked a package card directly)
  *  1. SELECT_SLOT   — choose a time slot; shows "NOW" when creator is online,
  *                     live-show banner when they are live, "See More" for page 2
- *  2. CHECKOUT      — enter email + payment provider, submit
+ *  2. CHECKOUT      — enter email + payment, submit
  *  3. SUCCESS       — confirmation
  *
  * When `skipPackageStep` is true the SELECT_PACKAGE step is bypassed and
  * `initialDuration` is used as the fixed duration (set by CallPackageCards).
  *
- * Payment rails: card-via-Wallet (Privy USDC on Base) or Ru$h tokens.
+ * Payment rail: card-via-Wallet (Privy USDC on Base).
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -27,21 +27,17 @@ import {
   getMyCallCredits,
   bookCallWithCredit,
   trackEvent,
-  getWalletBalance,
-  payCallWithTokens,
-  GIFTED_ELIGIBLE_PERFORMER_USER_IDS,
   type CallPackage,
   type BookingSlot,
   type FeaturedPerformer,
   type MyCallCredit,
 } from "@/lib/api";
 import type { CreatorCardCreator } from "./CreatorCard";
-import { BuyTokensModal } from "@/components/BuyTokensModal";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type Step = "SELECT_MODEL" | "SELECT_PACKAGE" | "SELECT_SLOT" | "CHECKOUT" | "SUCCESS";
-type Provider = "wallet" | "tokens";
+type Provider = "wallet";
 
 export interface BookCallModalProps {
   creator: CreatorCardCreator;
@@ -160,11 +156,9 @@ export function BookCallModal({
   const [isAcceptingCalls, setIsAcceptingCalls] = useState(false);
   const [duration, setDuration] = useState<number>(initialDuration ?? 30);
   const [selectedSlot, setSelectedSlot] = useState<BookingSlot | null>(null);
-  const [provider, setProvider] = useState<Provider>("wallet");
+  const [provider] = useState<Provider>("wallet");
   const [email, setEmail] = useState("");
   const [clientNotes, setClientNotes] = useState("");
-  const [tokenBalance, setTokenBalance] = useState<number | null>(null);
-  const [giftedBalance, setGiftedBalance] = useState<number>(0);
 
   // ── Data state ──────────────────────────────────────────────────────────────
   const [packages, setPackages] = useState<CallPackage[]>([]);
@@ -193,9 +187,6 @@ export function BookCallModal({
     quantity: number;
     selectedSlot: string | null;
   } | null>(null);
-  // Ru$h purchase modal — opened when user picks Ru$h but doesn't have enough
-  const [showBuyRush, setShowBuyRush] = useState(false);
-
   // Join Call state (loading/error shown while navigating)
   const [joinCallLoading, setJoinCallLoading] = useState(false);
   const [joinCallError, setJoinCallError] = useState<string | null>(null);
@@ -206,19 +197,6 @@ export function BookCallModal({
   const [otherDurationCredit, setOtherDurationCredit] = useState<MyCallCredit | null>(null);
   const [creditBookingLoading, setCreditBookingLoading] = useState(false);
   const [creditBookingError, setCreditBookingError] = useState<string | null>(null);
-
-  const refreshWalletBalance = useCallback(() => {
-    getWalletBalance().then((r) => {
-      if (r.success) {
-        setTokenBalance(r.balance);
-        setGiftedBalance(r.giftedBalance ?? 0);
-      }
-    }).catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    refreshWalletBalance();
-  }, [refreshWalletBalance]);
 
   // Permission preflight state
   const [permissionWarning, setPermissionWarning] = useState<"camera" | "microphone" | "both" | null>(null);
@@ -247,18 +225,7 @@ export function BookCallModal({
     ? 60
     : 100;
 
-  // Gifted Ru$h discount — only for Santino + Lex calls (GIFTED_ELIGIBLE_PERFORMER_USER_IDS)
-  const TOKENS_PER_USD = 6;
-  const GIFTED_MIN_CHARGE_USD = 0.50;
-  const isGiftedEligibleCreator = GIFTED_ELIGIBLE_PERFORMER_USER_IDS.has(String(creator.id));
-  const giftedDiscountUsd: number = (() => {
-    if (!isGiftedEligibleCreator || giftedBalance <= 0) return 0;
-    const raw = Math.floor(giftedBalance / TOKENS_PER_USD * 100) / 100;
-    const capped = Math.min(raw, pricePerUnit - GIFTED_MIN_CHARGE_USD);
-    return capped > 0 ? Math.round(capped * 100) / 100 : 0;
-  })();
-  const giftedTokensForDisplay = Math.round(giftedDiscountUsd * TOKENS_PER_USD);
-  const effectivePriceUsd = Math.round((pricePerUnit - giftedDiscountUsd) * 100) / 100;
+  const effectivePriceUsd = pricePerUnit;
 
   // ── Reset on open / cleanup on close ────────────────────────────────────────
   useEffect(() => {
@@ -283,7 +250,6 @@ export function BookCallModal({
     setIsOnline(initialIsOnline);
     setDuration(initialDuration);
     setSelectedSlot(null);
-    setProvider("wallet");
     setEmail("");
     setClientNotes("");
     setCheckoutError(null);
@@ -294,7 +260,6 @@ export function BookCallModal({
     setRetryPayload(null);
     setJoinCallLoading(false);
     setJoinCallError(null);
-    setShowBuyRush(false);
     checkoutInFlight.current = false;
     setSlots([]);
     setSlotsOffset(0);
@@ -440,10 +405,8 @@ export function BookCallModal({
   };
 
   // ── Escape key + focus trap ───────────────────────────────────────────────────
-  // Suspends when the nested BuyTokensModal is open so its own focus trap wins
-  // (otherwise Tab keeps cycling back into this modal's panel).
   useEffect(() => {
-    if (!open || showBuyRush) return;
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !isProcessing) {
         onClose();
@@ -473,7 +436,7 @@ export function BookCallModal({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose, isProcessing, showBuyRush]);
+  }, [open, onClose, isProcessing]);
 
   // ── Auto-focus ───────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -545,39 +508,6 @@ export function BookCallModal({
     setIsProcessing(true);
     setCheckoutError(null);
     try {
-      // Tokens — instant payment from wallet (no popup, no polling)
-      if (provider === "tokens") {
-        const tokenCost = Math.round(Number(activePackage.price_usd ?? 0) * 6);
-        // Client-side pre-check: if we know the balance and it's short, open
-        // the Buy Ru$h modal instead of throwing an insufficient error.
-        if (tokenBalance !== null && tokenBalance < tokenCost) {
-          setShowBuyRush(true);
-          return;
-        }
-        const tokenRes = await payCallWithTokens(activePackage.id, {
-          startTimeUtc: selectedSlot?.startUtc ?? undefined,
-          endTimeUtc: selectedSlot?.endUtc ?? undefined,
-          clientNotes: clientNotes.trim() || undefined,
-        });
-        if (!tokenRes.success) {
-          if (tokenRes.code === "INSUFFICIENT_TOKENS") {
-            // Server said short — open Buy Ru$h modal (bilingual toast in state)
-            setShowBuyRush(true);
-          } else {
-            setCheckoutError(
-              tokenRes.error ||
-              (t.lang === "es" ? "No se pudieron aplicar los Ru$h." : "Could not apply Ru$h.")
-            );
-          }
-          return;
-        }
-        if (tokenRes.newBalance !== undefined) setTokenBalance(tokenRes.newBalance);
-        if (selectedSlot?.startUtc) setConfirmedStartAt(selectedSlot.startUtc);
-        if (tokenRes.bookingId) setConfirmedBookingId(tokenRes.bookingId);
-        setStep("SUCCESS");
-        return;
-      }
-
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : t.creator.checkoutFailed;
       setCheckoutError(msg);
@@ -1244,94 +1174,18 @@ export function BookCallModal({
                 : "—"}
           </span>
         </div>
-        {giftedDiscountUsd > 0 && (
-          <div className="flex justify-between text-sm items-center">
-            <span style={{ color: "#FF69B4" }}>
-              {giftedTokensForDisplay.toLocaleString()} Ru$h applied
-            </span>
-            <span className="font-semibold" style={{ color: "#FF69B4" }}>
-              -{giftedDiscountUsd >= pricePerUnit - GIFTED_MIN_CHARGE_USD
-                ? `$${giftedDiscountUsd.toFixed(2)} (min. $${GIFTED_MIN_CHARGE_USD.toFixed(2)} charged)`
-                : `$${giftedDiscountUsd.toFixed(2)}`}
-            </span>
-          </div>
-        )}
         <div
           className="flex justify-between text-base pt-2 font-bold"
           style={{ borderTop: "1px solid rgba(255,255,255,0.08)" }}
         >
           <span style={{ color: "#EBEBF5" }}>{t.creator.orderTotalLabel}</span>
-          <span style={{ color: "#E69138" }}>
-            {giftedDiscountUsd > 0
-              ? <><s style={{ color: "#636366", fontWeight: 400, fontSize: "0.85em" }}>${pricePerUnit.toFixed(2)}</s> ${effectivePriceUsd.toFixed(2)}</>
-              : `$${pricePerUnit.toFixed(0)}`}
-          </span>
+          <span style={{ color: "#E69138" }}>${pricePerUnit.toFixed(0)}</span>
         </div>
       </div>
 
-      {/* Payment method selector — Wallet (USDC on Base), Ru$h tokens. */}
+      {/* Payment — Wallet (USDC on Base) via /checkout. */}
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wider mb-2.5" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>{t.creator.paymentMethodLabel}</p>
-        <div className="flex gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setProvider("wallet")}
-            className="flex-1 min-w-[80px] min-h-[44px] rounded-xl text-sm font-semibold transition-colors"
-            style={provider === "wallet"
-              ? { background: "rgba(16,185,129,0.16)", border: "1.5px solid #10b981", color: "#34d399" }
-              : { background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", color: "var(--pnp-text-secondary, #8E8E93)" }}
-          >
-            💳 Card / Wallet
-          </button>
-          {/* Ru$h pill: always render so users with 0 balance can still choose it
-              and get routed to Buy Ru$h. Hiding this option was the #1 reason
-              zero-balance users bailed at checkout (audit 2026-08-09). */}
-          <button
-            type="button"
-            onClick={() => setProvider("tokens")}
-            className="flex-1 min-w-[80px] min-h-[44px] rounded-xl text-sm font-semibold transition-colors"
-            style={provider === "tokens"
-              ? { background: "rgba(212,0,122,0.18)", border: "1.5px solid #D4007A", color: "#FF69B4" }
-              : { background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)", color: "var(--pnp-text-secondary, #8E8E93)" }}
-          >
-            🎫 Ru$h 💎
-          </button>
-        </div>
-        {provider === "tokens" && activePackage && (() => {
-          const tokenCost = Math.round(Number(activePackage.price_usd ?? 0) * 6);
-          // While the wallet balance is still fetching, avoid the flash of a
-          // "Buy Ru$h" CTA (coercing null → 0 would falsely indicate short).
-          if (tokenBalance === null) {
-            return (
-              <p className="text-[11px] text-pnp-textSecondary mt-1.5 flex items-center gap-1.5">
-                <span className="inline-block w-3 h-3 rounded-full border-2 border-pnp-textSecondary/40 border-t-pnp-textSecondary/80 animate-spin" />
-                {t.lang === "es" ? "Consultando tu saldo Ru$h…" : "Checking your Ru$h balance…"}
-              </p>
-            );
-          }
-          const short = tokenBalance < tokenCost;
-          return (
-            <div className="mt-1.5 space-y-2">
-              <p className={`text-[11px] ${short ? "text-amber-300" : "text-[#FF69B4]"}`}>
-                {t.lang === "es"
-                  ? `Costo: ${tokenCost.toLocaleString()} Ru$h · Saldo: ${tokenBalance.toLocaleString()} Ru$h`
-                  : `Cost: ${tokenCost.toLocaleString()} Ru$h · Balance: ${tokenBalance.toLocaleString()} Ru$h`}
-              </p>
-              {short && (
-                <button
-                  type="button"
-                  onClick={() => setShowBuyRush(true)}
-                  className="w-full py-2.5 rounded-xl text-sm font-bold transition active:scale-[0.98] bg-amber-500/15 text-amber-200 border border-amber-500/40 hover:bg-amber-500/25"
-                >
-                  {t.lang === "es"
-                    ? `💎 Comprar ${(tokenCost - tokenBalance).toLocaleString()} Ru$h primero`
-                    : `💎 Buy ${(tokenCost - tokenBalance).toLocaleString()} Ru$h first`}
-                </button>
-              )}
-            </div>
-          );
-        })()}
-        {provider === "wallet" && activePackage && (
+        {activePackage && (
           <button
             type="button"
             onClick={() => {
@@ -1362,7 +1216,7 @@ export function BookCallModal({
         {/* No matching package for the picked duration — surface a clear
             explanation instead of falling back to a hardcoded price + a pay
             button that would create an intent with packageId=undefined. */}
-        {provider === "wallet" && !activePackage && !packagesLoading && (
+        {!activePackage && !packagesLoading && (
           <div
             className="mt-3 rounded-xl border p-3 text-xs leading-snug"
             style={{ background: "rgba(255,180,84,0.08)", borderColor: "rgba(255,180,84,0.30)", color: "#FFB454" }}
@@ -1460,32 +1314,6 @@ export function BookCallModal({
         </div>
       )}
 
-      {/* Submit — hidden for wallet (WalletPayCard has its own pay button).
-          Also hidden entirely when no matching package exists — the amber
-          notice above already tells the user why. */}
-      {provider === "tokens" && activePackage && (
-        <button
-          type="button"
-          disabled={checkoutLoading || !activePackage}
-          onClick={handleCheckout}
-          className={clsx(
-            "w-full min-h-[48px] rounded-2xl text-base font-bold text-white",
-            "flex items-center justify-center gap-2",
-            "transition-opacity disabled:opacity-50 disabled:cursor-not-allowed",
-            "active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-          )}
-          style={{ background: "linear-gradient(90deg, #D4007A, #E69138)" }}
-        >
-          {checkoutLoading ? (
-            <>
-              <Spinner size={18} />
-              <span>{t.creator.processing}</span>
-            </>
-          ) : (
-            t.creator.proceedToCheckout
-          )}
-        </button>
-      )}
     </div>
   );
 
@@ -1884,20 +1712,6 @@ export function BookCallModal({
         }
       `}</style>
 
-      {/* Buy Ru$h modal — opens when user picks Ru$h with insufficient balance,
-          or the server returns INSUFFICIENT_TOKENS. Refetches wallet on close
-          so the checkout can proceed immediately if the purchase succeeded. */}
-      <BuyTokensModal
-        isOpen={showBuyRush}
-        onClose={() => {
-          setShowBuyRush(false);
-          refreshWalletBalance();
-        }}
-        onSuccess={() => {
-          setShowBuyRush(false);
-          refreshWalletBalance();
-        }}
-      />
     </div>,
     document.body
   );
