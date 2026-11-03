@@ -91,6 +91,11 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
           preferredProvider: provider,
           source: { defaultAsset },
         },
+        crypto: {
+          source: { mode: "all" },
+          slippageBps: 50,
+          depositAddressStrategy: "prefer_destination",
+        },
       });
     },
     [depositFunds, config.receiverAddress],

@@ -885,6 +885,15 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
         preferredProvider: provider,
         source: { defaultAsset },
       },
+      // Passing crypto alongside fiat shows a method picker — users who already
+      // hold USDC/ETH can skip the card flow entirely. Requires app-pays gas
+      // sponsorship enabled for Base (and any other source chains) in the
+      // Privy dashboard under Funding → Fee sponsorship.
+      crypto: {
+        source: { mode: "all" },
+        slippageBps: 50,
+        depositAddressStrategy: "prefer_destination",
+      },
     });
   };
 
