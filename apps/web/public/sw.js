@@ -121,6 +121,10 @@ self.addEventListener('notificationclick', (event) => {
   let isExternal = false;
   try {
     const u = new URL(rawUrl, self.location.origin);
+    // Always use the resolved absolute URL — relative paths passed to
+    // clients.openWindow() produce malformed URLs (http:///path) in some
+    // Android WebViews and older Chromium builds.
+    navUrl = u.href;
     isExternal = u.origin !== self.location.origin;
     isUpdate = u.searchParams.get('update') === '1' || u.searchParams.get('reset') === '1';
     if (isUpdate) {
@@ -129,7 +133,7 @@ self.addEventListener('notificationclick', (event) => {
       navUrl = u.toString();
     }
   } catch {
-    navUrl = '/';
+    navUrl = self.location.origin + '/';
   }
 
   // External URL (third-party checkout, etc.): always openWindow — client.navigate

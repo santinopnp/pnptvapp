@@ -24,8 +24,10 @@ function normalizeOrigin(value) {
 }
 
 function getCanonicalWebOrigin() {
-  const configured = normalizeOrigin(process.env.WEBAPP_ORIGIN || process.env.BOT_WEBHOOK_DOMAIN);
-  return configured || 'https://pnptv.app';
+  // WEBAPP_ORIGIN may be a comma-separated list of allowed origins — take only
+  // the first entry as the canonical redirect/link base URL.
+  const raw = (process.env.WEBAPP_ORIGIN || process.env.BOT_WEBHOOK_DOMAIN || '').split(',')[0];
+  return normalizeOrigin(raw) || 'https://pnptv.app';
 }
 
 function canonicalWebUrl(pathname) {
