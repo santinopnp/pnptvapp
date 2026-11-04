@@ -2204,16 +2204,20 @@ const hangoutMediaUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 200 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    // Strip codec parameters before matching (MediaRecorder sends e.g. "video/webm;codecs=vp9,opus")
+    // The authoritative MIME check is `verifyMagicBytes(HANGOUT_MEDIA_MIMES)`
+    // downstream, which reads the file's actual magic bytes. The claimed
+    // Content-Type from mobile browsers is unreliable (e.g. iOS sends
+    // `application/mp4` for mp4s, Android sends `application/octet-stream`
+    // for HEIC, some devices send empty). We accept any claimed type here
+    // and rely on the magic-byte guard. Size cap still applies.
     const baseMime = (file.mimetype || '').toLowerCase().split(';')[0].trim();
-    const isImage = /^image\/(jpeg|jpg|png|webp|gif|heic|heif)$/.test(baseMime);
-    const isVideo = baseMime.startsWith('video/');
-    const isAudio = /^audio\/(webm|ogg|mp4|mpeg|mp3|m4a|x-m4a|wav)$/.test(baseMime);
-    // iOS + some Android browsers send application/octet-stream for HEIC/MOV;
-    // verifyMagicBytes(HANGOUT_MEDIA_MIMES) below still enforces the actual type.
-    const isOctet = baseMime === 'application/octet-stream' || baseMime === '';
-    if (isImage || isVideo || isAudio || isOctet) return cb(null, true);
-    cb(new Error('Only image, video, and voice message files are allowed'));
+    logger.info('[hangout-media-upload] accepting file for magic-byte check', {
+      claimed: baseMime || '(empty)',
+      originalname: file.originalname,
+      size: file.size,
+      userId: req.session?.user?.id,
+    });
+    return cb(null, true);
   },
 });
 
