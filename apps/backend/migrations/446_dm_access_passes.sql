@@ -22,9 +22,8 @@ CREATE TABLE IF NOT EXISTS dm_passes (
 CREATE INDEX IF NOT EXISTS idx_dm_passes_user_active
   ON dm_passes (user_id, expires_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_dm_passes_active_lookup
-  ON dm_passes (user_id, tier)
-  WHERE expires_at > NOW();
+CREATE INDEX IF NOT EXISTS idx_dm_passes_user_tier
+  ON dm_passes (user_id, tier, expires_at DESC);
 
 TRUNCATE direct_messages, dm_threads, dm_thread_state, dm_mentions, dm_reactions
   RESTART IDENTITY CASCADE;
