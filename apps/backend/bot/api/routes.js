@@ -24994,6 +24994,14 @@ const stripeCheckoutLimiter = rateLimit({
   message: 'Too many Stripe session requests, please try again.',
 });
 
+// Fail-closed gate: Stripe backend routes are only enabled when
+// VITE_STRIPE_ONRAMP_ENABLED is exactly 'true'. Matches the frontend button
+// guard (PR #53) and keeps the account closed until Stripe approves it.
+function requireStripeEnabled(req, res, next) {
+  if (process.env.VITE_STRIPE_ONRAMP_ENABLED === 'true') return next();
+  return res.status(410).json({ ok: false, error: 'stripe_disabled' });
+}
+
 /**
  * POST /api/checkout/stripe/session
  *
@@ -25006,6 +25014,7 @@ const stripeCheckoutLimiter = rateLimit({
  */
 app.post(
   '/api/checkout/stripe/session',
+  requireStripeEnabled,
   stripeCheckoutLimiter,
   requireCheckoutPrivyAuth,
   asyncHandler(async (req, res) => {
@@ -25062,6 +25071,7 @@ app.post(
  */
 app.post(
   '/api/checkout/stripe/onramp-session',
+  requireStripeEnabled,
   stripeCheckoutLimiter,
   requireCheckoutPrivyAuth,
   asyncHandler(async (req, res) => {
@@ -25124,6 +25134,7 @@ app.post(
  */
 app.get(
   '/api/checkout/stripe/verify',
+  requireStripeEnabled,
   stripeCheckoutLimiter,
   asyncHandler(async (req, res) => {
     const sessionId = typeof req.query.session_id === 'string' ? req.query.session_id.trim() : '';

@@ -298,14 +298,16 @@ function finalizeConfirmedPayment({
   setImmediate(async () => {
     if (process.env.PRIME_SPLIT_DISABLED === 'true') {
       logger.info('[privyCheckout] split skipped — PRIME_SPLIT_DISABLED', { checkoutPaymentId, amountUsd: receivedUsd });
+      await _persistSplitStatus(checkoutPaymentId, { status: 'skipped_killed', details: { reason: 'PRIME_SPLIT_DISABLED' } });
     } else {
       try {
-        const result = await executeSplit(receivedUsd);
+        const result = await executeSplit(receivedUsd, checkoutPaymentId);
         logger.info('[privyCheckout] split executed', { checkoutPaymentId, amountUsd: receivedUsd, isOnramp, result });
       } catch (err) {
         logger.error('[privyCheckout] split failed — manual settle required', {
           checkoutPaymentId, amountUsd: receivedUsd, isOnramp, err: err.message,
         });
+        await _persistSplitStatus(checkoutPaymentId, { status: 'failed_all', details: { error: err.message } });
       }
     }
     await new Promise(r => setTimeout(r, 15_000));
@@ -1056,6 +1058,57 @@ const USDC_TRANSFER_ABI = [
   },
 ];
 
+const USDC_BALANCE_OF_ABI = [
+  {
+    name: 'balanceOf',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [{ name: 'account', type: 'address' }],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+];
+
+let _basePublicClient = null;
+function _getBasePublicClient() {
+  if (_basePublicClient) return _basePublicClient;
+  const { createPublicClient, http } = require('viem');
+  const { base } = require('viem/chains');
+  const key = process.env.ALCHEMY_API_KEY;
+  if (!key) throw new Error('_getBasePublicClient: ALCHEMY_API_KEY not set');
+  _basePublicClient = createPublicClient({
+    chain: base,
+    transport: http(`https://base-mainnet.g.alchemy.com/v2/${key}`),
+  });
+  return _basePublicClient;
+}
+
+async function _readCarlosUsdcBalance() {
+  const carlosAddr = (process.env.PRIVY_SPLIT_CARLOS_ADDRESS || '').toLowerCase();
+  if (!carlosAddr) throw new Error('_readCarlosUsdcBalance: PRIVY_SPLIT_CARLOS_ADDRESS not set');
+  const raw = await _getBasePublicClient().readContract({
+    address: '0x' + USDC_ADDRESS_BASE.replace(/^0x/, ''),
+    abi: USDC_BALANCE_OF_ABI,
+    functionName: 'balanceOf',
+    args: [carlosAddr],
+  });
+  return Number(raw) / Math.pow(10, USDC_DECIMALS);
+}
+
+async function _persistSplitStatus(checkoutPaymentId, outcome) {
+  if (!checkoutPaymentId) return;
+  try {
+    await query(
+      `UPDATE checkout_payments
+          SET split_status = $2,
+              split_details = split_details || $3::jsonb
+        WHERE id = $1`,
+      [checkoutPaymentId, outcome.status, JSON.stringify(outcome.details || {})]
+    );
+  } catch (err) {
+    logger.warn('[privyCheckout] split status persist failed', { checkoutPaymentId, err: err.message });
+  }
+}
+
 /**
  * Execute the 35/20/10 split from Carlos's wallet. The first 35% is kept
  * (it's already in Carlos's wallet from the on-ramp deposit).
@@ -1137,7 +1190,9 @@ async function _slackTreasuryAlert({ status, type, toAddress, amountUsd, txHash,
   }
 }
 
-async function executeSplit(totalAmountUsd) {
+async function executeSplit(totalAmountUsd, checkoutPaymentId = null) {
+  const outcome = { status: null, details: {} };
+
   if (!totalAmountUsd || totalAmountUsd <= 0) {
     throw new Error('executeSplit: invalid totalAmountUsd');
   }
@@ -1154,6 +1209,34 @@ async function executeSplit(totalAmountUsd) {
     { recipient: splits.treasury,    pct: 0.20, label: 'treasury' },
     { recipient: splits.reinversion, pct: 0.10, label: 'reinversion' },
   ];
+
+  // Preflight: Carlos wallet must hold ≥65% of total for the 3 outbound legs.
+  // Prevents the silent partial-split pattern from project_cofounder_split_owed_30d.md.
+  const requiredUsd = Number((totalAmountUsd * 0.65).toFixed(6));
+  let balanceUsd = null;
+  try {
+    balanceUsd = await _readCarlosUsdcBalance();
+    outcome.details.carlosBalanceUsd = balanceUsd;
+    outcome.details.requiredUsd = requiredUsd;
+  } catch (err) {
+    logger.warn('[privyCheckout] split preflight balance read failed', { err: err.message });
+    outcome.details.preflightError = err.message;
+  }
+
+  if (balanceUsd !== null && balanceUsd + 1e-6 < requiredUsd) {
+    outcome.status = 'insufficient_balance';
+    logger.error('[privyCheckout] split preflight: insufficient USDC in Carlos wallet', {
+      balanceUsd, requiredUsd, checkoutPaymentId,
+    });
+    void _slackTreasuryAlert({
+      status: 'blocked', type: 'split:preflight',
+      toAddress: splits.carlos || 'carlos', amountUsd: requiredUsd,
+      blockReason: `insufficient USDC: have ${balanceUsd.toFixed(2)}, need ${requiredUsd.toFixed(2)}`,
+      triggeredBy: 'auto_split',
+    });
+    await _persistSplitStatus(checkoutPaymentId, outcome);
+    return [];
+  }
 
   const { encodeFunctionData, parseUnits } = require('viem');
   const client = getTreasuryClient();
@@ -1180,6 +1263,7 @@ async function executeSplit(totalAmountUsd) {
         },
       });
       results.push({ recipient: leg.recipient, label: leg.label, pct: leg.pct, hash: resp.hash });
+      outcome.details[leg.label] = { hash: resp.hash, ok: true, amountUsd: Number(amountStr) };
       void _auditTreasuryTx({ type: 'split_leg', toAddress: leg.recipient, amountUsd: Number(amountStr), txHash: resp.hash, reference: `split:${leg.label}`, triggeredBy: 'auto_split', status: 'sent' });
       void _slackTreasuryAlert({ status: 'sent', type: `split:${leg.label}`, toAddress: leg.recipient, amountUsd: Number(amountStr), txHash: resp.hash, triggeredBy: 'auto_split' });
     } catch (err) {
@@ -1187,11 +1271,17 @@ async function executeSplit(totalAmountUsd) {
         label: leg.label, recipient: leg.recipient, amountUsd: amountStr, err: err.message,
       });
       results.push({ recipient: leg.recipient, label: leg.label, pct: leg.pct, error: err.message });
+      outcome.details[leg.label] = { ok: false, error: err.message, amountUsd: Number(amountStr) };
       void _auditTreasuryTx({ type: 'split_leg', toAddress: leg.recipient, amountUsd: Number(amountStr), reference: `split:${leg.label}`, triggeredBy: 'auto_split', status: 'failed', blockReason: err.message });
       void _slackTreasuryAlert({ status: 'failed', type: `split:${leg.label}`, toAddress: leg.recipient, amountUsd: Number(amountStr), blockReason: err.message, triggeredBy: 'auto_split' });
     }
   }
 
+  const ok = results.filter(r => !r.error).length;
+  outcome.status = ok === outbound.length ? 'succeeded_all'
+                 : ok === 0              ? 'failed_all'
+                                         : 'partial';
+  await _persistSplitStatus(checkoutPaymentId, outcome);
   return results;
 }
 

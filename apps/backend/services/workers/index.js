@@ -309,15 +309,10 @@ async function cronProcessor(job) {
       return;
     }
 
-    case 'privy-checkout-reconcile': {
-      const svc = _safeRequire('../privyCheckoutReconcileService');
-      if (!svc) { logger.warn('[BullMQ] privy-checkout-reconcile: service not found'); return; }
-      const results = await svc.reconcilePendingPayments();
-      if (results.confirmed > 0 || results.failed > 0) {
-        logger.info('[BullMQ] privy-checkout-reconcile completed', results);
-      }
-      return;
-    }
+    // 'privy-checkout-reconcile' removed — real schedule lives in
+    // apps/backend/scripts/cron.js (node-cron). BullMQ repeatables are not
+    // persisted here, so this case was dormant and risked double-firing if
+    // repeatables were ever re-enabled. See feedback_bullmq_cron_dead.md.
 
     case 'abandoned-payment-dm': {
       const PaymentRecoveryService = _safeRequire('../paymentRecoveryService');

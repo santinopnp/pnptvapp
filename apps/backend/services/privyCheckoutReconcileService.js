@@ -221,9 +221,11 @@ async function _markNeedsReview(group) {
   await query(
     `UPDATE checkout_payments
         SET status = 'needs_review',
-            metadata = metadata || jsonb_build_object('candidate_inflows', $2::jsonb)
+            metadata = metadata || jsonb_build_object('candidate_inflows', $2::jsonb),
+            failure_reason = COALESCE(failure_reason, $3)
       WHERE id = ANY($1::bigint[]) AND status = 'pending'`,
-    [ids, JSON.stringify(group.candidateInflows || [])]
+    [ids, JSON.stringify(group.candidateInflows || []),
+     'ambiguous attribution: fewer matching on-chain inflows than pending payments at this amount']
   );
   logger.warn('[privyCheckoutReconcile] ambiguous attribution → needs_review', { ids });
   setImmediate(async () => {
@@ -250,9 +252,11 @@ async function _markNeedsReview(group) {
  */
 async function _markTimedOut(payment) {
   await query(
-    `UPDATE checkout_payments SET status = 'failed_unconfirmed'
-       WHERE id = $1 AND status = 'pending'`,
-    [payment.id]
+    `UPDATE checkout_payments
+        SET status = 'failed_unconfirmed',
+            failure_reason = COALESCE(failure_reason, $2)
+      WHERE id = $1 AND status = 'pending'`,
+    [payment.id, 'on-chain USDC never arrived within reconcile window (2h)']
   );
   logger.warn('[privyCheckoutReconcile] pending → failed_unconfirmed (timeout)', {
     paymentId: payment.id, buyerEmail: payment.buyer_email, amountUsd: payment.amount_usd,
