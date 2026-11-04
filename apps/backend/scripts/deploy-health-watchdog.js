@@ -98,17 +98,34 @@ async function checkPayErrors() {
 }
 
 async function checkCronActivity() {
-  // 24h window — if ANY cron with DB writes hasn't fired in that long,
-  // something is seriously wrong. Check the abandonment-dm log table because
-  // its cron fires every 15min and writes a row per DM sent (even 0-DM runs
-  // bump when there's eligible traffic). Zero rows in 24h = suspicious.
-  const { rows } = await query(`
+  // Signal-intent: detect a dead abandoned-payment-dm cron.
+  // Only alert when there WERE candidates and we failed to DM any of them.
+  // In a low-traffic 24h window (zero abandonments across payments,
+  // checkout_intents, dash_subscription_orders) silence is expected and
+  // the alert was falsely firing — suppress.
+  const { rows: sentRows } = await query(`
     SELECT COUNT(*) AS n FROM abandoned_payment_dms WHERE sent_at > NOW() - INTERVAL '24 hours'
   `);
-  if (Number(rows[0].n) === 0) {
-    return '🧟 *Zero abandoned-payment DMs sent in 24h.* Either every user is paying first-try (unlikely) or BullMQ cron is dead.';
-  }
-  return null;
+  if (Number(sentRows[0].n) > 0) return null;
+
+  const { rows: candRows } = await query(`
+    SELECT
+      (SELECT COUNT(*) FROM payments
+        WHERE status IN ('abandoned','expired','failed')
+          AND created_at BETWEEN NOW() - INTERVAL '24 hours' AND NOW() - INTERVAL '15 minutes'
+          AND user_id IS NOT NULL) +
+      (SELECT COUNT(*) FROM checkout_intents
+        WHERE status IN ('expired','failed')
+          AND created_at BETWEEN NOW() - INTERVAL '24 hours' AND NOW() - INTERVAL '15 minutes'
+          AND user_id IS NOT NULL) +
+      (SELECT COUNT(*) FROM dash_subscription_orders
+        WHERE status IN ('expired','failed')
+          AND created_at BETWEEN NOW() - INTERVAL '24 hours' AND NOW() - INTERVAL '15 minutes'
+          AND user_id IS NOT NULL) AS n
+  `);
+  if (Number(candRows[0].n) === 0) return null; // nothing to do, cron silently correct
+
+  return `🧟 *Zero abandoned-payment DMs sent in 24h* despite ${candRows[0].n} eligible abandoned attempt(s). Cron may be dead or DmService failing.`;
 }
 
 async function main() {

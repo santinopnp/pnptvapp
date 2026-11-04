@@ -133,6 +133,24 @@ const startCronJobs = async (bot = null) => {
       }
     });
 
+    // Abandoned payment DM — every 15 min
+    // Sends a warm DM from Santino to users whose payment went
+    // abandoned/expired/failed in the last 24h. Was wired as a BullMQ
+    // repeatable in queueService.js but BullMQ repeatables are not
+    // persisted in this deployment (verified Nov 2026), so node-cron owns
+    // it. The underlying service has its own kill switch, 72h-per-user
+    // cooloff, and 200-user batch cap.
+    cron.schedule(process.env.ABANDONED_PAYMENT_DM_CRON || '*/15 * * * *', async () => {
+      try {
+        const results = await PaymentRecoveryService.sendAbandonmentDMs();
+        if (results.sent > 0 || results.skipped_dm_error > 0) {
+          logger.info('[abandoned-payment-dm] results', results);
+        }
+      } catch (error) {
+        logger.error('Error in abandoned-payment-dm cron:', error);
+      }
+    });
+
     // Privy checkout on-chain reconciliation — every 2 minutes
     // Matches `pending` on-ramp payments against actual USDC inflows to the
     // Carlos split wallet (via Alchemy). Promotes to `confirmed` + grants
