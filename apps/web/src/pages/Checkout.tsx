@@ -1483,6 +1483,9 @@ function CheckoutInner() {
   // Determine initial step
   const getInitialStep = (): CheckoutStep => {
     if (checkoutType === "call" || checkoutType === "creator_sub") return "account";
+    // Tokens with a pre-selected pkg (e.g. from BuyRushModal) skip the picker —
+    // AccountStep auto-advances for authenticated users, landing them on Pay.
+    if (checkoutType === "tokens" && initialPkgId) return "account";
     return "plan";
   };
 
@@ -1569,6 +1572,18 @@ function CheckoutInner() {
       .catch(() => {})
       .finally(() => setTokenPackagesLoading(false));
   }, [checkoutType]);
+
+  // Auto-hydrate selectedTokenPkg when pkg is pre-chosen via URL
+  // (BuyRushModal → /checkout?type=tokens&pkg=pkg_50). Without this, PayStep
+  // refuses to render because verifyFn is null until a package is selected.
+  useEffect(() => {
+    if (checkoutType !== "tokens") return;
+    if (!initialPkgId) return;
+    if (selectedTokenPkg) return;
+    if (!tokenPackages.length) return;
+    const pkg = tokenPackages.find((p) => p.id === initialPkgId);
+    if (pkg) setSelectedTokenPkg(pkg);
+  }, [checkoutType, initialPkgId, tokenPackages, selectedTokenPkg]);
 
   // For call type: read intent from sessionStorage
   useEffect(() => {
@@ -1723,9 +1738,15 @@ function CheckoutInner() {
   const handleBack = useCallback(() => {
     if (step === "success") { window.location.href = returnUrl; return; }
     if (step === "plan") { window.location.href = "/"; return; }
-    if (step === "account") { (checkoutType === "call" || checkoutType === "creator_sub") ? (window.location.href = "/") : setStep("plan"); return; }
+    if (step === "account") {
+      if (checkoutType === "call" || checkoutType === "creator_sub") { window.location.href = "/"; return; }
+      // Tokens arrived with a pre-selected pkg — no plan step exists to go back to.
+      if (checkoutType === "tokens" && initialPkgId) { window.location.href = returnUrl; return; }
+      setStep("plan");
+      return;
+    }
     if (step === "pay") { checkoutType === "call" ? setStep("account") : setStep("account"); }
-  }, [step, checkoutType, returnUrl]);
+  }, [step, checkoutType, initialPkgId, returnUrl]);
 
   // Shared header used by both the error state and normal flow
   const CheckoutHeader = (
