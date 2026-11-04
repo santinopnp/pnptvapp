@@ -439,7 +439,30 @@ async function cronProcessor(job) {
       try {
         const flagOn = await adUnlockService.isFeatureEnabled();
         if (!flagOn) return; // operator disabled ads on purpose — silent
-        const expectedSlots = 16;
+
+        // Expected count = total slot defs minus slots the operator has
+        // intentionally killed via Redis (pnpapp:ads:slot:<id>:enabled=0).
+        // Previous hardcoded 16 fired false "slots_short" alerts every hour
+        // because popunder_desktop + popunder_mobile are intentionally off.
+        // Read the same kill switches /api/ads/config uses.
+        const TOTAL_SLOT_DEFS = 17;
+        let intentionallyDisabled = 0;
+        try {
+          const { cache } = _safeRequire('../../config/redis') || {};
+          if (cache && typeof cache.get === 'function') {
+            const slotIds = [
+              'video_preroll','video_slider','vertical_video','outstream_video',
+              'sidebar_desktop','landing_hero','members_leaderboard',
+              'sticky_footer_desktop','sticky_footer_mobile',
+              'feed_native','feed_recommendation','multi_format','instant_message',
+              'popunder_desktop','popunder_mobile','push_inpage','inpage_push_v2',
+            ];
+            const vals = await Promise.all(slotIds.map(id => cache.get(`ads:slot:${id}:enabled`).catch(() => null)));
+            intentionallyDisabled = vals.filter(v => String(v) === '0').length;
+          }
+        } catch { /* fall through with intentionallyDisabled=0 */ }
+        const expectedSlots = TOTAL_SLOT_DEFS - intentionallyDisabled;
+
         const port = process.env.PORT || 3001;
         const url = `http://127.0.0.1:${port}/api/ads/config`;
         let status = 0, body = null;
