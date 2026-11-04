@@ -537,8 +537,7 @@ const sendMessage = async (req, res) => {
   } catch (err) {
     if (err.statusCode) {
       const body = { error: err.message, code: err.code };
-      if (err.requiredTier) body.requiredTier = err.requiredTier;
-      if (err.topupNeeded != null) body.topupNeeded = err.topupNeeded;
+      if (err.rushCost != null) body.rushCost = err.rushCost;
       if (err.rushBalance != null) body.rushBalance = err.rushBalance;
       return res.status(err.statusCode).json(body);
     }

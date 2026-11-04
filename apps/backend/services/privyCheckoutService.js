@@ -722,27 +722,6 @@ async function _fulfillTokens(row) {
   return { tokensCredited: pkg.tokens, newBalance: credit?.balance_after ?? null };
 }
 
-async function _fulfillDmPass(row) {
-  const DmPassService = require('./dmPassService');
-  const tier = row.metadata?.tier;
-  if (tier !== 'santino' && tier !== 'everyone') {
-    throw new Error(`_fulfillDmPass: invalid tier "${tier}" (checkout_payment ${row.id})`);
-  }
-  const grant = await DmPassService.grantPass({
-    userId: String(row.pnptv_user_id),
-    tier,
-    sourcePaymentId: row.id,
-    metadata: { skuId: row.metadata?.skuId, privyUserId: row.privy_user_id, source: 'privy_checkout' },
-  });
-  return {
-    tier,
-    passId: grant.passId,
-    expiresAt: grant.expiresAt || null,
-    quotaRemaining: grant.quotaRemaining ?? null,
-    alreadyGranted: !!grant.alreadyGranted,
-  };
-}
-
 async function _fulfillCreatorSub(row) {
   const creatorId = row.metadata?.creatorId;
   if (!creatorId) throw new Error('_fulfillCreatorSub: missing creatorId in metadata');
@@ -872,7 +851,6 @@ async function fulfillCheckoutPayment(checkoutPaymentId, { sendReceipt = true } 
     if (kind === 'tokens') result = await _fulfillTokens(row);
     else if (kind === 'call') result = await _fulfillCall(row);
     else if (kind === 'creator_sub') result = await _fulfillCreatorSub(row);
-    else if (kind === 'dm_pass') result = await _fulfillDmPass(row);
     else result = await _fulfillPlan(row, { sendReceipt });
 
     if (kind !== 'plan') {

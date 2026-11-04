@@ -279,25 +279,14 @@ class DmService {
       }
     }
 
-    // DM Access Pass gate — admins / super-god bypass. 402 → paywall UI.
-    // Gate decision is evaluated here; quota/Ru$h debit is committed AFTER
-    // the insert succeeds, so a failed insert never charges the sender.
+    // DM pricing gate — Santino DMs cost Ru$h, fan↔fan is free, admins bypass.
+    // Decision evaluated here; actual debit happens AFTER the insert succeeds,
+    // so a failed insert never charges the sender. Pre-flight the balance so
+    // the message doesn't get persisted and then fail on debit.
     let dmPassGate = null;
     if (!isAdmin) {
-      const DmPassService = require('./dmPassService');
-      dmPassGate = await DmPassService.evaluateSend(String(senderId), String(resolvedRecipientId));
-      if (!dmPassGate.allowed) {
-        if (dmPassGate.action === 'debit_rush') {
-          // Shouldn't reach here when allowed=false, but defensive.
-        }
-        throw {
-          statusCode: 402,
-          message: dmPassGate.message,
-          code: dmPassGate.code,
-          requiredTier: dmPassGate.requiredTier,
-        };
-      }
-      // Pre-flight Ru$h check so the message doesn't get inserted and then fail on debit.
+      const DmPricingService = require('./dmPassService');
+      dmPassGate = await DmPricingService.evaluateSend(String(senderId), String(resolvedRecipientId));
       if (dmPassGate.action === 'debit_rush') {
         const tokenLedger = require('./tokenLedgerService');
         const wallet = await tokenLedger.getBalance(String(senderId)).catch(() => null);
@@ -305,9 +294,9 @@ class DmService {
         if (have < dmPassGate.rushCost) {
           throw {
             statusCode: 402,
-            message: `Out of DM quota. Top up Ru$h to keep messaging (${dmPassGate.rushCost} Ru$h / message).`,
-            code: 'DM_QUOTA_EXHAUSTED',
-            topupNeeded: dmPassGate.rushCost,
+            message: `Reaching Santino costs ${dmPassGate.rushCost} Ru$h per message. Top up your Ru$h balance to send.`,
+            code: 'DM_INSUFFICIENT_RUSH',
+            rushCost: dmPassGate.rushCost,
             rushBalance: have,
           };
         }
