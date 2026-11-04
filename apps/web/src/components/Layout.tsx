@@ -18,6 +18,7 @@ const CristinaWidget = lazy(() => import("@/components/CristinaWidget").then((m)
 
 import { LanguageSelector } from "@/components/LanguageSelector";
 import { NotificationBell } from "@/components/NotificationBell";
+import { RushChip } from "@/components/payments/RushChip";
 import { UserAvatar } from "@/components/UserAvatar";
 import { FeaturedModelInterstitial, PnpFamWelcomeGate } from "@/components/badges/PnpFamWelcomeGate";
 import { MenPageBanner } from "@/components/AdSlot";
@@ -1850,6 +1851,11 @@ export function Layout() {
             )}
           </button>
           <NotificationBell />
+
+          {/* Ru$h chip — spendable balance + top-up CTA, visible on every screen. */}
+          <div className="ml-1">
+            <RushChip />
+          </div>
 
           {/* Language chip — quick switch from topbar */}
           <div className="ml-1">

@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { useBuyRush } from "@/context/BuyRushContext";
 
 interface BuyTokensModalProps {
   isOpen: boolean;
@@ -9,15 +10,40 @@ interface BuyTokensModalProps {
   initialPackageId?: string;
 }
 
-// Ru$h tokens are purchasable only through the main checkout (/checkout?type=tokens).
-// This shim redirects there when opened; all existing call sites stay unchanged.
-export function BuyTokensModal({ isOpen, initialPackageId }: BuyTokensModalProps) {
+/**
+ * Backwards-compatible shim that defers to the app-wide BuyRushModal (owned by
+ * BuyRushProvider in App.tsx). Old call sites pass isOpen/onClose and keep
+ * working — this just hands off to the shared modal and syncs close back.
+ */
+export function BuyTokensModal({
+  isOpen,
+  onClose,
+  initialAmountUsd,
+  initialPackageId,
+}: BuyTokensModalProps) {
+  const { open, close, isOpen: modalOpen } = useBuyRush();
+  const prevOpen = useRef(false);
+
+  // Open when parent flips isOpen=true.
   useEffect(() => {
-    if (!isOpen) return;
-    const qs = initialPackageId ? `&pkg=${encodeURIComponent(initialPackageId)}` : "";
-    const returnPath = encodeURIComponent(window.location.pathname + window.location.search);
-    window.location.href = `/checkout?type=tokens${qs}&return=${returnPath}`;
-  }, [isOpen, initialPackageId]);
+    if (isOpen && !prevOpen.current) {
+      open({ suggestedUsd: initialAmountUsd, initialPackageId });
+    }
+    prevOpen.current = isOpen;
+  }, [isOpen, initialAmountUsd, initialPackageId, open]);
+
+  // When the shared modal closes externally, bubble up to parent.
+  useEffect(() => {
+    if (!modalOpen && prevOpen.current && isOpen) {
+      onClose();
+      prevOpen.current = false;
+    }
+  }, [modalOpen, isOpen, onClose]);
+
+  // When the parent flips isOpen=false, mirror by closing the shared modal.
+  useEffect(() => {
+    if (!isOpen && modalOpen) close();
+  }, [isOpen, modalOpen, close]);
 
   return null;
 }

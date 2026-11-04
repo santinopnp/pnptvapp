@@ -14,9 +14,11 @@ import { useI18n } from "@/lib/i18n";
 import {
   getCreatorSubscriptionPreview,
   getCreatorSubscriptionStatus,
+  payCreatorSubWithTokens,
 } from "@/lib/api";
 import { WalletPayCard } from "@/components/payments/PayInWalletChips";
 import { CryptoInfoModal, hasSeenCryptoModal, markCryptoModalSeen } from "@/components/payments/CryptoInfoModal";
+import { PayWithRushButton } from "@/components/payments/PayWithRushButton";
 
 export interface CreatorSubscribeWizardProps {
   creatorId: string;
@@ -278,6 +280,21 @@ export default function CreatorSubscribeWizard({
         lang={lang}
         onSuccess={() => onSuccess?.()}
         onCryptoFallback={onCryptoFallback}
+      />
+
+      {/* Ru$h rail — debits spendable tokens. Server computes cost as
+          ceil(priceUsd × 6) so the button estimate matches. */}
+      <PayWithRushButton
+        priceUsd={priceUsd}
+        rushCost={Math.ceil(priceUsd * 6)}
+        onPay={async () => {
+          const r = await payCreatorSubWithTokens(creatorId);
+          if (!r.success) {
+            throw new Error(r.error || "Payment failed");
+          }
+        }}
+        onSuccess={() => onSuccess?.()}
+        variant="secondary"
       />
 
       {/* NP crypto picker retired 2026-08-09 — Wallet is now the only crypto

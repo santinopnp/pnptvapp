@@ -16,6 +16,7 @@ import { MusicPlayerProvider } from "@/hooks/useMusicPlayer";
 import { MainStageProvider } from "@/components/mainstage/MainStageProvider";
 import { PresenceProvider } from "@/hooks/usePresence";
 import { FloatingCallProvider } from "@/context/FloatingCallContext";
+import { BuyRushProvider } from "@/context/BuyRushContext";
 import { FloatingCallOverlay } from "@/components/call/FloatingCallOverlay";
 import { router } from "@/router";
 import { useI18n } from "@/lib/i18n";
@@ -911,8 +912,10 @@ export default function App() {
                     <PrivyReadinessBreadcrumb />
                     <PrivyIdentitySync />
                     <PrivyAutoLogin />
-                    <RouterProvider router={router} />
-                    <AppOverlays />
+                    <BuyRushProvider>
+                      <RouterProvider router={router} />
+                      <AppOverlays />
+                    </BuyRushProvider>
                   </PrivyProvider>
                   </FloatingCallProvider>
                 </MainStageProvider>

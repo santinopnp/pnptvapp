@@ -26,6 +26,7 @@ import {
   getBookingOptions,
   getMyCallCredits,
   bookCallWithCredit,
+  payCallWithTokens,
   trackEvent,
   type CallPackage,
   type BookingSlot,
@@ -33,6 +34,7 @@ import {
   type MyCallCredit,
 } from "@/lib/api";
 import type { CreatorCardCreator } from "./CreatorCard";
+import { PayWithRushButton } from "@/components/payments/PayWithRushButton";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1211,6 +1213,35 @@ export function BookCallModal({
           >
             💳 Pay ${effectivePriceUsd.toFixed(2)} with card
           </button>
+        )}
+
+        {/* Ru$h rail — debits spendable tokens, grants the same call credit. */}
+        {activePackage && (
+          <div className="mt-2">
+            <PayWithRushButton
+              priceUsd={effectivePriceUsd}
+              rushCost={Math.round(effectivePriceUsd * 6)}
+              onPay={async () => {
+                const r = await payCallWithTokens(activePackage.id, {
+                  startTimeUtc: selectedSlot?.startUtc,
+                  endTimeUtc: selectedSlot?.endUtc,
+                  clientNotes: clientNotes.trim() || undefined,
+                });
+                if (!r.success) throw new Error(r.error || "Payment failed");
+              }}
+              onSuccess={() => {
+                // Mirror the wallet-rail success: advance to the confirmation
+                // step. bookingId is on the response; local UI reloads credits.
+                setStep("SUCCESS");
+                getMyCallCredits(creator.id).then((c) => {
+                  if (c?.success && c.credits?.length) {
+                    setExistingCredit(c.credits[0]);
+                  }
+                }).catch(() => {});
+              }}
+              variant="secondary"
+            />
+          </div>
         )}
 
         {/* No matching package for the picked duration — surface a clear

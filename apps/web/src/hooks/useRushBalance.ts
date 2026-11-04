@@ -1,0 +1,47 @@
+import { useCallback, useEffect, useState } from "react";
+import { getWalletBalance } from "@/lib/api";
+
+export interface RushBalance {
+  balance: number;          // total spendable in most contexts (regular only)
+  regularBalance: number;   // paid Ru$h (universally spendable)
+  giftedBalance: number;    // gifted Ru$h (restricted; some surfaces allow)
+  loading: boolean;
+  refresh: () => Promise<void>;
+}
+
+/**
+ * Single source of truth for the Ru$h wallet balance in the webapp.
+ *
+ * Paid (regularBalance) is the amount users spend across all paid surfaces.
+ * giftedBalance remains visible for surfaces that are allowed to use it
+ * (e.g. live tips to Santino/Lex) but is not added to the universal balance.
+ */
+export function useRushBalance(): RushBalance {
+  const [regularBalance, setRegularBalance] = useState(0);
+  const [giftedBalance, setGiftedBalance] = useState(0);
+  const [loading, setLoading] = useState(true);
+
+  const refresh = useCallback(async () => {
+    try {
+      const r = await getWalletBalance();
+      if (r.success) {
+        setRegularBalance(r.regularBalance || 0);
+        setGiftedBalance(r.giftedBalance || 0);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  return {
+    balance: regularBalance,
+    regularBalance,
+    giftedBalance,
+    loading,
+    refresh,
+  };
+}
