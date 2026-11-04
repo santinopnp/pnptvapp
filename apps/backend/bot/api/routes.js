@@ -10063,6 +10063,7 @@ app.post('/api/webapp/social/posts/with-tus-media',
     const fsSyncMod = require('fs');
     const pathMod2 = require('path');
     const { assertCleanText } = require('../../services/contentModerationFilter');
+    const { query: dbQuery } = require('../../config/postgres');
 
     const {
       content,
