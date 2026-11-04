@@ -11,9 +11,43 @@ function getCristinaConfig() {
   };
 }
 
+// Circuit breaker — prevents hammering xAI when credits are exhausted.
+// In-memory flag is fast; Redis persists state across restarts.
+const CIRCUIT_KEY = 'cristina:circuit:open';
+const CIRCUIT_TTL_S = 1800; // 30 minutes
+let _circuitOpen = false;
+let _circuitOpenUntil = 0;
+
+function _openCircuit() {
+  _circuitOpen = true;
+  _circuitOpenUntil = Date.now() + CIRCUIT_TTL_S * 1000;
+  try {
+    const { cache } = require('../config/redis');
+    cache.set(CIRCUIT_KEY, '1', CIRCUIT_TTL_S).catch(() => {});
+  } catch { /* non-fatal */ }
+}
+
+// Restore circuit state from Redis on startup
+setImmediate(async () => {
+  try {
+    const { cache } = require('../config/redis');
+    const val = await cache.get(CIRCUIT_KEY);
+    if (val) {
+      _circuitOpen = true;
+      _circuitOpenUntil = Date.now() + CIRCUIT_TTL_S * 1000;
+      logger.warn('[cristinaAI] Circuit breaker restored from Redis — xAI credits exhausted');
+    }
+  } catch { /* non-fatal */ }
+});
+
 function isCristinaAIAvailable() {
   const { apiKey } = getCristinaConfig();
-  return Boolean(apiKey);
+  if (!apiKey) return false;
+  if (_circuitOpen) {
+    if (Date.now() < _circuitOpenUntil) return false;
+    _circuitOpen = false; // TTL expired — reset
+  }
+  return true;
 }
 
 async function chatWithCristina({ systemPrompt, messages, temperature = 0.7, maxTokens }) {
@@ -55,7 +89,12 @@ async function chatWithCristina({ systemPrompt, messages, temperature = 0.7, max
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
       const errorMsg = `Cristina AI Grok error ${res.status}: ${txt || res.statusText}`;
-      logger.error('Cristina AI Grok API error', { status: res.status, response: txt });
+      if (res.status === 403) {
+        _openCircuit();
+        logger.warn('[cristinaAI] Credits exhausted — circuit open for 30 min', { status: 403 });
+      } else {
+        logger.error('Cristina AI Grok API error', { status: res.status, response: txt });
+      }
       throw new Error(errorMsg);
     }
 
