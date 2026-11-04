@@ -310,15 +310,13 @@ const createPost = async (req, res) => {
   // when it was uploaded/posted; running the filter on auto-generated text containing
   // video titles or creator names causes false positives.
   if (!isHypePost) {
-    try {
-      const { assertCleanText } = require('../../../services/contentModerationFilter');
-      assertCleanText(content, 'content');
-    } catch (err) {
-      if (err.code === 'FORBIDDEN_CONTENT') {
-        return res.status(400).json({ error: err.message, code: err.code, field: err.field, categories: err.categories });
-      }
-      throw err;
-    }
+    const { checkOutgoingText } = require('../../../services/antiLeakageGuard');
+    const senderRole = user.role || '';
+    const isAdminSender = senderRole === 'admin' || senderRole === 'superadmin';
+    const guard = await checkOutgoingText({
+      userId: String(user.id), text: content, sourceType: 'post', isAdmin: isAdminSender,
+    });
+    if (!guard.ok) return res.status(guard.status).json(guard.body);
   }
 
   let replyToId = req.body.replyToId ? parseInt(req.body.replyToId, 10) : null;
@@ -810,14 +808,14 @@ const editPost = async (req, res) => {
   // originals. Replies still cap at 500 in createPost — edits of replies are
   // rare and land here rather than the reply path.
   const trimmed = content.trim().slice(0, 5000);
-  try {
-    const { assertCleanText } = require('../../../services/contentModerationFilter');
-    assertCleanText(trimmed, 'content');
-  } catch (err) {
-    if (err.code === 'FORBIDDEN_CONTENT') {
-      return res.status(400).json({ error: err.message, code: err.code, field: err.field, categories: err.categories });
-    }
-    throw err;
+  {
+    const { checkOutgoingText } = require('../../../services/antiLeakageGuard');
+    const senderRole = user.role || '';
+    const isAdminSender = senderRole === 'admin' || senderRole === 'superadmin';
+    const guard = await checkOutgoingText({
+      userId: String(user.id), text: trimmed, sourceType: 'post', sourceRef: String(postId), isAdmin: isAdminSender,
+    });
+    if (!guard.ok) return res.status(guard.status).json(guard.body);
   }
   try {
     const result = await dbQuery(
@@ -962,16 +960,28 @@ const createPostWithMedia = async (req, res) => {
   const hasMedia = !!req.file;
   if (!hasContent && !hasMedia) return res.status(400).json({ error: 'Content or media required' });
 
-  try {
-    const { assertCleanText } = require('../../../services/contentModerationFilter');
-    if (hasContent) assertCleanText(content, 'content');
-    if (videoTitle) assertCleanText(videoTitle, 'video title');
-    if (videoDescription) assertCleanText(videoDescription, 'video description');
-  } catch (err) {
-    if (err.code === 'FORBIDDEN_CONTENT') {
-      return res.status(400).json({ error: err.message, code: err.code, field: err.field, categories: err.categories });
+  {
+    const { checkOutgoingText } = require('../../../services/antiLeakageGuard');
+    const senderRole = user.role || '';
+    const isAdminSender = senderRole === 'admin' || senderRole === 'superadmin';
+    if (hasContent) {
+      const guard = await checkOutgoingText({
+        userId: String(user.id), text: content, sourceType: 'post', isAdmin: isAdminSender,
+      });
+      if (!guard.ok) return res.status(guard.status).json(guard.body);
     }
-    throw err;
+    // Video title/description are persistent metadata, not a stream — keep the
+    // 400-only path (no strike): the user will see the error and fix it.
+    try {
+      const { assertCleanText } = require('../../../services/contentModerationFilter');
+      if (videoTitle) assertCleanText(videoTitle, 'video title');
+      if (videoDescription) assertCleanText(videoDescription, 'video description');
+    } catch (err) {
+      if (err.code === 'FORBIDDEN_CONTENT') {
+        return res.status(400).json({ error: err.message, code: err.code, field: err.field, categories: err.categories });
+      }
+      throw err;
+    }
   }
 
   let replyToId = req.body.replyToId ? parseInt(req.body.replyToId, 10) : null;
@@ -1437,14 +1447,14 @@ const createPostWithMultiMedia = async (req, res) => {
   const hasMedia = Array.isArray(req.files) && req.files.length > 0;
   if (!hasContent && !hasMedia) return res.status(400).json({ error: 'Content or media required' });
 
-  try {
-    const { assertCleanText } = require('../../../services/contentModerationFilter');
-    if (hasContent) assertCleanText(content, 'content');
-  } catch (err) {
-    if (err.code === 'FORBIDDEN_CONTENT') {
-      return res.status(400).json({ error: err.message, code: err.code, field: err.field, categories: err.categories });
-    }
-    throw err;
+  if (hasContent) {
+    const { checkOutgoingText } = require('../../../services/antiLeakageGuard');
+    const senderRole = user.role || '';
+    const isAdminSender = senderRole === 'admin' || senderRole === 'superadmin';
+    const guard = await checkOutgoingText({
+      userId: String(user.id), text: content, sourceType: 'post', isAdmin: isAdminSender,
+    });
+    if (!guard.ok) return res.status(guard.status).json(guard.body);
   }
 
   let replyToId = req.body.replyToId ? parseInt(req.body.replyToId, 10) : null;

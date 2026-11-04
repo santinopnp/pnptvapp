@@ -20184,6 +20184,15 @@ FORMAT RULES (X / Twitter):
 
       const content = String(req.body.content || '').trim();
       if (!content || content.length > 500) return res.status(400).json({ error: 'Comment must be 1–500 characters' });
+
+      // Anti-leakage guard: block + log a strike if the comment leaks contact
+      // info or off-platform solicitation.
+      const { checkOutgoingText } = require('../../services/antiLeakageGuard');
+      const guard = await checkOutgoingText({
+        userId: String(commenterId), text: content, sourceType: 'video_comment', sourceRef: String(videoId), isAdmin: isAdminCommenter,
+      });
+      if (!guard.ok) return res.status(guard.status).json(guard.body);
+
       const SocialPostService = require('../../services/socialPostService');
       const { rows } = await getPool().query(
         `SELECT promo_post_id FROM channel_videos WHERE id = $1 AND status = 'published'`,

@@ -236,6 +236,39 @@ const FORBIDDEN_PATTERNS = [
       String.raw`\b(?:generous|generosos?)[\W_]+(?:gents?|gentlemen|men|daddies|caballeros)\b`,
     ].join('|'), 'i'),
   },
+  // ── Contact exfiltration (phone / email / messaging-app handles) ────
+  // Blocks user attempts to share direct contact info in free-form text
+  // (owner directive 2026-11-04). Two-strike auto-revocation applies via
+  // warningService.logAntiLeakageStrike. IG / TikTok / X handles stay
+  // allowed because those are discovery-allied — only private messaging
+  // channels and raw phone/email are blocked here.
+  {
+    category: 'contact_exfil',
+    pattern: new RegExp([
+      // Phone numbers — 10+ digits allowing separators / +country code
+      String.raw`(?:\+|\b00)?\d(?:[\s.\-()]*\d){9,14}\b`,
+      // Email addresses
+      String.raw`\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b`,
+      // Messaging-app handles: snap/kik/signal/session/wickr/threema/line/wechat
+      // and queer-adjacent apps (grindr/sniffies/scruff/hornet/recon/squirt/bbrt)
+      String.raw`\b(?:snap(?:chat)?|sc|kik|signal|session|wickr|threema|line[\W_]+id|wechat|grindr|sniffies|scruff|jack'?d|recon|squirt|bbrt|hornet|romeo|skype|discord)[\W_]*[:=@]`,
+      String.raw`\b(?:add|find|text|message|msg|dm|hit)[\W_]+me[\W_]+(?:on|at|in|via)[\W_]+(?:snap(?:chat)?|kik|signal|session|wickr|threema|line|wechat|grindr|sniffies|scruff|recon|hornet|skype|discord|telegram|whatsapp)\b`,
+      String.raw`\b(?:agr[eé]game|escr[ií]beme|b[uú]scame)[\W_]+(?:en|al|por)[\W_]+(?:snap|kik|signal|grindr|sniffies|telegram|whatsapp|wsp|insta|skype|discord)`,
+      // Skype URIs
+      String.raw`\bskype:[a-z0-9._-]+\b`,
+      String.raw`\blive:[a-z0-9._-]+\b`,
+      // Discord invites + username#1234
+      String.raw`\bdiscord\.gg\/[a-z0-9-]+\b`,
+      String.raw`\bdiscord\.com\/users\/\d+\b`,
+      String.raw`\b[a-z0-9_]{2,32}#\d{4}\b`,
+      // Signal direct links
+      String.raw`\bsignal\.me\/[^\s]+\b`,
+      String.raw`\bsignal\.group\/[^\s]+\b`,
+      // WhatsApp direct links
+      String.raw`\bwa\.me\/\d+\b`,
+      String.raw`\bwhatsapp\.com\/send\b`,
+    ].join('|'), 'i'),
+  },
   // ── Scams and account takeover ──────────────────────────────────────
   {
     category: 'scam',
@@ -263,18 +296,9 @@ const FORBIDDEN_PATTERNS = [
 // weighted higher when they come from a creator or alongside a block-tier
 // match. See services/policyScanService.js.
 const FLAG_PATTERNS = [
-  {
-    category: 'contact_sharing',
-    pattern: new RegExp([
-      // Phone numbers: 10+ digits allowing separators / +country code
-      String.raw`(?:\+|\b00)?\d(?:[\s.\-()]*\d){9,14}\b`,
-      // Emails
-      String.raw`\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b`,
-      String.raw`\b(?:snap(?:chat)?|sc|kik|signal|session|wickr|threema|line[\W_]+id|wechat|grindr|sniffies|scruff|jack'?d|recon|squirt|bbrt|hornet|romeo)[\W_]*[:=@]`,
-      String.raw`\b(?:add|find|text|message|msg|dm|hit)[\W_]+me[\W_]+(?:on|at|in|via)[\W_]+(?:snap(?:chat)?|kik|signal|session|wickr|threema|line|wechat|grindr|sniffies|scruff|recon|hornet|telegram|whatsapp)\b`,
-      String.raw`\b(?:agr[eé]game|escr[ií]beme|b[uú]scame)[\W_]+(?:en|al|por)[\W_]+(?:snap|kik|signal|grindr|sniffies|telegram|whatsapp|wsp|insta)`,
-    ].join('|'), 'i'),
-  },
+  // NOTE: `contact_sharing` was promoted to block-tier (category `contact_exfil`)
+  // on 2026-11-04 per owner directive. Phone numbers, emails, and private
+  // messaging-app solicitation now hit the 2-strike anti-leakage ladder.
   {
     category: 'external_link',
     // Any link that isn't PNPtv's own; allied socials (IG, X, TikTok) are
@@ -315,6 +339,7 @@ const CATEGORY_LABELS = {
   off_platform_services: 'charging for content or services outside PNPtv — all sales must go through the in-app Wallet',
   paid_meetup: 'paid in-person meetups (rates, "roses", incall/outcall)',
   scam: 'scam or account-takeover language (gift cards, fees to unlock, login codes, fake PNPtv sites)',
+  contact_exfil: 'sharing direct contact info (phone, email, Telegram/WhatsApp/Skype/Signal/Discord handles) — keep conversations on PNPtv',
 };
 
 // Categories that specifically indicate an anti-leakage violation. Callers
@@ -326,6 +351,7 @@ const ANTI_LEAKAGE_CATEGORIES = new Set([
   'off_platform_services',
   'paid_meetup',
   'scam',
+  'contact_exfil',
 ]);
 
 // Categories whose keywords are checked again after undoing obfuscation

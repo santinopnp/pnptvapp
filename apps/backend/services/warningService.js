@@ -4,13 +4,14 @@ const { getRedis } = require('../config/redis');
 const logger = require('../utils/logger');
 
 const ANTI_LEAKAGE_MUTE_TTL_SECONDS = 24 * 60 * 60; // 24h — the strike-2 mute duration
-const ANTI_LEAKAGE_STRIKE_WINDOW_DAYS = 30;         // rolling window for strike escalation
+const ANTI_LEAKAGE_STRIKE_WINDOW_DAYS = 90;         // rolling window for strike escalation (owner directive 2026-11-04)
 const ANTI_LEAKAGE_MUTE_KEY = (userId) => `antileakage:mute:${userId}`;
 
 // Most severe first: the strike is recorded under the worst category matched.
 const STRIKE_CATEGORY_SEVERITY = [
   'scam',
   'paid_meetup',
+  'contact_exfil',
   'off_platform_services',
   'off_platform_competitor',
   'off_platform_payment',
@@ -153,6 +154,27 @@ class WarningService {
           if (redis) await redis.setex(ANTI_LEAKAGE_MUTE_KEY(uid), ANTI_LEAKAGE_MUTE_TTL_SECONDS, '1');
         } catch (e) {
           logger.error('logAntiLeakageStrike: mute set failed', { userId: uid, error: e.message });
+        }
+        // Owner directive 2026-11-04: strike 2 also revokes all active paid
+        // entitlements for non-creators. Creator role NOT auto-pulled — see
+        // the isCreator branch above where strike 2 is still 'warn' only.
+        if (!isCreator) {
+          try {
+            const { rows: revoked } = await query(
+              `UPDATE user_entitlements
+                  SET expires_at = NOW(), updated_at = NOW()
+                WHERE user_id = $1
+                  AND is_consumed = false
+                  AND (is_lifetime = true OR expires_at IS NULL OR expires_at > NOW())
+              RETURNING id, add_on_id, creator_id, is_lifetime`,
+              [uid]
+            );
+            logger.info('anti-leakage strike-2 revocation', {
+              userId: uid, strikeId, revokedCount: revoked.length, revoked: revoked.map(r => ({ id: r.id, add_on_id: r.add_on_id, creator_id: r.creator_id, is_lifetime: r.is_lifetime })),
+            });
+          } catch (e) {
+            logger.error('logAntiLeakageStrike: entitlement revocation failed', { userId: uid, error: e.message });
+          }
         }
       } else if (action === 'ban') {
         try {
