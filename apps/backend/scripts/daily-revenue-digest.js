@@ -31,7 +31,7 @@ const { query } = require(path.join(BACKEND, 'config/postgres'));
 const DRY = process.argv.includes('--dry-run');
 const SLACK_TOKEN   = process.env.SLACK_BOT_TOKEN;
 const SLACK_CHANNEL = process.env.SLACK_OPS_ADMIN_CHANNEL;
-const GAS_EOA       = '0x0676AAa087520bd578b524ED66B7b4B35698Aa4F';
+const GAS_EOA       = process.env.GAS_TREASURY_ADDRESS;
 const BASE_RPC      = 'https://mainnet.base.org';
 
 const fmtUsd = (n) => `$${Number(n || 0).toFixed(2)}`;

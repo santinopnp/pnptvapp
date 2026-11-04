@@ -27,7 +27,12 @@ const { query } = require(path.join(BACKEND, 'config/postgres'));
 const DRY = process.argv.includes('--dry-run');
 const SLACK_TOKEN   = process.env.SLACK_BOT_TOKEN;
 const SLACK_CHANNEL = process.env.SLACK_OPS_ADMIN_CHANNEL;
-const GAS_EOA       = '0x0676AAa087520bd578b524ED66B7b4B35698Aa4F';
+// Read from env — single source of truth with the services that actually
+// spend from this EOA (gasTopupService, walletCheckoutService, payoutSplitService).
+// Previous hardcoded 0x0676… was a phantom address not referenced anywhere in
+// the backend; it silently alerted for months while the real treasury
+// (GAS_TREASURY_ADDRESS) was operating normally.
+const GAS_EOA       = process.env.GAS_TREASURY_ADDRESS;
 const BASE_RPC      = 'https://mainnet.base.org';
 // Carlos manages this treasury himself and tops it up on his own schedule.
 // Only alert when it's truly near-dry so we don't nag him.
