@@ -319,19 +319,19 @@ async function createOnrampSession({ planId, planName, amountUsd, receiverAddres
 
   let session;
   try {
-    // stripe.crypto.onrampSessions not in SDK v23 — use rawRequest().
-    // NOTE: wallet_address / lock_wallet_address / destination_amount are
-    // rejected or silently dropped on accounts without crypto-onramp
-    // pre-configured-session approval. We send only the hint fields that
-    // Stripe accepts today; destination_currency/network and amount only
-    // land on the hosted page once the Stripe account has the on-ramp
-    // product activated (dashboard.stripe.com/settings/crypto).
+    // stripe.crypto.onrampSessions is not in stripe-node v23 — use rawRequest().
+    // All transaction_details fields (currency/network/amount/wallet) are
+    // silently dropped by Stripe on accounts without on-ramp activation.
+    // We send the full locked shape; a post-create verification below
+    // confirms the locks actually took effect before returning the session.
     session = await stripe.rawRequest('POST', '/v1/crypto/onramp_sessions', {
       transaction_details: {
-        destination_currency:   'usdc',
-        destination_network:    'base',
-        source_currency:        'usd',
-        source_exchange_amount: String(amountUsd.toFixed(2)),
+        destination_currency:          'usdc',
+        destination_network:           'base',
+        source_currency:               'usd',
+        source_exchange_amount:        String(amountUsd.toFixed(2)),
+        wallet_address:                receiverAddress,
+        lock_wallet_address:           'true',
       },
       metadata: {
         planId,
@@ -348,12 +348,35 @@ async function createOnrampSession({ planId, planName, amountUsd, receiverAddres
     return { ok: false, error: 'stripe_api_error', message: err.message };
   }
 
-  if (!session?.redirect_url) {
-    logger.error('[stripeOnramp] session has no redirect_url', { sessionId: session?.id });
-    return { ok: false, error: 'no_redirect_url' };
+  // Lock verification — if Stripe didn't lock the destination wallet and
+  // currency, the on-ramp UI lets the user redirect funds elsewhere. In that
+  // state we must NEVER expose the session to the UI (it would be a free
+  // entitlement grant). Approval status is a Dashboard setting, so this
+  // guard is defense-in-depth against accidental VITE_STRIPE_ONRAMP_ENABLED
+  // flips before approval lands.
+  const tx = session?.transaction_details || {};
+  const walletLocked = tx.lock_wallet_address === true
+    && typeof tx.wallet_address === 'string'
+    && tx.wallet_address.toLowerCase() === receiverAddress.toLowerCase();
+  const currencyLocked = tx.destination_currency === 'usdc' && tx.destination_network === 'base';
+  if (!walletLocked || !currencyLocked) {
+    logger.error('[stripeOnramp] session created WITHOUT locks — on-ramp approval likely pending', {
+      sessionId: session.id,
+      walletLocked, currencyLocked,
+      echoed_wallet: tx.wallet_address,
+      echoed_lock: tx.lock_wallet_address,
+      echoed_currency: tx.destination_currency,
+      echoed_network: tx.destination_network,
+    });
+    return { ok: false, error: 'lock_not_available' };
   }
 
-  logger.info('[stripeOnramp] session created', {
+  if (!session?.client_secret) {
+    logger.error('[stripeOnramp] session has no client_secret', { sessionId: session?.id });
+    return { ok: false, error: 'no_client_secret' };
+  }
+
+  logger.info('[stripeOnramp] session created (locked)', {
     sessionId: session.id, planId, receiverAddress, amountUsd,
   });
 
@@ -388,8 +411,9 @@ async function createOnrampSession({ planId, planName, amountUsd, receiverAddres
 
   return {
     ok: true,
-    sessionId:        session.id,
-    redirectUrl:      session.redirect_url,
+    sessionId:         session.id,
+    clientSecret:      session.client_secret,
+    redirectUrl:       session.redirect_url || null, // fallback if embedded JS fails
     checkoutPaymentId: checkoutPaymentId || null,
   };
 }
@@ -401,55 +425,35 @@ async function createOnrampSession({ planId, planName, amountUsd, receiverAddres
  */
 async function handleOnrampWebhookFulfilled(session) {
   const sessionId = session.id;
-  const { planId, pnptvUserId, privyUserId, email } = session.metadata || {};
-
-  if (!planId) {
-    logger.warn('[stripeOnramp] webhook: no planId in metadata', { sessionId });
-    return;
-  }
-
   const txHash = `onramp_${sessionId}`;
 
-  // Update pending → confirmed
+  // 2026-11-04: Stripe's "fulfillment.fulfilled" event means Stripe accepted
+  // the card and dispatched the USDC transfer — it does NOT prove the funds
+  // reached our receiver wallet. On an account where the wallet_lock is
+  // enforced that's usually fine, but we've seen the lock silently dropped
+  // when on-ramp approval is pending (see project_stripe_account_pending_
+  // activation). To eliminate the leak path we no longer grant entitlements
+  // here; the Alchemy reconciler (privyCheckoutReconcileService) will
+  // promote the pending row to 'confirmed' only when it sees a matching
+  // USDC inflow to recipient_address on-chain.
+  //
+  // What this handler still does: log + stamp the row so support can
+  // correlate Stripe fulfilment with on-chain reconciliation.
   const { rows } = await query(
-    `UPDATE checkout_payments SET status = 'confirmed', fulfilled_at = NOW()
-       WHERE tx_hash = $1
-     RETURNING id, pnptv_user_id, plan_id`,
+    `UPDATE checkout_payments
+        SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('stripeFulfilledAt', NOW()::text)
+      WHERE tx_hash = $1 AND status = 'pending'
+    RETURNING id, pnptv_user_id, plan_id`,
     [txHash],
   );
-
   const row = rows[0];
   if (!row) {
-    // Session not in DB (created before we added pending recording, or race)
-    logger.warn('[stripeOnramp] webhook: no pending row found', { txHash });
+    logger.warn('[stripeOnramp] webhook: no pending row found (already reconciled or stale)', { txHash });
     return;
   }
-
-  const resolvedUserId = row.pnptv_user_id || pnptvUserId || null;
-  if (!resolvedUserId) {
-    logger.info('[stripeOnramp] webhook: payment confirmed, no user linked yet', { txHash });
-    return;
-  }
-
-  const PlanModel = require('../models/planModel');
-  let plan;
-  try { plan = await PlanModel.getById(row.plan_id || planId); } catch {}
-  if (!plan?.addOns?.length) {
-    logger.warn('[stripeOnramp] webhook: plan not found or no addOns', { planId: row.plan_id });
-    return;
-  }
-
-  try {
-    const { _grantEntitlements } = require('./privyCheckoutService');
-    const grantResult = await _grantEntitlements({
-      pnptvUserId: resolvedUserId, plan, txHash, checkoutPaymentId: row.id,
-    });
-    logger.info('[stripeOnramp] entitlements granted via webhook', {
-      sessionId, planId, pnptvUserId: resolvedUserId, newGrantCount: grantResult.newGrantCount,
-    });
-  } catch (err) {
-    logger.error('[stripeOnramp] entitlement grant failed', { sessionId, err: err.message });
-  }
+  logger.info('[stripeOnramp] webhook fulfilled — waiting for on-chain reconciliation', {
+    sessionId, txHash, paymentId: row.id, planId: row.plan_id,
+  });
 }
 
 module.exports = {

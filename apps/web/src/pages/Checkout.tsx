@@ -25,6 +25,7 @@ import {
 import { shouldSkipToMeld, markStripeRateLimited, isStripeRateLimited, markMeldFailed, isMeldFailed } from "@/lib/browserEnv";
 import { grossUpForOnramp } from "@/components/payments/PayInWalletChips";
 import { CryptoInfoModal } from "@/components/payments/CryptoInfoModal";
+import { StripeOnrampModal } from "@/components/payments/StripeOnrampModal";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -904,6 +905,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
   const { sendTransaction: privySendTransaction } = useSendTransaction();
   const [paying, setPaying] = useState(false);
   const [stripeLoading, setStripeLoading] = useState(false);
+  const [stripeOnrampSecret, setStripeOnrampSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [switchingMsg, setSwitchingMsg] = useState<string | null>(null);
 
@@ -1069,16 +1071,28 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
         body: JSON.stringify({ planId, planName: label, email: email || undefined }),
       });
       const data = await res.json();
-      if (!res.ok || !data.redirectUrl) {
+      if (!res.ok) {
+        // 503 lock_not_available = on-ramp approval still pending at Stripe.
+        if (data.error === "lock_not_available") {
+          throw new Error("Card payment is temporarily unavailable. Please try the main Pay button.");
+        }
         throw new Error(data.error || "Could not create payment session.");
       }
-      // Store pending payment ID so the user can see status when they return
       if (data.checkoutPaymentId) {
         try { sessionStorage.setItem("pnptv:stripe_onramp_pending", String(data.checkoutPaymentId)); } catch {}
       }
-      window.location.href = data.redirectUrl;
+      if (data.clientSecret) {
+        // Embedded flow (preferred): open the modal in-place.
+        setStripeOnrampSecret(data.clientSecret);
+        setStripeLoading(false);
+      } else if (data.redirectUrl) {
+        // Fallback for environments where the embedded JS can't load.
+        window.location.href = data.redirectUrl;
+      } else {
+        throw new Error("Payment session created but no client secret returned.");
+      }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Stripe checkout unavailable, please try again.");
+      setError(err instanceof Error ? err.message : "Card payment unavailable, please try again.");
       setStripeLoading(false);
     }
   };
@@ -1193,22 +1207,34 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
               disabled={paying || stripeLoading}
               className="w-full h-12 rounded-xl font-semibold text-sm transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-white/30 border"
               style={{ background: "rgba(255,255,255,0.05)", borderColor: "rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.75)" }}
-              aria-label={`Pay ${fmt(amountUsd)} with Stripe`}
+              aria-label={`Pay ${fmt(amountUsd)} with card (alternative)`}
             >
               {stripeLoading ? (
                 <span className="flex items-center justify-center gap-2">
                   <div className="w-4 h-4 border-2 border-white/40 border-t-transparent rounded-full animate-spin" aria-hidden="true" />
-                  Redirecting…
+                  Preparing…
                 </span>
               ) : (
                 <span className="flex items-center justify-center gap-2">
                   <Zap className="w-4 h-4" aria-hidden="true" />
-                  Pay {fmt(amountUsd)} with Stripe
+                  Pay {fmt(amountUsd)} with card · alt
                 </span>
               )}
             </button>
           </>
         )}
+
+        <StripeOnrampModal
+          open={!!stripeOnrampSecret}
+          clientSecret={stripeOnrampSecret}
+          amountUsd={amountUsd}
+          onClose={() => setStripeOnrampSecret(null)}
+          onFulfilled={() => {
+            // Stripe reports fulfilled; actual entitlement grant happens once
+            // the Alchemy reconciler sees the USDC inflow. User sees a success
+            // banner inside the modal; they can close and hit "I paid" below.
+          }}
+        />
 
         <button
           type="button"

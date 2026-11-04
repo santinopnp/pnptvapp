@@ -25126,13 +25126,15 @@ app.post(
 
     if (!result.ok) {
       logger.warn('[checkout/stripe/onramp-session] failed', { planId, error: result.error });
-      return res.status(500).json({ ok: false, error: result.error, message: result.message });
+      const status = result.error === 'lock_not_available' ? 503 : 500;
+      return res.status(status).json({ ok: false, error: result.error, message: result.message });
     }
 
     return res.json({
-      ok:               true,
-      sessionId:        result.sessionId,
-      redirectUrl:      result.redirectUrl,
+      ok:                true,
+      sessionId:         result.sessionId,
+      clientSecret:      result.clientSecret,
+      redirectUrl:       result.redirectUrl,
       checkoutPaymentId: result.checkoutPaymentId,
     });
   }),
