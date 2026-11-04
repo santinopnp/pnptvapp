@@ -1896,9 +1896,42 @@ export function Layout() {
         </div>
       </header>
 
-      {/* ── Mobile slide-out menu ─────────────────────────────────────────────── */}
+      {/* ── Desktop floating avatar (≥lg) — opens the same right-side drawer ───── */}
+      <button
+        onClick={() => setMobileMenuOpen(true)}
+        className="hidden lg:flex fixed top-4 right-4 z-40 w-10 h-10 rounded-full items-center justify-center transition-transform active:scale-95 hover:scale-105"
+        aria-label="Open profile menu"
+        aria-expanded={mobileMenuOpen}
+        style={{ boxShadow: "0 4px 12px rgba(0,0,0,0.4)" }}
+      >
+        {user?.photoUrl && (user.photoUrl.startsWith("/") || user.photoUrl.startsWith("http")) ? (
+          <img
+            src={user.photoUrl}
+            alt={user.displayName || "Profile"}
+            className="w-10 h-10 rounded-full object-cover"
+            style={{ boxShadow: "0 0 0 2px #121212, 0 0 0 4px #D4007A" }}
+            onError={(e) => {
+              (e.currentTarget as HTMLImageElement).style.display = "none";
+              (e.currentTarget.nextElementSibling as HTMLElement | null)?.style.removeProperty("display");
+            }}
+          />
+        ) : null}
+        <div
+          className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold"
+          style={{
+            background: "linear-gradient(135deg, #D4007A, #E69138)",
+            color: "#fff",
+            boxShadow: "0 0 0 2px #121212, 0 0 0 4px #D4007A",
+            display: user?.photoUrl && (user.photoUrl.startsWith("/") || user.photoUrl.startsWith("http")) ? "none" : undefined,
+          }}
+        >
+          {(user?.displayName || user?.username || "U").charAt(0).toUpperCase()}
+        </div>
+      </button>
+
+      {/* ── Right-side slide-out menu (works on all breakpoints) ───────────────── */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
+        <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Navigation menu">
           {/* Backdrop */}
           <div
             className="absolute inset-0 bg-black/60 backdrop-blur-sm"
