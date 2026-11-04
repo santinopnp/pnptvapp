@@ -81,13 +81,15 @@ async function checkBroadcasts() {
 }
 
 async function checkDmIngestion() {
-  // If the webapp bot is alive and users are using it, SOME dm should flow.
-  // Zero dm in last hour during business hours (anywhere in the world) ⇒ probably dead.
+  // Detect a dead DM path. Previous 1h/zero threshold false-triggered in
+  // genuinely quiet off-peak hours (verified 2026-11-04: multiple hours in
+  // 24h window had 0 DMs naturally). Widen to 3h and require <3 total so we
+  // only catch sustained silence, not one-off quiet hours.
   const { rows } = await query(`
-    SELECT COUNT(*) AS n FROM direct_messages WHERE created_at > NOW() - INTERVAL '1 hour'
+    SELECT COUNT(*) AS n FROM direct_messages WHERE created_at > NOW() - INTERVAL '3 hours'
   `);
-  if (Number(rows[0].n) === 0) {
-    return '🧟 *Zero DMs created in last hour.* Webapp DM path may be dead.';
+  if (Number(rows[0].n) < 3) {
+    return `🧟 *DM ingestion nearly dead* — ${rows[0].n} DM(s) created in last 3h. Webapp DM path may be stuck.`;
   }
   return null;
 }
