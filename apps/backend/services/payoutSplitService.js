@@ -36,9 +36,9 @@
  *    (tips, subs, channel passes, calls) already credits creator_earnings
  *    regardless of payment method, so a separate on-chain settlement path
  *    here paid the creator twice. See the removed trigger in
- *    walletCheckoutService.js `_fulfill` and rushLedgerService.js's header
- *    comment for the full incident writeup. Exposed for manual/scripted use
- *    only until a properly-reconciled reintroduction.
+ *    walletCheckoutService.js `_fulfill` for the full incident writeup.
+ *    Exposed for manual/scripted use only until a properly-reconciled
+ *    reintroduction.
  *
  * dispatchSplit and distributePrimeChannelSplit run their legs in parallel
  * (explicit nonce allocation — viem's sendTransaction resolves the current
@@ -385,10 +385,10 @@ async function distributePrimeChannelSplit({ subscriptionId, amountUsd }) {
  * here would pay the creator twice. Kept for a future, properly-reconciled
  * reintroduction.
  *
- * `amountUsd` MUST already be the creator's net share — its only real caller
- * (rushLedgerService.settleIfEligible, disconnected) accumulates exactly
- * that (see rushLedgerService.js's own docstring: "creator's SHARE in USD,
- * already net of platform cut"). This function used to re-apply its own
+ * `amountUsd` MUST already be the creator's net share — the historical
+ * rushLedgerService.settleIfEligible caller (now removed) accumulated
+ * exactly that ("creator's SHARE in USD, already net of platform cut").
+ * This function used to re-apply its own
  * 70/20/10 split on top of that already-net figure — the same
  * double-deduction bug fixed in dispatchSplit above — so a creator only
  * ever received 0.70 × 0.70 = 49% of what they'd actually earned.

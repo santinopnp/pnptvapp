@@ -343,33 +343,10 @@ async function cronProcessor(job) {
       return;
     }
 
-    case 'wallet-reconcile': {
-      const svc = _safeRequire('../walletReconcilerService');
-      if (!svc || typeof svc.reconcile !== 'function') { logger.warn('[BullMQ] wallet-reconcile: service not found'); return; }
-      const results = await svc.reconcile();
-      if (results.drifted > 0 || results.orphaned > 0 || results.errors > 0) {
-        logger.info('[BullMQ] wallet-reconcile completed', results);
-      }
-      return;
-    }
-
     case 'gas-treasury-anomaly': {
       const gasSvc = _safeRequire('../gasTopupService');
       if (!gasSvc || typeof gasSvc.checkAnomalies !== 'function') { logger.warn('[BullMQ] gas-treasury-anomaly: service not found'); return; }
       await gasSvc.checkAnomalies();
-      return;
-    }
-
-    case 'rush-ledger-sweep': {
-      const rushLedger = _safeRequire('../rushLedgerService');
-      if (!rushLedger || typeof rushLedger.sweepPending !== 'function') {
-        logger.warn('[BullMQ] rush-ledger-sweep: service not found');
-        return;
-      }
-      const results = await rushLedger.sweepPending();
-      if (results.settled > 0 || results.failed > 0) {
-        logger.info('[BullMQ] rush-ledger-sweep completed', results);
-      }
       return;
     }
 

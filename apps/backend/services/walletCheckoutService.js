@@ -766,9 +766,9 @@ async function _fulfill(client, { userId, entitlementSpec, surface, provider, in
   }
 
   // ── Ru$h accumulator — REMOVED 2026-09-29 (double-payment root cause) ──────
-  // This used to fire rushLedgerService.accumulateForCreator for every
-  // internal-credit (wallet_rush) spend, which auto-settles on-chain via
-  // dispatchRushSplit once a creator crosses RUSH_MIN_SETTLE_USD. But EVERY
+  // Historically fired an accumulateForCreator() helper for every
+  // internal-credit (wallet_rush) spend, which auto-settled on-chain via
+  // dispatchRushSplit once a creator crossed RUSH_MIN_SETTLE_USD. But EVERY
   // surface branch above (_fulfillTip, _fulfillEntitlement's creator_sub
   // path, _fulfillChannelPass -> channelPassService,
   // _fulfillCallBooking -> privateCallBookingService) already credits
@@ -778,10 +778,10 @@ async function _fulfill(client, { userId, entitlementSpec, surface, provider, in
   // automatically when rush_creator_ledger crossed the settlement threshold.
   // creator_earnings is the single, already-correct payout ledger for every
   // surface regardless of how the fan paid (USDC or Ru$h) — no separate
-  // settlement path is needed. rushLedgerService.js / dispatchRushSplit are
-  // intentionally left in place (their own double-split bug fixed too) but
-  // disconnected, in case Ru$h-specific instant/batched settlement is
-  // reintroduced later — deliberately, and reconciled against
+  // settlement path is needed. The old rushLedgerService helper was deleted
+  // 2026-11-04; dispatchRushSplit (in payoutSplitService.js) is
+  // intentionally left in place as a reference implementation for a
+  // future reintroduction reconciled against
   // creator_earnings this time (e.g. inserting those rows as non-cashoutable
   // from the start) rather than as an uncoordinated second payout rail.
   // rush_creator_ledger was empty in production at the time of this fix — no

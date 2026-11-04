@@ -109,17 +109,12 @@ const { registerCollabChannelHandler } = safeRequire('../handlers/channel/collab
 
 // ─── Services (non-critical — wrapped in safeRequire) ───────────────────────
 const supportRoutingService = safeRequire('../../services/supportRoutingService', _noopObj);
-const slaMonitor = safeRequire('../../services/slaMonitor', _noopObj);
-const GroupCleanupService = safeRequire('../../services/groupCleanupService', _noopObj);
-const broadcastScheduler = safeRequire('../../services/broadcastScheduler', _noopObj);
 const MembershipCleanupService = safeRequire('../../services/membershipCleanupService', _noopObj);
 const BusinessNotificationService = safeRequire('../../services/businessNotificationService', _noopObj);
 const MessageRateLimiter = safeRequire('../../services/messageRateLimiter', _noopObj);
 const cristinaTicketWorker = safeRequire('../../services/cristinaTicketWorker', _noopObj);
-const CristinaOnboardingReminders = safeRequire('../../services/cristinaOnboardingReminders', _noopObj);
 const SupportTopicModel = safeRequire('../../models/supportTopicModel', _noopObj);
 const BroadcastButtonModel = safeRequire('../../models/broadcastButtonModel', _noopObj);
-const { initializeAsyncBroadcastQueue } = safeRequire('../../services/initializeQueue', { initializeAsyncBroadcastQueue: _noop });
 const { startCronJobs } = safeRequire('../../scripts/cron', { startCronJobs: _noop });
 const { initializeQueues: initBullMQQueues } = safeRequire(
   '../../services/queueService', { initializeQueues: _noop }
@@ -2062,14 +2057,6 @@ const startBot = async () => {
       supportRoutingService.initialize(bot.telegram);
       logger.info('✓ Support routing service initialized');
     } catch (e) { logger.error(`Support routing service init failed: ${e.message}`); }
-    // Start SLA monitor if configured (after support routing is ready)
-    const slaCheckInterval = parseInt(process.env.SLA_CHECK_INTERVAL) || 3600000;
-    if (process.env.SUPPORT_GROUP_ID && process.env.SLA_MONITOR_ENABLED !== 'false') {
-      slaMonitor.start(slaCheckInterval);
-      logger.info('SLA monitor initialized', { intervalMs: slaCheckInterval });
-    } else {
-      logger.info('SLA monitor disabled (SUPPORT_GROUP_ID not configured or SLA_MONITOR_ENABLED=false)');
-    }
     // --- User-facing services DISABLED (migrated to web app) ---
     // setupAgeVerificationMiddleware(bot);
     // CallReminderService.initialize(bot);
@@ -2098,19 +2085,12 @@ const startBot = async () => {
     // TutorialReminderService — disabled (migrated to web app)
     // TutorialReminderService.initialize(bot);
     // TutorialReminderService.startScheduling();
-    // Initialize group cleanup service
-    const groupCleanup = new GroupCleanupService(bot);
-    groupCleanup.initialize();
-    // Broadcast scheduler — DISABLED (spam prevention per admin request)
-    logger.info('• Broadcast scheduler skipped (disabled)');
     // Initialize broadcast buttons tables (presets/custom CTAs)
     try {
       await BroadcastButtonModel.initializeTables();
     } catch (error) {
       logger.warn(`Broadcast button tables initialization failed (broadcasts will run without presets until fixed): ${error.message}`);
     }
-    // Async broadcast queue — DISABLED (spam prevention per admin request)
-    logger.info('• Async broadcast queue skipped (disabled)');
 
     // Community post scheduler — DISABLED (spam prevention per admin request)
     logger.info('• Community post scheduler skipped (disabled)');
@@ -2321,22 +2301,6 @@ const startBot = async () => {
 
     // Cristina ticket worker — DISABLED (spam prevention per admin request)
     logger.info('• Cristina ticket worker skipped (disabled)');
-
-    // Cristina onboarding reminders — runs daily at 11:00 UTC
-    try {
-      const cron = require('node-cron');
-      cron.schedule('0 11 * * *', async () => {
-        try {
-          const result = await CristinaOnboardingReminders.process();
-          logger.info('• Cristina onboarding reminders complete', result);
-        } catch (err) {
-          logger.warn('• Cristina onboarding reminders error', { error: err.message });
-        }
-      }, { timezone: 'UTC' });
-      logger.info('• Cristina onboarding reminders scheduled (daily 11:00 UTC)');
-    } catch (err) {
-      logger.warn('• Cristina onboarding reminders scheduler failed to start', { error: err.message });
-    }
 
 
     // Private calls lifecycle worker (expire held bookings, auto-end overdue calls, no-show detection)
