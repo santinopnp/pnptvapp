@@ -16,6 +16,22 @@ interface BuyRushModalProps {
 
 const BASE_RATE = 6; // 6 Ru$h = $1
 const DEFAULT_USD = [25, 50, 100, 250, 500];
+const POPULAR_PACKAGE_ID = "pkg_50";
+const BEST_VALUE_PACKAGE_ID = "pkg_1000";
+
+interface Tile {
+  id: string;
+  usd: number;
+  rush: number;
+  bonusPct: number;
+  effectiveRate: number;
+}
+
+function computeBonusPct(tokens: number, usd: number): number {
+  const base = usd * BASE_RATE;
+  if (base <= 0) return 0;
+  return Math.round(((tokens - base) / base) * 100);
+}
 
 export function BuyRushModal({
   open,
@@ -51,20 +67,22 @@ export function BuyRushModal({
 
   // Build the display tiles. Prefer live packages; fall back to the default
   // USD ladder so the modal still functions when the catalog endpoint is slow.
-  const tiles = useMemo(() => {
+  const tiles: Tile[] = useMemo(() => {
     if (packages.length > 0) {
       return packages.map((p) => ({
         id: p.id,
         usd: p.usd,
         rush: p.tokens,
-        bonus: p.bonus || 0,
+        bonusPct: typeof p.bonusPct === "number" ? p.bonusPct : computeBonusPct(p.tokens, p.usd),
+        effectiveRate: p.usd > 0 ? p.tokens / p.usd : BASE_RATE,
       }));
     }
     return DEFAULT_USD.map((usd) => ({
       id: `fallback_${usd}`,
       usd,
       rush: usd * BASE_RATE,
-      bonus: 0,
+      bonusPct: 0,
+      effectiveRate: BASE_RATE,
     }));
   }, [packages]);
 
@@ -79,14 +97,29 @@ export function BuyRushModal({
       return;
     }
     if (suggestedUsd && tiles.length > 0) {
-      const best = tiles.reduce((acc, t) =>
-        Math.abs(t.usd - suggestedUsd) < Math.abs(acc.usd - suggestedUsd) ? t : acc
+      const best = tiles.reduce((acc, tile) =>
+        Math.abs(tile.usd - suggestedUsd) < Math.abs(acc.usd - suggestedUsd) ? tile : acc
       );
       setSelectedId(best.id);
       return;
     }
     if (tiles.length > 0) setSelectedId(tiles[0].id);
   }, [open, initialPackageId, suggestedUsd, tiles]);
+
+  const selectedTile = useMemo(
+    () => tiles.find((tile) => tile.id === selectedId) || null,
+    [tiles, selectedId]
+  );
+
+  // Smallest package with a strictly higher bonus than the current selection
+  // — drives the "add $N more → +X% bonus" nudge.
+  const nextTier = useMemo(() => {
+    if (!selectedTile) return null;
+    const higher = tiles
+      .filter((tile) => tile.bonusPct > selectedTile.bonusPct && tile.usd > selectedTile.usd)
+      .sort((a, b) => a.usd - b.usd)[0];
+    return higher || null;
+  }, [selectedTile, tiles]);
 
   const handleContinue = () => {
     const pkgQs = selectedId && !selectedId.startsWith("fallback_")
@@ -118,8 +151,8 @@ export function BuyRushModal({
             </h2>
             <p className="text-[12px] mt-0.5" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
               {es
-                ? "Úsalo para suscripciones, llamadas, propinas y más."
-                : "Spend it on subs, calls, tips and more."}
+                ? "Úsalo en suscripciones, llamadas, propinas, live y contenido."
+                : "Spend Ru$h on subs, calls, tips, live rooms and content."}
             </p>
           </div>
           <button
@@ -147,8 +180,8 @@ export function BuyRushModal({
         )}
 
         {loadingPackages ? (
-          <div className="grid grid-cols-2 gap-2.5">
-            {Array.from({ length: 4 }).map((_, i) => (
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
+            {Array.from({ length: 6 }).map((_, i) => (
               <div
                 key={i}
                 className="h-24 rounded-xl animate-pulse"
@@ -157,30 +190,91 @@ export function BuyRushModal({
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 pt-3">
             {tiles.map((tile) => {
               const picked = selectedId === tile.id;
+              const isPopular = tile.id === POPULAR_PACKAGE_ID;
+              const isBestValue = tile.id === BEST_VALUE_PACKAGE_ID;
+              const badgeLabel = isBestValue
+                ? (es ? "Mejor valor" : "Best value")
+                : isPopular
+                  ? (es ? "Popular" : "Popular")
+                  : null;
               return (
                 <button
                   key={tile.id}
                   type="button"
                   onClick={() => setSelectedId(tile.id)}
-                  className="rounded-xl p-3 text-left transition-transform active:scale-[0.98]"
+                  aria-pressed={picked}
+                  aria-label={
+                    es
+                      ? `Comprar ${tile.rush.toLocaleString()} Ru$h por $${tile.usd}`
+                      : `Buy ${tile.rush.toLocaleString()} Ru$h for $${tile.usd}`
+                  }
+                  className="relative rounded-xl p-3 text-left transition-transform active:scale-[0.98]"
                   style={{
                     background: picked ? "rgba(212,0,122,0.15)" : "rgba(255,255,255,0.04)",
                     border: `1px solid ${picked ? "#D4007A" : "rgba(255,255,255,0.07)"}`,
                   }}
                 >
+                  {badgeLabel && (
+                    <span
+                      className="absolute -top-2 left-2 text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded"
+                      style={{
+                        background: isBestValue
+                          ? "linear-gradient(135deg,#E69138,#F3A8CC)"
+                          : "#D4007A",
+                        color: "#fff",
+                        letterSpacing: "0.08em",
+                      }}
+                    >
+                      {badgeLabel}
+                    </span>
+                  )}
                   <p className="text-base font-bold text-white leading-tight">
                     {tile.rush.toLocaleString()} Ru$h
                   </p>
                   <p className="text-[11px]" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
-                    ${tile.usd.toFixed(0)}{tile.bonus > 0 && ` · +${tile.bonus}%`}
+                    ${tile.usd.toFixed(0)}
+                    {tile.bonusPct > 0 && (
+                      <span style={{ color: "#F3A8CC", fontWeight: 600, marginLeft: 4 }}>
+                        · +{tile.bonusPct}%
+                      </span>
+                    )}
                   </p>
                 </button>
               );
             })}
           </div>
+        )}
+
+        {selectedTile && (
+          <div
+            className="rounded-xl px-3 py-2 text-[11px] flex items-center justify-between gap-2"
+            style={{
+              background: "rgba(255,255,255,0.03)",
+              border: "1px solid rgba(255,255,255,0.06)",
+              color: "var(--pnp-text-secondary, #8E8E93)",
+            }}
+          >
+            <span>
+              {es ? "Seleccionado:" : "Selected:"}{" "}
+              <span className="text-white font-semibold">
+                ${selectedTile.usd} → {selectedTile.rush.toLocaleString()} Ru$h
+              </span>
+            </span>
+            <span className="shrink-0">
+              {selectedTile.effectiveRate.toFixed(2)} Ru$h/USD
+            </span>
+          </div>
+        )}
+
+        {nextTier && selectedTile && (
+          <p className="text-[11px] text-center" style={{ color: "#F3A8CC" }}>
+            {es
+              ? `Suma $${nextTier.usd - selectedTile.usd} más → +${nextTier.bonusPct}% bonus`
+              : `Add $${nextTier.usd - selectedTile.usd} more → +${nextTier.bonusPct}% bonus`}
+          </p>
         )}
 
         <button

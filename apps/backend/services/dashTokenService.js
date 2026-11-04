@@ -10,21 +10,19 @@ const logger = require('../utils/logger');
 
 // Ru$h packages — 6 Ru$h 💎 = $1 USD base rate.
 //
-// Reshuffle 2026-09-07: tightened bonus curve — max 10% at $1000, graduated
-// 0→3→3→5→6→8→9→10%. Previous curve peaked at 50% ($1000) which was
-// unsustainable and unintentionally large. Historical purchases keep their
-// package_key. Bonus comes out of platform margin, not creator payouts
-// (creators are paid on token spent, not USD paid).
+// Bonus cap: 10% MAX — never raise without product owner approval (Nov 2026).
+// `bonus` is extra tokens granted on top of base (usd × 6).
+// `bonusPct` is the display percent, authoritative for the frontend.
 const TOKEN_PACKAGES = [
-  { id: 'pkg_5',    tokens: 30,    usd: 5,    bonus: 0,   label: '30 Ru$h 💎' },
-  { id: 'pkg_10',   tokens: 62,    usd: 10,   bonus: 2,   label: '62 Ru$h 💎 (+3%)' },
-  { id: 'pkg_25',   tokens: 155,   usd: 25,   bonus: 5,   label: '155 Ru$h 💎 (+3%)' },
-  { id: 'pkg_50',   tokens: 315,   usd: 50,   bonus: 15,  label: '315 Ru$h 💎 (+5%)' },
-  { id: 'pkg_100',  tokens: 636,   usd: 100,  bonus: 36,  label: '636 Ru$h 💎 (+6%)' },
-  { id: 'pkg_250',  tokens: 1620,  usd: 250,  bonus: 120, label: '1,620 Ru$h 💎 (+8%)' },
-  { id: 'pkg_500',  tokens: 3270,  usd: 500,  bonus: 270, label: '3,270 Ru$h 💎 (+9%)' },
-  { id: 'pkg_1000', tokens: 6600,  usd: 1000, bonus: 600,  label: '6,600 Ru$h 💎 (+10%)' },
-  { id: 'pkg_5000', tokens: 33000, usd: 5000, bonus: 3000, label: '33,000 Ru$h 💎 (+10%)' },
+  { id: 'pkg_5',    tokens: 30,    usd: 5,    bonus: 0,    bonusPct: 0,  label: '30 Ru$h 💎' },
+  { id: 'pkg_10',   tokens: 62,    usd: 10,   bonus: 2,    bonusPct: 3,  label: '62 Ru$h 💎 (+3%)' },
+  { id: 'pkg_25',   tokens: 155,   usd: 25,   bonus: 5,    bonusPct: 3,  label: '155 Ru$h 💎 (+3%)' },
+  { id: 'pkg_50',   tokens: 315,   usd: 50,   bonus: 15,   bonusPct: 5,  label: '315 Ru$h 💎 (+5%)' },
+  { id: 'pkg_100',  tokens: 636,   usd: 100,  bonus: 36,   bonusPct: 6,  label: '636 Ru$h 💎 (+6%)' },
+  { id: 'pkg_250',  tokens: 1620,  usd: 250,  bonus: 120,  bonusPct: 8,  label: '1,620 Ru$h 💎 (+8%)' },
+  { id: 'pkg_500',  tokens: 3270,  usd: 500,  bonus: 270,  bonusPct: 9,  label: '3,270 Ru$h 💎 (+9%)' },
+  { id: 'pkg_1000', tokens: 6600,  usd: 1000, bonus: 600,  bonusPct: 10, label: '6,600 Ru$h 💎 (+10%)' },
+  { id: 'pkg_5000', tokens: 33000, usd: 5000, bonus: 3000, bonusPct: 10, label: '33,000 Ru$h 💎 (+10%)' },
 ];
 
 class DashTokenService {

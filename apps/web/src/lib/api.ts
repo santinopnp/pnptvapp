@@ -1200,6 +1200,7 @@ export interface TokenPackage {
   tokens: number;
   usd: number;
   bonus?: number;
+  bonusPct?: number;
   label: string;
 }
 
