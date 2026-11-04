@@ -296,6 +296,7 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
   const [partnerPhoto, setPartnerPhoto] = useState<string | null>(null);
   const [partnerIsCreator, setPartnerIsCreator] = useState(false);
   const [dmRestricted, setDmRestricted] = useState(false);
+  const [dmPaywall, setDmPaywall] = useState<{ requiredTier?: "santino" | "everyone"; topupNeeded?: number; rushBalance?: number; message?: string } | null>(null);
   const [showPermGate, setShowPermGate] = useState(false);
   const [pendingCallRoom, setPendingCallRoom] = useState<string | null>(null);
   const [activeCall, setActiveCall] = useState<DmVideoCallSession | null>(null);
@@ -396,6 +397,7 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
     setPartnerPhoto(null);
     setPartnerIsCreator(false);
     setDmRestricted(false);
+    setDmPaywall(null);
 
     fetch(`${API_BASE}/api/webapp/dm/user/${userId}`, { credentials: "include" })
       .then((r) => r.ok ? r.json() : null)
@@ -829,9 +831,13 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
           body: JSON.stringify(body),
         });
         if (!res.ok) {
-          const err = await res.json().catch(() => ({})) as { error?: string; code?: string; message?: string; remaining?: number; limit?: number };
+          const err = await res.json().catch(() => ({})) as { error?: string; code?: string; message?: string; remaining?: number; limit?: number; requiredTier?: "santino" | "everyone"; topupNeeded?: number; rushBalance?: number };
           if (err.error === "CREATOR_DM_RESTRICTED" || err.code === "CREATOR_DM_RESTRICTED") {
             setDmRestricted(true);
+            return;
+          }
+          if (err.code === "DM_PASS_REQUIRED" || err.code === "DM_QUOTA_EXHAUSTED") {
+            setDmPaywall({ requiredTier: err.requiredTier, topupNeeded: err.topupNeeded, rushBalance: err.rushBalance, message: err.error });
             return;
           }
           throw new Error(err.message || err.error || "Failed to send");
@@ -1718,6 +1724,54 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
                   Get PRIME
                 </button>
                 <button onClick={() => setDmRestricted(false)} className="text-[11px] text-pnp-textSecondary hover:text-pnp-textPrimary">
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DM access pass paywall */}
+      {dmPaywall && (
+        <div className="px-4 py-3 flex-shrink-0 border-b border-white/8"
+          style={{ background: "linear-gradient(135deg,rgba(212,0,122,.18),rgba(230,145,56,.12))" }}>
+          <div className="flex items-start gap-3">
+            <span className="text-[20px] flex-shrink-0">💬</span>
+            <div className="flex-1 min-w-0">
+              <p className="text-[13px] font-semibold text-pnp-textPrimary">
+                {dmPaywall.topupNeeded != null ? "Out of DM quota" : "Unlock direct messages"}
+              </p>
+              <p className="text-[11px] text-pnp-textSecondary mt-0.5">
+                {dmPaywall.message || "Grab a DM access pass to send messages."}
+              </p>
+              <div className="flex flex-wrap gap-2 mt-2">
+                {dmPaywall.requiredTier === "santino" && (
+                  <button
+                    onClick={() => { const ret = encodeURIComponent(window.location.pathname + window.location.search); window.location.href = `/checkout?type=dm_pass&tier=santino&return=${ret}`; }}
+                    className="px-3 py-1.5 rounded-full text-[11px] font-bold text-white"
+                    style={{ background: "linear-gradient(135deg,#D4007A,#E69138)" }}
+                  >
+                    Unlock Santino · $20
+                  </button>
+                )}
+                <button
+                  onClick={() => { const ret = encodeURIComponent(window.location.pathname + window.location.search); window.location.href = `/checkout?type=dm_pass&tier=everyone&return=${ret}`; }}
+                  className="px-3 py-1.5 rounded-full text-[11px] font-bold text-white"
+                  style={{ background: "linear-gradient(135deg,#7B61FF,#D4007A)" }}
+                >
+                  DM Everyone · $150
+                </button>
+                {dmPaywall.topupNeeded != null && (
+                  <button
+                    onClick={() => { const ret = encodeURIComponent(window.location.pathname + window.location.search); window.location.href = `/checkout?type=tokens&return=${ret}`; }}
+                    className="px-3 py-1.5 rounded-full text-[11px] font-bold text-white"
+                    style={{ background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.25)" }}
+                  >
+                    Top up Ru$h
+                  </button>
+                )}
+                <button onClick={() => setDmPaywall(null)} className="text-[11px] text-pnp-textSecondary hover:text-pnp-textPrimary">
                   Dismiss
                 </button>
               </div>

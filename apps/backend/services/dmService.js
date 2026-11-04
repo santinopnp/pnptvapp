@@ -279,6 +279,41 @@ class DmService {
       }
     }
 
+    // DM Access Pass gate — admins / super-god bypass. 402 → paywall UI.
+    // Gate decision is evaluated here; quota/Ru$h debit is committed AFTER
+    // the insert succeeds, so a failed insert never charges the sender.
+    let dmPassGate = null;
+    if (!isAdmin) {
+      const DmPassService = require('./dmPassService');
+      dmPassGate = await DmPassService.evaluateSend(String(senderId), String(resolvedRecipientId));
+      if (!dmPassGate.allowed) {
+        if (dmPassGate.action === 'debit_rush') {
+          // Shouldn't reach here when allowed=false, but defensive.
+        }
+        throw {
+          statusCode: 402,
+          message: dmPassGate.message,
+          code: dmPassGate.code,
+          requiredTier: dmPassGate.requiredTier,
+        };
+      }
+      // Pre-flight Ru$h check so the message doesn't get inserted and then fail on debit.
+      if (dmPassGate.action === 'debit_rush') {
+        const tokenLedger = require('./tokenLedgerService');
+        const wallet = await tokenLedger.getBalance(String(senderId)).catch(() => null);
+        const have = Number(wallet?.balance_tokens ?? 0);
+        if (have < dmPassGate.rushCost) {
+          throw {
+            statusCode: 402,
+            message: `Out of DM quota. Top up Ru$h to keep messaging (${dmPassGate.rushCost} Ru$h / message).`,
+            code: 'DM_QUOTA_EXHAUSTED',
+            topupNeeded: dmPassGate.rushCost,
+            rushBalance: have,
+          };
+        }
+      }
+    }
+
     const mType = (messageType === 'post_card' ? 'post_card' : 'text');
     const metaJson = meta ? JSON.stringify(meta) : null;
     const { rows } = await query(
@@ -318,6 +353,12 @@ class DmService {
          unread_for_b = CASE WHEN dm_threads.user_b = $6 THEN 0 ELSE dm_threads.unread_for_b + 1 END`,
       [a, b, threadPreview, senderId === a ? 0 : 1, senderId === b ? 0 : 1, senderId, message.id]
     );
+
+    // Commit the DM-pass gate's action now that insert + thread upsert succeeded.
+    if (dmPassGate && dmPassGate.allowed && dmPassGate.action !== 'none') {
+      const DmPassService = require('./dmPassService');
+      await DmPassService.commitSend(String(senderId), dmPassGate);
+    }
 
     (async () => {
       try {

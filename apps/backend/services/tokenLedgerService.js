@@ -29,6 +29,7 @@ const VALID_REASONS = new Set([
   'call_refund',
   'content_purchase',
   'membership_purchase',
+  'dm_send',
   'gift_send',
   'gift_receive',
   'earnings_conversion',

@@ -536,7 +536,11 @@ const sendMessage = async (req, res) => {
     return res.json({ success: true, message: hydratedMessage, remaining: req._dmRemaining ?? null });
   } catch (err) {
     if (err.statusCode) {
-      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+      const body = { error: err.message, code: err.code };
+      if (err.requiredTier) body.requiredTier = err.requiredTier;
+      if (err.topupNeeded != null) body.topupNeeded = err.topupNeeded;
+      if (err.rushBalance != null) body.rushBalance = err.rushBalance;
+      return res.status(err.statusCode).json(body);
     }
     // FK violation: recipient was deleted
     if (err.code === '23503' && err.constraint === 'direct_messages_recipient_id_fkey') {

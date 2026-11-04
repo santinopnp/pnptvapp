@@ -207,10 +207,29 @@ async function verifyCreatorSubCheckout(
   return res.json();
 }
 
+async function verifyDmPassCheckout(
+  payload: { tier: "santino" | "everyone"; privyUserId: string; email?: string },
+  token?: string | null,
+): Promise<unknown> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const res = await fetch("/api/checkout/dm-pass/verify", {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body?.error || `Verification failed (${res.status})`);
+  }
+  return res.json();
+}
+
 // ── Step indicator ────────────────────────────────────────────────────────────
 
 type CheckoutStep = "plan" | "account" | "pay" | "success";
-type CheckoutType = "" | "tokens" | "call" | "creator_sub";
+type CheckoutType = "" | "tokens" | "call" | "creator_sub" | "dm_pass";
 
 function getSteps(type: CheckoutType): { key: CheckoutStep; label: string }[] {
   if (type === "tokens") {
@@ -221,7 +240,7 @@ function getSteps(type: CheckoutType): { key: CheckoutStep; label: string }[] {
       { key: "success", label: "Done" },
     ];
   }
-  if (type === "call" || type === "creator_sub") {
+  if (type === "call" || type === "creator_sub" || type === "dm_pass") {
     return [
       { key: "account", label: "Account" },
       { key: "pay", label: "Payment" },
@@ -1433,6 +1452,51 @@ function CreatorSubSummaryBanner({ intent }: { intent: CreatorSubIntent }) {
   );
 }
 
+interface DmPassIntent {
+  tier: "santino" | "everyone";
+  priceUsd: number;
+  label: string;
+  description: string;
+}
+
+const DM_PASS_SKUS: Record<"santino" | "everyone", DmPassIntent> = {
+  santino: {
+    tier: "santino",
+    priceUsd: 20,
+    label: "DM Santino",
+    description: "Unlimited DMs with @SantinoFurioso for 30 days",
+  },
+  everyone: {
+    tier: "everyone",
+    priceUsd: 150,
+    label: "DM Everyone",
+    description: "500 messages / 30 days · 6 Ru$h/msg over quota",
+  },
+};
+
+function DmPassSummaryBanner({ intent }: { intent: DmPassIntent }) {
+  return (
+    <div
+      className="px-4 py-3 border-b"
+      style={{ background: "rgba(212,0,122,0.06)", borderColor: "rgba(212,0,122,0.15)" }}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-pnp-textSecondary uppercase tracking-wider mb-0.5">
+            DM Access Pass
+          </p>
+          <p className="text-sm font-bold text-pnp-textPrimary truncate">{intent.label}</p>
+          <p className="text-xs text-pnp-textSecondary mt-0.5">{intent.description}</p>
+        </div>
+        <div className="flex-shrink-0 text-right">
+          <p className="text-lg font-black text-pnp-textPrimary">{fmt(intent.priceUsd)}</p>
+          <p className="text-[10px] text-pnp-textSecondary">USD / 30d</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Inner checkout shell ──────────────────────────────────────────────────────
 
 function CheckoutInner() {
@@ -1482,7 +1546,7 @@ function CheckoutInner() {
 
   // Determine initial step
   const getInitialStep = (): CheckoutStep => {
-    if (checkoutType === "call" || checkoutType === "creator_sub") return "account";
+    if (checkoutType === "call" || checkoutType === "creator_sub" || checkoutType === "dm_pass") return "account";
     // Tokens with a pre-selected pkg (e.g. from BuyRushModal) skip the picker —
     // AccountStep auto-advances for authenticated users, landing them on Pay.
     if (checkoutType === "tokens" && initialPkgId) return "account";
@@ -1500,6 +1564,8 @@ function CheckoutInner() {
   const [callIntentError, setCallIntentError] = useState(false);
   const [creatorSubIntent, setCreatorSubIntent] = useState<CreatorSubIntent | null>(null);
   const [creatorSubIntentError, setCreatorSubIntentError] = useState(false);
+  const [dmPassIntent, setDmPassIntent] = useState<DmPassIntent | null>(null);
+  const [dmPassIntentError, setDmPassIntentError] = useState(false);
   const [email, setEmail] = useState("");
   const [receiverAddress, setReceiverAddress] = useState<string>("");
   const [configReady, setConfigReady] = useState(false);
@@ -1609,6 +1675,15 @@ function CheckoutInner() {
     setCreatorSubIntent({ creatorId, creatorName, creatorHandle, priceUsd });
   }, [checkoutType]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // For dm_pass type: resolve the fixed-price SKU from ?tier=santino|everyone
+  useEffect(() => {
+    if (checkoutType !== "dm_pass") return;
+    const rawTier = (params.get("tier") || "").toLowerCase();
+    const sku = rawTier === "santino" || rawTier === "everyone" ? DM_PASS_SKUS[rawTier] : null;
+    if (!sku) { setDmPassIntentError(true); return; }
+    setDmPassIntent(sku);
+  }, [checkoutType]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handlePlanSelect = useCallback((plan: SubscriptionPlan) => {
     setPendingPlan(plan);
     setShowCryptoModal(true);
@@ -1640,6 +1715,13 @@ function CheckoutInner() {
         label: `Subscribe to ${creatorSubIntent.creatorHandle ? `@${creatorSubIntent.creatorHandle}` : creatorSubIntent.creatorName}`,
         sublabel: `Creator subscription · 30 days`,
         amountUsd: creatorSubIntent.priceUsd,
+      };
+    }
+    if (checkoutType === "dm_pass" && dmPassIntent) {
+      return {
+        label: dmPassIntent.label,
+        sublabel: dmPassIntent.description,
+        amountUsd: dmPassIntent.priceUsd,
       };
     }
     if (selectedPlan) {
@@ -1678,6 +1760,10 @@ function CheckoutInner() {
           priceUsd: creatorSubIntent.priceUsd,
         }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
     }
+    if (checkoutType === "dm_pass" && dmPassIntent) {
+      return (args, token) =>
+        verifyDmPassCheckout({ ...args, tier: dmPassIntent.tier }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
+    }
     if (selectedPlan) {
       return (args, token) => verifyCheckout({ ...args, planId: selectedPlan.id }, token);
     }
@@ -1713,6 +1799,17 @@ function CheckoutInner() {
         returnUrl: creatorSubIntent?.creatorHandle ? `/profile/${creatorSubIntent.creatorHandle}` : "/",
       };
     }
+    if (checkoutType === "dm_pass") {
+      return {
+        title: "DM pass active!",
+        subtitle: dmPassIntent?.tier === "santino"
+          ? "You can now message @SantinoFurioso for the next 30 days."
+          : "You can now message anyone on PNPtv. 500 messages included.",
+        pendingSubtitle: "Your card was accepted. Your DM pass activates in a few minutes once the payment settles.",
+        ctaLabel: "Open DMs →",
+        returnUrl: returnUrl || "/dm",
+      };
+    }
     if (alreadyActivePlan) {
       return {
         title: "Already active",
@@ -1739,7 +1836,7 @@ function CheckoutInner() {
     if (step === "success") { window.location.href = returnUrl; return; }
     if (step === "plan") { window.location.href = "/"; return; }
     if (step === "account") {
-      if (checkoutType === "call" || checkoutType === "creator_sub") { window.location.href = "/"; return; }
+      if (checkoutType === "call" || checkoutType === "creator_sub" || checkoutType === "dm_pass") { window.location.href = returnUrl || "/"; return; }
       // Tokens arrived with a pre-selected pkg — no plan step exists to go back to.
       if (checkoutType === "tokens" && initialPkgId) { window.location.href = returnUrl; return; }
       setStep("plan");
@@ -1865,6 +1962,21 @@ function CheckoutInner() {
     );
   }
 
+  if (checkoutType === "dm_pass" && dmPassIntentError) {
+    return (
+      <div className="min-h-dvh w-full flex flex-col bg-pnp-background">
+        {CheckoutHeader}
+        <div className="flex-1 flex flex-col items-center justify-center px-4 gap-4 text-center">
+          <AlertTriangle className="w-8 h-8 text-pnp-error" aria-hidden="true" />
+          <p className="text-sm text-pnp-textSecondary">
+            Invalid DM pass link. Please pick a tier from the DM paywall.
+          </p>
+          <a href="/" className="text-sm font-semibold" style={{ color: "#D4007A" }}>← Go back</a>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-dvh w-full flex flex-col bg-pnp-background">
       <Helmet>
@@ -1906,6 +2018,13 @@ function CheckoutInner() {
           {checkoutType === "creator_sub" && creatorSubIntent && step !== "success" && (
             <div className="mb-4">
               <CreatorSubSummaryBanner intent={creatorSubIntent} />
+            </div>
+          )}
+
+          {/* DM pass summary banner */}
+          {checkoutType === "dm_pass" && dmPassIntent && step !== "success" && (
+            <div className="mb-4">
+              <DmPassSummaryBanner intent={dmPassIntent} />
             </div>
           )}
 
