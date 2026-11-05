@@ -1,6 +1,6 @@
 'use strict';
 
-const { query } = require('../config/postgres');
+const { query, getClient } = require('../config/postgres');
 const logger = require('../utils/logger');
 const NotificationEmitter = require('./notificationEmitter');
 const { resolveUserId } = require('../bot/utils/helpers');
@@ -305,15 +305,68 @@ class DmService {
 
     const mType = (messageType === 'post_card' ? 'post_card' : 'text');
     const metaJson = meta ? JSON.stringify(meta) : null;
-    const { rows } = await query(
-      `INSERT INTO direct_messages
-         (sender_id, recipient_id, content, media_url, media_type, media_mime, media_thumb_url, message_type, meta, reply_to_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
-       RETURNING *`,
-      [senderId, resolvedRecipientId, text, mediaUrl || null, mediaType || null, mediaMime || null, mediaThumbUrl || null, mType, metaJson, resolvedReplyToId]
-    );
 
-    const message = rows[0];
+    const threadPreview = DmService._buildThreadPreview({
+      content: text,
+      mediaType,
+      messageType: mType,
+      meta,
+    });
+    const [a, b] = [senderId, resolvedRecipientId].sort();
+
+    // Atomically: insert DM row + upsert thread + debit Ru$h (if applicable).
+    // All three run inside a single pg transaction so a partial failure cannot
+    // deliver a free message or leave the thread in an inconsistent state.
+    const txClient = await getClient();
+    let message;
+    try {
+      await txClient.query('BEGIN');
+
+      const { rows } = await txClient.query(
+        `INSERT INTO direct_messages
+           (sender_id, recipient_id, content, media_url, media_type, media_mime, media_thumb_url, message_type, meta, reply_to_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+         RETURNING *`,
+        [senderId, resolvedRecipientId, text, mediaUrl || null, mediaType || null, mediaMime || null, mediaThumbUrl || null, mType, metaJson, resolvedReplyToId]
+      );
+      message = rows[0];
+
+      await txClient.query(
+        `INSERT INTO dm_threads (user_a, user_b, last_message_at, last_message, last_message_id, unread_for_a, unread_for_b)
+         VALUES ($1, $2, NOW(), $3, $7, $4, $5)
+         ON CONFLICT (user_a, user_b) DO UPDATE SET
+           last_message_at = NOW(),
+           last_message = EXCLUDED.last_message,
+           last_message_id = EXCLUDED.last_message_id,
+           unread_for_a = CASE WHEN dm_threads.user_a = $6 THEN 0 ELSE dm_threads.unread_for_a + 1 END,
+           unread_for_b = CASE WHEN dm_threads.user_b = $6 THEN 0 ELSE dm_threads.unread_for_b + 1 END`,
+        [a, b, threadPreview, senderId === a ? 0 : 1, senderId === b ? 0 : 1, senderId, message.id]
+      );
+
+      // Debit Ru$h inside the same transaction so the charge is atomic with
+      // the message insert. tokenLedgerService.debit() respects externalClient
+      // and skips its own BEGIN/COMMIT when one is supplied.
+      if (dmPassGate && dmPassGate.allowed && dmPassGate.action === 'debit_rush') {
+        const tokenLedgerService = require('./tokenLedgerService');
+        await tokenLedgerService.debit({
+          userId: String(senderId),
+          amount: dmPassGate.rushCost,
+          reason: 'dm_send',
+          sourceType: 'dm_message',
+          sourceId: `dm:to_santino`,
+          actorId: 'user',
+          metadata: { rushCost: dmPassGate.rushCost, recipient: String(resolvedRecipientId), messageId: message.id },
+          externalClient: txClient,
+        });
+      }
+
+      await txClient.query('COMMIT');
+    } catch (txErr) {
+      await txClient.query('ROLLBACK').catch(() => {});
+      txClient.release();
+      throw txErr;
+    }
+    txClient.release();
 
     if (dmIntroKey) {
       try {
@@ -321,32 +374,6 @@ class DmService {
         await getRedis().incr(dmIntroKey);
       } catch (_) {}
       message._remaining = DM_INTRO_LIMIT - dmIntroUsed - 1;
-    }
-
-    const [a, b] = [senderId, resolvedRecipientId].sort();
-    const threadPreview = DmService._buildThreadPreview({
-      content: text,
-      mediaType,
-      messageType: mType,
-      meta,
-    });
-
-    await query(
-      `INSERT INTO dm_threads (user_a, user_b, last_message_at, last_message, last_message_id, unread_for_a, unread_for_b)
-       VALUES ($1, $2, NOW(), $3, $7, $4, $5)
-       ON CONFLICT (user_a, user_b) DO UPDATE SET
-         last_message_at = NOW(),
-         last_message = EXCLUDED.last_message,
-         last_message_id = EXCLUDED.last_message_id,
-         unread_for_a = CASE WHEN dm_threads.user_a = $6 THEN 0 ELSE dm_threads.unread_for_a + 1 END,
-         unread_for_b = CASE WHEN dm_threads.user_b = $6 THEN 0 ELSE dm_threads.unread_for_b + 1 END`,
-      [a, b, threadPreview, senderId === a ? 0 : 1, senderId === b ? 0 : 1, senderId, message.id]
-    );
-
-    // Commit the DM-pass gate's action now that insert + thread upsert succeeded.
-    if (dmPassGate && dmPassGate.allowed && dmPassGate.action !== 'none') {
-      const DmPassService = require('./dmPassService');
-      await DmPassService.commitSend(String(senderId), dmPassGate);
     }
 
     (async () => {

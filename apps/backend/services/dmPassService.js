@@ -56,6 +56,12 @@ async function debitRushForMessage(senderId, rushCost) {
  * Commit the gate's chosen action after a message insert succeeded.
  * Swallows errors — a failed debit after a successful insert should NOT
  * roll back the message. Drift is rare and easily reconciled.
+ *
+ * NOTE: dmService.sendMessage now performs the debit inside the same DB
+ * transaction as the message insert, so this function is a safety fallback
+ * for any external caller that still uses the old call pattern. If the
+ * debit fails here it means drift occurred — a Slack alert fires so ops
+ * can reconcile manually.
  */
 async function commitSend(senderId, gate) {
   if (!gate || !gate.allowed) return;
@@ -64,9 +70,20 @@ async function commitSend(senderId, gate) {
       await debitRushForMessage(senderId, gate.rushCost);
     }
   } catch (err) {
-    logger.warn('[dmPricing] commitSend failed (non-fatal)', {
+    logger.warn('[dmPricing] commitSend failed (non-fatal) — drift detected', {
       senderId, action: gate.action, rushCost: gate.rushCost, err: err.message, code: err.code,
     });
+    // Alert ops so the drift can be reconciled manually
+    try {
+      const slackOps = require('./slackOpsService');
+      await slackOps.notifyUnhandledError({
+        route: 'dmPassService.commitSend',
+        method: 'INTERNAL',
+        errorMessage: `Rush debit drift: DM sent free. sender=${senderId} cost=${gate.rushCost} err=${err.message}`,
+        message: `Rush debit drift: DM sent free. sender=${senderId} cost=${gate.rushCost} err=${err.message}`,
+        userId: String(senderId),
+      });
+    } catch (_) { /* non-fatal — Slack alert failure must never surface to caller */ }
   }
 }
 
