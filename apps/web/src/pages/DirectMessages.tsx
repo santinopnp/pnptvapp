@@ -6,6 +6,8 @@ import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useTier } from "@/hooks/useTier";
 import { useTutorial } from "@/hooks/useTutorial";
+import { useRushBalance } from "@/hooks/useRushBalance";
+import { useBuyRush } from "@/context/BuyRushContext";
 import { TutorialOverlay } from "@/components/tutorial/TutorialOverlay";
 import { useI18n } from "@/lib/i18n";
 import { PermissionGate } from "@/components/PermissionGate";
@@ -271,10 +273,16 @@ function DmCallSurface({ token, livekitUrl, roomName, partnerName, partnerUserId
 
 // ─── Chat View (conversation with a specific user) ──────────────────────────
 
+const SANTINO_USER_ID = "8599671840";
+
 function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { userId: string; myDbId: string; myUserId: string; isAdmin: boolean; onBack?: () => void; panelMode?: boolean }) {
   const { user: authUser } = useAuth();
   const navigate = useNavigate();
   const { openCall: openFloatingCall } = useFloatingCall();
+  const { open: openBuyRush } = useBuyRush();
+  const { regularBalance, refresh: refreshRushBalance } = useRushBalance();
+  // True when this DM thread is with Santino (the paid-DM creator)
+  const partnerIsSantino = String(userId) === SANTINO_USER_ID;
   const [searchParams, setSearchParams] = useSearchParams();
   const [messages, setMessages] = useState<DmMessage[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -297,6 +305,8 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
   const [partnerIsCreator, setPartnerIsCreator] = useState(false);
   const [dmRestricted, setDmRestricted] = useState(false);
   const [dmPaywall, setDmPaywall] = useState<{ rushCost?: number; rushBalance?: number; message?: string } | null>(null);
+  // Brief "−60 Ru$h" toast shown after a successful Santino DM send
+  const [rushToast, setRushToast] = useState<{ id: number } | null>(null);
   const [showPermGate, setShowPermGate] = useState(false);
   const [pendingCallRoom, setPendingCallRoom] = useState<string | null>(null);
   const [activeCall, setActiveCall] = useState<DmVideoCallSession | null>(null);
@@ -453,6 +463,13 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "auto" }), 50);
     }
   }, [isLoading]);
+
+  // Auto-dismiss the Ru$h debit toast after 2.5 s
+  useEffect(() => {
+    if (!rushToast) return;
+    const tid = setTimeout(() => setRushToast(null), 2500);
+    return () => clearTimeout(tid);
+  }, [rushToast?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!inviteRoomFromQuery || activeCall?.roomName === inviteRoomFromQuery) return;
@@ -854,6 +871,11 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
           }
           setMessageInput("");
           setReplyTo(null);
+          // Show Ru$h debit toast and refresh balance after a successful Santino DM
+          if (partnerIsSantino) {
+            setRushToast({ id: Date.now() });
+            void refreshRushBalance();
+          }
         }
       }
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
@@ -1750,7 +1772,15 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
               </p>
               <div className="flex flex-wrap gap-2 mt-2">
                 <button
-                  onClick={() => { const ret = encodeURIComponent(window.location.pathname + window.location.search); window.location.href = `/checkout?type=tokens&return=${ret}`; }}
+                  onClick={() => {
+                    openBuyRush({
+                      onContinue: () => {
+                        setDmPaywall(null);
+                        void refreshRushBalance();
+                        handleSendMessage();
+                      },
+                    });
+                  }}
                   className="px-3 py-1.5 rounded-full text-[11px] font-bold text-white"
                   style={{ background: "linear-gradient(135deg,#D4007A,#E69138)" }}
                 >
@@ -1789,8 +1819,30 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
                   <path strokeLinecap="round" strokeLinejoin="round" d="M8.625 12a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 01-2.555-.337A5.972 5.972 0 015.41 20.97a5.969 5.969 0 01-.474-.065 4.48 4.48 0 00.978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25z" />
                 </svg>
               </div>
-              <p className="text-sm font-semibold text-pnp-textPrimary mb-0.5">Say hi to {partnerName || "them"}!</p>
-              <p className="text-xs text-pnp-textSecondary">Send a message to start the conversation.</p>
+              <p className="text-sm font-semibold text-pnp-textPrimary mb-0.5">
+                {partnerIsSantino ? "Say hi to Santino! 👋" : `Say hi to ${partnerName || "them"}!`}
+              </p>
+              {partnerIsSantino ? (
+                <div className="space-y-1.5">
+                  <p className="text-xs text-pnp-textSecondary">Each message costs 💎 60 Ru$h.</p>
+                  {regularBalance >= 60 ? (
+                    <p className="text-xs text-green-400/80">You have {regularBalance} Ru$h — you&apos;re good to go.</p>
+                  ) : (
+                    <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                      <p className="text-xs text-pnp-textSecondary">You have {regularBalance} Ru$h.</p>
+                      <button
+                        type="button"
+                        onClick={() => openBuyRush()}
+                        className="text-xs font-semibold text-pnp-accent hover:underline"
+                      >
+                        Top up Ru$h →
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-pnp-textSecondary">Send a message to start the conversation.</p>
+              )}
             </div>
           </div>
         ) : (
@@ -2338,6 +2390,15 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
           </div>
         </div>
 
+        {/* Cost hint for Santino DMs */}
+        {partnerIsSantino && (
+          <div className="flex items-center justify-end px-3 pb-0.5">
+            <span className="text-xs text-white/50 flex items-center gap-1">
+              💎 60 Ru$h per message
+            </span>
+          </div>
+        )}
+
         {/* Main input row */}
         <div className="flex items-end gap-2 px-3 py-2">
           <button type="button" onClick={() => imageInputRef.current?.click()} className="p-2.5 rounded-full text-pnp-textSecondary hover:text-white hover:bg-white/10 active:scale-90 transition-all flex-shrink-0" aria-label="Send picture" title="Send picture">
@@ -2397,6 +2458,20 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
           )}
         </div>
       </div>
+      )}
+
+      {/* Ru$h debit toast — shown briefly after a successful Santino DM send */}
+      {rushToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[60] pointer-events-none"
+        >
+          <div className="px-4 py-2 rounded-full text-xs font-semibold text-white/90 shadow-lg"
+            style={{ background: "linear-gradient(135deg,rgba(212,0,122,0.85),rgba(230,145,56,0.85))", backdropFilter: "blur(8px)" }}>
+            💎 −60 Ru$h
+          </div>
+        </div>
       )}
 
       {/* Context menu */}

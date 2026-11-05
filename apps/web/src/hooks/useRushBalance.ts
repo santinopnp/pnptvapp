@@ -37,6 +37,12 @@ export function useRushBalance(): RushBalance {
     void refresh();
   }, [refresh]);
 
+  // Keep balance fresh while the page is open — poll every 30 s.
+  useEffect(() => {
+    const id = setInterval(() => { void refresh(); }, 30_000);
+    return () => clearInterval(id);
+  }, [refresh]);
+
   return {
     balance: regularBalance,
     regularBalance,

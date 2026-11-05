@@ -570,7 +570,7 @@ function TokenPackageStep({ packages, loading, initialPkgId, onSelect }: TokenPa
     <div className="space-y-2">
       <h2 className="text-base font-bold text-pnp-textPrimary">Choose a token package</h2>
       <p className="text-xs text-pnp-textSecondary mb-2">
-        Ru$h tokens — spend them on tips in the main stage or performer profiles.
+        Use them to DM Santino (60 Ru$h each), tip on stage, and unlock performer content.
       </p>
 
       {packages.map((pkg) => {
