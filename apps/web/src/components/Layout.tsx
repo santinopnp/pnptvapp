@@ -19,6 +19,7 @@ const CristinaWidget = lazy(() => import("@/components/CristinaWidget").then((m)
 import { LanguageSelector } from "@/components/LanguageSelector";
 import { NotificationBell } from "@/components/NotificationBell";
 import { RushChip } from "@/components/payments/RushChip";
+import { useCategoryLauncher } from "@/context/CategoryLauncherContext";
 import { UserAvatar } from "@/components/UserAvatar";
 import { FeaturedModelInterstitial, PnpFamWelcomeGate } from "@/components/badges/PnpFamWelcomeGate";
 import { MenPageBanner } from "@/components/AdSlot";
@@ -2959,6 +2960,7 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
   const navigate = useNavigate();
   const { isAuthenticated, user } = useAuth();
   const { lang } = useI18n();
+  const categoryLauncher = useCategoryLauncher();
   // Creator profile route match — drives the /c/:username contextual stack.
   // useMatch returns null when the current path isn't a creator profile.
   const creatorMatch = useMatch("/c/:username");
@@ -4074,13 +4076,18 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
     }
   }
 
-  // ── Default mode: open WalletHomeSheet ────────────────────────────────────
+  // ── Default mode: open the category launcher ─────────────────────────────
+  // (Was: directly opened WalletHomeSheet. The redesigned FAB now surfaces
+  // three categories — Memberships, Private Calls, Ru$h — via a single
+  // launcher. Wallet balance remains accessible through the home-panel FAB
+  // and the persistent RushChip.)
   return (
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
-        aria-label={showFabBadge ? `Open wallet (using ${activeFabWallet?.walletClientType})` : "Open wallet"}
+        onClick={() => categoryLauncher.open()}
+        aria-label="Open the diamond menu"
+        aria-haspopup="dialog"
         className="fixed z-40 flex items-center shadow-lg backdrop-blur-md border border-white/15 active:scale-95"
         style={{
           bottom: fabBottom,
@@ -4091,7 +4098,7 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
           height: 52,
           borderRadius: 26,
           overflow: "hidden",
-          background: "linear-gradient(135deg,#10b981,#059669)",
+          background: "linear-gradient(135deg,#D4007A,#E69138)",
           color: "white",
           transition: "width 0.45s cubic-bezier(0.34, 1.56, 0.64, 1)",
           justifyContent: "center",
@@ -4104,7 +4111,7 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
           overflow: "hidden", whiteSpace: "nowrap",
           transition: "max-width 0.4s cubic-bezier(0.34,1.56,0.64,1), opacity 0.22s linear 0.18s",
           marginRight: fabExpanded ? 5 : 0,
-        }}>Tap to Pay</span>
+        }}>Explore</span>
         <span style={{ fontSize: 22, flexShrink: 0, lineHeight: 1 }}>💎</span>
         {showFabBadge && (
           <span

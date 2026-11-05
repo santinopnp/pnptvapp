@@ -17,6 +17,8 @@ import { MainStageProvider } from "@/components/mainstage/MainStageProvider";
 import { PresenceProvider } from "@/hooks/usePresence";
 import { FloatingCallProvider } from "@/context/FloatingCallContext";
 import { BuyRushProvider } from "@/context/BuyRushContext";
+import { BookCallProvider } from "@/context/BookCallContext";
+import { CategoryLauncherProvider } from "@/context/CategoryLauncherContext";
 import { FloatingCallOverlay } from "@/components/call/FloatingCallOverlay";
 import { router } from "@/router";
 import { useI18n } from "@/lib/i18n";
@@ -913,8 +915,12 @@ export default function App() {
                     <PrivyIdentitySync />
                     <PrivyAutoLogin />
                     <BuyRushProvider>
-                      <RouterProvider router={router} />
-                      <AppOverlays />
+                      <BookCallProvider>
+                        <CategoryLauncherProvider>
+                          <RouterProvider router={router} />
+                          <AppOverlays />
+                        </CategoryLauncherProvider>
+                      </BookCallProvider>
                     </BuyRushProvider>
                   </PrivyProvider>
                   </FloatingCallProvider>
