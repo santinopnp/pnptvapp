@@ -11,7 +11,7 @@ const STREAMS_DEPRECATED = true;
 // Classic nav — unchanged, shown to all users except the preview account
 // ─────────────────────────────────────────────────────────────────────────────
 
-type ClassicNavId = "feed" | "hangouts" | "explore" | "channels" | "live";
+type ClassicNavId = "feed" | "hangouts" | "explore" | "channels" | "live" | "admin";
 
 const classicNavItems: Array<{ id: ClassicNavId; to: string; icon: React.ReactNode }> = [
   {
