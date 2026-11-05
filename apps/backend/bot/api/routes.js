@@ -9803,26 +9803,6 @@ app.post('/api/webapp/admin/cristina/neighbor-dm', adminGuard, asyncHandler(asyn
 }));
 
 // Admin: revoke unused free trials
-app.post('/api/webapp/admin/trials/revoke-unused', adminGuard, asyncHandler(async (req, res) => {
-  const lockKey = 'admin:script:lock:revoke-trials';
-  const locked = await redisClient.set(lockKey, '1', 'EX', 300, 'NX');
-  if (!locked) return res.status(409).json({ error: 'Script already running. Try again later.' });
-  const dryRun = req.query.dry_run === '1';
-  const { execFile } = require('child_process');
-  const scriptPath = require('path').join(__dirname, '../../../scripts/revokeUnusedTrials.js');
-  const argv = dryRun ? [scriptPath, '--dry-run'] : [scriptPath];
-  // execFile (vs exec) avoids shell interpretation; maxBuffer caps output so
-  // a chatty script can't fill memory. Logs are truncated to keep entries
-  // shippable in the log pipeline.
-  execFile('node', argv, { maxBuffer: 512 * 1024 }, (err, stdout, stderr) => {
-    if (err) logger.error('revokeUnusedTrials script error', { err: err.message });
-    logger.info('revokeUnusedTrials output', {
-      stdout: String(stdout || '').slice(0, 2000),
-      stderr: String(stderr || '').slice(0, 500),
-    });
-  });
-  return res.json({ success: true, queued: true, message: `Trial revocation started${dryRun ? ' (dry run)' : ''}` });
-}));
 
 // DM threads & conversations
 app.get('/api/webapp/dm/threads', requireSessionAuth, asyncHandler(dmController.getThreads));
