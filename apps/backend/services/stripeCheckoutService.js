@@ -359,16 +359,27 @@ async function createOnrampSession({ planId, planName, amountUsd, receiverAddres
     && typeof tx.wallet_address === 'string'
     && tx.wallet_address.toLowerCase() === receiverAddress.toLowerCase();
   const currencyLocked = tx.destination_currency === 'usdc' && tx.destination_network === 'base';
-  if (!walletLocked || !currencyLocked) {
-    logger.error('[stripeOnramp] session created WITHOUT locks — on-ramp approval likely pending', {
-      sessionId: session.id,
-      walletLocked, currencyLocked,
-      echoed_wallet: tx.wallet_address,
-      echoed_lock: tx.lock_wallet_address,
-      echoed_currency: tx.destination_currency,
-      echoed_network: tx.destination_network,
+  const unlocked = !walletLocked || !currencyLocked;
+  if (unlocked) {
+    // Stripe hasn't applied wallet/currency locks yet — on-ramp approval is likely
+    // still pending in the Dashboard. We allow the session to proceed: the reconcile
+    // service (Alchemy) only confirms if USDC actually arrives at receiverAddress,
+    // so a user who changes the destination address simply won't get a membership.
+    // Set STRIPE_ONRAMP_REQUIRE_LOCK=true to restore the strict block if needed.
+    if (process.env.STRIPE_ONRAMP_REQUIRE_LOCK === 'true') {
+      logger.error('[stripeOnramp] session blocked — locks missing and STRIPE_ONRAMP_REQUIRE_LOCK=true', {
+        sessionId: session.id,
+        walletLocked, currencyLocked,
+        echoed_wallet: tx.wallet_address,
+        echoed_lock: tx.lock_wallet_address,
+        echoed_currency: tx.destination_currency,
+        echoed_network: tx.destination_network,
+      });
+      return { ok: false, error: 'lock_not_available' };
+    }
+    logger.warn('[stripeOnramp] session proceeding WITHOUT locks — wallet not pre-locked by Stripe', {
+      sessionId: session.id, walletLocked, currencyLocked,
     });
-    return { ok: false, error: 'lock_not_available' };
   }
 
   if (!session?.client_secret) {
@@ -415,6 +426,7 @@ async function createOnrampSession({ planId, planName, amountUsd, receiverAddres
     clientSecret:      session.client_secret,
     redirectUrl:       session.redirect_url || null, // fallback if embedded JS fails
     checkoutPaymentId: checkoutPaymentId || null,
+    unlocked:          unlocked || false,
   };
 }
 

@@ -108,7 +108,7 @@ function getPlanTier(plan: SubscriptionPlan): "PRIME" | "BASIC" {
 }
 
 async function verifyCheckout(
-  payload: { planId: string; privyUserId: string; email?: string; txHash?: string },
+  payload: { planId: string; privyUserId: string; email?: string; txHash?: string; embeddedWalletAddress?: string },
   token?: string | null,
 ): Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean; message?: string }> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -144,7 +144,7 @@ async function verifyCheckout(
 }
 
 async function verifyTokenCheckout(
-  payload: { packageId: string; privyUserId: string; email?: string },
+  payload: { packageId: string; privyUserId: string; email?: string; embeddedWalletAddress?: string },
   token?: string | null,
 ): Promise<unknown> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -171,6 +171,7 @@ async function verifyCallCheckout(
     clientNotes?: string | null;
     privyUserId: string;
     email?: string;
+    embeddedWalletAddress?: string;
   },
   token?: string | null,
 ): Promise<unknown> {
@@ -190,7 +191,7 @@ async function verifyCallCheckout(
 }
 
 async function verifyCreatorSubCheckout(
-  payload: { creatorId: string; priceUsd: number; privyUserId: string; email?: string },
+  payload: { creatorId: string; priceUsd: number; privyUserId: string; email?: string; embeddedWalletAddress?: string },
   token?: string | null,
 ): Promise<unknown> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -895,7 +896,7 @@ interface PayStepProps {
   planId?: string | null;
   onBack: () => void;
   onSuccess: (wasAlreadyActive?: boolean, pending?: boolean) => void;
-  verifyFn: (args: { privyUserId: string; email?: string; txHash?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
+  verifyFn: (args: { privyUserId: string; email?: string; txHash?: string; embeddedWalletAddress?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
 }
 
 function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddress, geoCountry, geoRate, planId, onBack, onSuccess, verifyFn }: PayStepProps) {
@@ -927,49 +928,85 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       msg.includes("user_exited") || msg.includes("user closed");
   };
 
-  const tryPay = async (provider: "stripe" | "meld" | "moonpay") => {
+  // Attempts a Privy depositFunds call. Tries receiverAddress first so USDC
+  // lands directly at Carlos's split wallet — no sweep needed if confirmed.
+  // Falls back to embeddedWallet if Privy rejects the receiver EOA.
+  // Returns { result, usedReceiver } where usedReceiver=true means no sweep needed.
+  const tryPay = async (provider: "meld" | "moonpay"): Promise<{ result: Awaited<ReturnType<typeof depositFunds>>; usedReceiver: boolean }> => {
     const walletAddress = embeddedWallet?.address;
     if (!walletAddress) throw new Error("Wallet not ready — please wait a moment and try again.");
-    // For Meld: pass local currency as defaultAsset so the flow opens in the
-    // user's currency (Meld supports 50+ currencies). For Stripe/MoonPay: lock
-    // to USD since those providers have limited currency support.
+
     const localCurrency = geoCountry ? {
       CO: "cop", MX: "mxn", BR: "brl", AR: "ars", CL: "clp",
     }[geoCountry.toUpperCase()] : undefined;
     const useMeld = provider === "meld" && !!localCurrency;
     const defaultAsset = useMeld ? localCurrency! : "usd";
-    // defaultAmount must be in defaultAsset units. For local currencies convert
-    // gross (USD) to the local equivalent using the live geo rate or the FX
-    // fallback — otherwise 28 USD gets read as "28 COP" by the Meld widget.
     let defaultAmount: string;
     if (useMeld && geoCountry) {
       const fx = FX_RATES[geoCountry.toUpperCase()];
       const rate = (geoRate && geoRate > 0) ? geoRate : (fx?.rate ?? 1);
       const localAmt = gross * rate;
-      // Integer for high-rate currencies (COP ~4200, ARS ~950, CLP ~940).
       defaultAmount = localAmt >= 100 ? String(Math.round(localAmt)) : localAmt.toFixed(2);
     } else {
       defaultAmount = String(gross);
     }
 
-    return await depositFunds({
-      // Privy requires destination.wallet to be a Privy-managed address.
-      // USDC lands here first; we sweep to receiverAddress after confirmation.
-      destination: { wallet: walletAddress, asset: "usdc", chain: "base" },
+    const fundArgs = (destWallet: string) => ({
+      destination: { wallet: destWallet, asset: "usdc" as const, chain: "base" as const },
       fiat: {
-        environment: "production",
+        environment: "production" as const,
         defaultAmount,
         preferredProvider: provider,
-        source: { defaultAsset },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        source: { defaultAsset: defaultAsset as any },
       },
-      // Passing crypto alongside fiat shows a method picker — users who already
-      // hold USDC/ETH can skip the card flow entirely. Requires app-pays gas
-      // sponsorship enabled for Base in the Privy dashboard (Funding → Fee sponsorship).
       crypto: {
-        source: { mode: "all" },
+        source: { mode: "all" as const },
         slippageBps: 50,
       },
     });
+
+    // Try depositing directly to receiverAddress first. If Privy rejects it
+    // (it only accepts Privy-managed wallets in some configurations), fall back
+    // to the embedded wallet and sweep afterwards.
+    try {
+      const result = await depositFunds(fundArgs(receiverAddress));
+      return { result, usedReceiver: true };
+    } catch {
+      const result = await depositFunds(fundArgs(walletAddress));
+      return { result, usedReceiver: false };
+    }
+  };
+
+  // Inner function: requests a Stripe on-ramp session and opens the modal.
+  // Returns true on success. Throws on any failure so the outer handler can cascade.
+  const handleStripeCheckoutSession = async (): Promise<boolean> => {
+    if (!planId) throw new Error("no_plan_id");
+    const token = await getAccessToken();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const res = await fetch("/api/checkout/stripe/onramp-session", {
+      method: "POST",
+      credentials: "include",
+      headers,
+      body: JSON.stringify({ planId, planName: label, email: email || undefined }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "stripe_session_failed");
+    }
+    if (data.checkoutPaymentId) {
+      try { sessionStorage.setItem("pnptv:stripe_onramp_pending", String(data.checkoutPaymentId)); } catch {}
+    }
+    if (data.clientSecret) {
+      setStripeOnrampSecret(data.clientSecret);
+      return true;
+    }
+    if (data.redirectUrl) {
+      window.location.href = data.redirectUrl;
+      return true;
+    }
+    throw new Error("no_client_secret");
   };
 
   const handlePay = async () => {
@@ -978,72 +1015,99 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
     setError(null);
     setSwitchingMsg(null);
 
-    try {
-      let result;
+    // ── Tier 0: Stripe on-ramp (embedded modal, works in Safari) ──────────────
+    // Skip for TG webview and other popup-blocked environments where Stripe's
+    // embedded JS cannot load. Skip also if Stripe is known rate-limited (4h TTL).
+    if (!shouldSkipToMeld() && !isStripeRateLimited() && planId) {
+      setStripeLoading(true);
+      try {
+        await handleStripeCheckoutSession();
+        // Modal is now open — stop the paying spinner and return.
+        // StripeOnrampModal handles its own completion / success state.
+        setPaying(false);
+        setStripeLoading(false);
+        return;
+      } catch (stripeErr) {
+        // Any Stripe error (network, 503, missing config) → cascade silently.
+        const msg = (stripeErr instanceof Error ? stripeErr.message : String(stripeErr)).toLowerCase();
+        if (msg.includes("rate") || msg.includes("too many")) markStripeRateLimited();
+        setStripeLoading(false);
+        // Don't setError here — user sees no error, just switches to Meld.
+        setSwitchingMsg("Switching payment method…");
+      }
+    }
 
-      if (shouldSkipToMeld() || isStripeRateLimited()) {
-        // Popup-blocked env or Stripe rate-limited (4h TTL) — skip to Meld.
-        if (isMeldFailed()) {
-          result = await tryPay("moonpay");
-        } else {
-          result = await tryPay("meld");
-        }
+    // ── Tier 1–2: Meld / MoonPay via Privy depositFunds ───────────────────────
+    try {
+      let depositResult: Awaited<ReturnType<typeof depositFunds>>;
+      let usedReceiver = false;
+
+      if (isMeldFailed()) {
+        const r = await tryPay("moonpay");
+        depositResult = r.result;
+        usedReceiver = r.usedReceiver;
       } else {
-        // Tier 1: Stripe Link (default)
         try {
-          result = await tryPay("stripe");
-        } catch (stripeErr) {
-          if (isUserCancel(stripeErr)) throw stripeErr;
-          // Rate-limit or any Stripe failure → persist 4h flag, cascade to Meld.
-          const msg = (stripeErr instanceof Error ? stripeErr.message : String(stripeErr)).toLowerCase();
-          if (msg.includes("rate") || msg.includes("too many")) markStripeRateLimited();
-          setSwitchingMsg("Switching payment method…");
-          // Tier 2: Meld
-          try {
-            result = await tryPay("meld");
-          } catch (meldErr) {
-            if (isUserCancel(meldErr)) throw meldErr;
-            // Meld failed — record it and try MoonPay.
-            markMeldFailed();
-            setSwitchingMsg("Trying another option…");
-            // Tier 3: MoonPay
-            result = await tryPay("moonpay");
-          }
+          const r = await tryPay("meld");
+          depositResult = r.result;
+          usedReceiver = r.usedReceiver;
+        } catch (meldErr) {
+          if (isUserCancel(meldErr)) throw meldErr;
+          markMeldFailed();
+          setSwitchingMsg("Trying another option…");
+          const r = await tryPay("moonpay");
+          depositResult = r.result;
+          usedReceiver = r.usedReceiver;
         }
       }
+
+      setSwitchingMsg(null);
 
       if (!user) {
         throw new Error("Session expired. Please refresh the page and try again.");
       }
-      if (result.status !== "confirmed" && result.status !== "submitted") {
+      if (depositResult.status !== "confirmed" && depositResult.status !== "submitted") {
         throw new Error("Payment completed but the result was unexpected. Please contact support — your payment was received.");
       }
 
       const token = await getAccessToken();
 
-      if (result.status === "confirmed" && embeddedWallet) {
-        // USDC has settled in the embedded wallet — sweep it to receiverAddress
-        // so the backend can verify the on-chain transfer immediately.
-        setSwitchingMsg("Finalizing payment…");
-        const usdcAmount = BigInt(Math.floor(amountUsd * 1_000_000));
-        const to32 = receiverAddress.slice(2).toLowerCase().padStart(64, "0");
-        const amt32 = usdcAmount.toString(16).padStart(64, "0");
-        const sweepData = `0xa9059cbb${to32}${amt32}` as `0x${string}`;
-        const sweepRes = await privySendTransaction(
-          { chainId: 8453, to: USDC_BASE_ADDRESS as `0x${string}`, data: sweepData, value: "0" },
-          { sponsor: true, address: embeddedWallet.address, uiOptions: { showWalletUIs: false } }
-        );
-        setSwitchingMsg(null);
+      if (depositResult.status === "confirmed") {
+        if (usedReceiver) {
+          // USDC already landed at receiverAddress — no sweep needed.
+          const verifyResult = await verifyFn({ privyUserId: user.id, email: email || undefined }, token);
+          onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
+        } else if (embeddedWallet) {
+          // USDC settled in embedded wallet — sweep it to receiverAddress.
+          setSwitchingMsg("Finalizing payment…");
+          const usdcAmount = BigInt(Math.floor(amountUsd * 1_000_000));
+          const to32 = receiverAddress.slice(2).toLowerCase().padStart(64, "0");
+          const amt32 = usdcAmount.toString(16).padStart(64, "0");
+          const sweepData = `0xa9059cbb${to32}${amt32}` as `0x${string}`;
+          const sweepRes = await privySendTransaction(
+            { chainId: 8453, to: USDC_BASE_ADDRESS as `0x${string}`, data: sweepData, value: "0" },
+            { sponsor: true, address: embeddedWallet.address, uiOptions: { showWalletUIs: false } }
+          );
+          setSwitchingMsg(null);
+          const verifyResult = await verifyFn(
+            { privyUserId: user.id, email: email || undefined, txHash: sweepRes.hash as string },
+            token
+          );
+          onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
+        } else {
+          // No embedded wallet — record as pending (reconcile will check Carlos's address directly).
+          const verifyResult = await verifyFn(
+            { privyUserId: user.id, email: email || undefined },
+            token
+          );
+          onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
+        }
+      } else {
+        // status === "submitted": fiat onramp still settling — record as pending with wallet so reconcile can sweep.
         const verifyResult = await verifyFn(
-          { privyUserId: user.id, email: email || undefined, txHash: sweepRes.hash as string },
+          { privyUserId: user.id, email: email || undefined, embeddedWalletAddress: embeddedWallet?.address },
           token
         );
-        onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
-      } else {
-        // status === "submitted": fiat onramp is still settling — record as
-        // pending; the reconciliation worker will confirm once USDC arrives.
-        setSwitchingMsg(null);
-        const verifyResult = await verifyFn({ privyUserId: user.id, email: email || undefined }, token);
         onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
       }
     } catch (err: unknown) {
@@ -1053,47 +1117,6 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       }
     } finally {
       setPaying(false);
-    }
-  };
-
-  const handleStripeCheckout = async () => {
-    if (!planId || stripeLoading) return;
-    setStripeLoading(true);
-    setError(null);
-    try {
-      const token = await getAccessToken();
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-      const res = await fetch("/api/checkout/stripe/onramp-session", {
-        method: "POST",
-        credentials: "include",
-        headers,
-        body: JSON.stringify({ planId, planName: label, email: email || undefined }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        // 503 lock_not_available = on-ramp approval still pending at Stripe.
-        if (data.error === "lock_not_available") {
-          throw new Error("Card payment is temporarily unavailable. Please try the main Pay button.");
-        }
-        throw new Error(data.error || "Could not create payment session.");
-      }
-      if (data.checkoutPaymentId) {
-        try { sessionStorage.setItem("pnptv:stripe_onramp_pending", String(data.checkoutPaymentId)); } catch {}
-      }
-      if (data.clientSecret) {
-        // Embedded flow (preferred): open the modal in-place.
-        setStripeOnrampSecret(data.clientSecret);
-        setStripeLoading(false);
-      } else if (data.redirectUrl) {
-        // Fallback for environments where the embedded JS can't load.
-        window.location.href = data.redirectUrl;
-      } else {
-        throw new Error("Payment session created but no client secret returned.");
-      }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Card payment unavailable, please try again.");
-      setStripeLoading(false);
     }
   };
 
@@ -1176,53 +1199,23 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
         <button
           type="button"
           onClick={handlePay}
-          disabled={paying || !receiverAddress || !embeddedWallet}
+          disabled={paying || stripeLoading || !receiverAddress || !embeddedWallet}
           className="w-full h-12 rounded-xl font-bold text-base text-white transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
           style={{ background: "#D4007A" }}
           aria-label={`Pay ${fmt(gross)}`}
         >
-          {paying ? (
+          {paying || stripeLoading ? (
             <span className="flex items-center justify-center gap-2">
               <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" aria-hidden="true" />
-              Processing…
+              {stripeLoading ? "Preparing…" : "Processing…"}
             </span>
           ) : (
             <span className="flex items-center justify-center gap-2">
               <Shield className="w-4 h-4" aria-hidden="true" />
-              Pay {fmt(gross)} with card
+              Pay {fmt(gross)}
             </span>
           )}
         </button>
-
-        {planId && import.meta.env.VITE_STRIPE_ONRAMP_ENABLED !== "false" && (
-          <>
-            <div className="flex items-center gap-3 my-1">
-              <div className="flex-1 h-px" style={{ background: "rgba(255,255,255,0.08)" }} />
-              <span className="text-[10px] text-pnp-textSecondary/50 uppercase tracking-widest">or</span>
-              <div className="flex-1 h-px" style={{ background: "rgba(255,255,255,0.08)" }} />
-            </div>
-            <button
-              type="button"
-              onClick={handleStripeCheckout}
-              disabled={paying || stripeLoading}
-              className="w-full h-12 rounded-xl font-semibold text-sm transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-white/30 border"
-              style={{ background: "rgba(255,255,255,0.05)", borderColor: "rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.75)" }}
-              aria-label={`Pay ${fmt(amountUsd)} with card (alternative)`}
-            >
-              {stripeLoading ? (
-                <span className="flex items-center justify-center gap-2">
-                  <div className="w-4 h-4 border-2 border-white/40 border-t-transparent rounded-full animate-spin" aria-hidden="true" />
-                  Preparing…
-                </span>
-              ) : (
-                <span className="flex items-center justify-center gap-2">
-                  <Zap className="w-4 h-4" aria-hidden="true" />
-                  Pay {fmt(amountUsd)} with card · alt
-                </span>
-              )}
-            </button>
-          </>
-        )}
 
         <StripeOnrampModal
           open={!!stripeOnrampSecret}
@@ -1681,7 +1674,7 @@ function CheckoutInner() {
   };
 
   // Build verifyFn based on type
-  const buildVerifyFn = (): ((args: { privyUserId: string; email?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>) | null => {
+  const buildVerifyFn = (): ((args: { privyUserId: string; email?: string; txHash?: string; embeddedWalletAddress?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>) | null => {
     if (checkoutType === "tokens" && selectedTokenPkg) {
       return (args, token) => verifyTokenCheckout({ ...args, packageId: selectedTokenPkg.id }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
     }

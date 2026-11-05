@@ -25143,6 +25143,7 @@ app.post(
       clientSecret:      result.clientSecret,
       redirectUrl:       result.redirectUrl,
       checkoutPaymentId: result.checkoutPaymentId,
+      unlocked:          result.unlocked || false,
     });
   }),
 );
