@@ -1214,9 +1214,11 @@ services:
           memory: 128m
           cpus: '0.15'
 
-  mcp-notion:
+  # Upstream Notion MCP (full read+write surface). Not reachable from nginx —
+  # fronted by `mcp-notion` (read-only filter proxy) below.
+  mcp-notion-raw:
     image: pnptv-mcp:latest
-    container_name: mcp-notion
+    container_name: mcp-notion-raw
     restart: unless-stopped
     environment:
       OPENAPI_MCP_HEADERS: '{"Authorization":"Bearer ${NOTION_TOKEN}","Notion-Version":"2022-06-28"}'
@@ -1242,3 +1244,23 @@ services:
         limits:
           memory: 256m
           cpus: '0.25'
+
+  # Read-only filter in front of mcp-notion-raw. Nginx `$mcp_notion` points here.
+  mcp-notion:
+    build:
+      context: /opt/mcp-notion-proxy
+    image: mcp-notion-proxy:latest
+    container_name: mcp-notion
+    restart: unless-stopped
+    environment:
+      PORT: "3014"
+      UPSTREAM: "http://mcp-notion-raw:3014"
+    depends_on:
+      - mcp-notion-raw
+    networks:
+      - pnptvapp_net
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+          cpus: '0.15'
