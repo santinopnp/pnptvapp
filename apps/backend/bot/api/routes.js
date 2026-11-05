@@ -4761,8 +4761,9 @@ app.post('/api/webapp/settings/change-email', requireSessionAuth, changeEmailLim
 
   // Email-collection campaign (2026-10-03) attribution — if this user was in
   // the campaign DM audience AND is adding an email for the first time, grant
-  // +20 Ru$h. Dedup set is written by broadcast-email-collect-2026-10-03.js;
-  // awarded set guards against double-grant if user changes email twice.
+  // +20 Ru$h. Dedup set was populated by the campaign broadcast (script
+  // retired 2026-11-04) and still lives in Redis; the awarded set guards
+  // against double-grant if a user changes email twice.
   if (!currentEmail || !currentEmail.trim()) {
     try {
       const r = getRedis();

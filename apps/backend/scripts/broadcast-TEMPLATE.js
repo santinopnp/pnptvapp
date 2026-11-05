@@ -18,8 +18,7 @@
  *       parallel sessions kill exec'd processes)
  *   [ ] Verify Santino + Lex got their copies after send
  *
- * Reference: broadcast-platform-explainer-2026-10-02.js (10k-user send)
- *            broadcast-comeback-sep21-churners-2026-10-06.js (3.8k targeted)
+ * Reference: broadcast-comeback-sep21-churners-2026-10-06.js (3.8k targeted)
  */
 
 const path = require('path');
