@@ -305,6 +305,122 @@ async function _retryUnfulfilled() {
 }
 
 /**
+ * Promote a pending on-ramp payment whose USDC landed in the user's embedded
+ * Privy wallet (not at Carlos's split wallet). Steps:
+ *   1. Look up the embedded wallet's Privy wallet ID via getUserById.
+ *   2. Attempt best-effort sweep to Carlos's address.
+ *   3. Flip the row to `confirmed` and fulfil the membership — regardless of
+ *      whether the sweep succeeded. The user paid; we grant first, recover USDC
+ *      manually if the sweep failed.
+ *
+ * Returns true if the row was flipped (UPDATE matched), false if already handled.
+ */
+async function _promoteEmbeddedWalletPayment(payment, inflow, embeddedWalletAddress) {
+  const svc = require('./privyCheckoutService');
+
+  // ── Step 1: look up the wallet ID from Privy ───────────────────────────────
+  let walletId = null;
+  try {
+    const checkoutClient = svc.getCheckoutClient();
+    const privyUser = await checkoutClient.getUserById(payment.privy_user_id);
+    const accounts = privyUser?.linkedAccounts || privyUser?.linked_accounts || [];
+    const embeddedWallet = accounts.find(a =>
+      a.type === 'wallet' &&
+      a.wallet_client_type === 'privy' &&
+      typeof a.address === 'string' &&
+      a.address.toLowerCase() === embeddedWalletAddress.toLowerCase()
+    );
+    walletId = embeddedWallet?.id || null;
+  } catch (err) {
+    logger.warn('[privyCheckoutReconcile] embedded wallet: getUserById failed', {
+      paymentId: payment.id, privyUserId: payment.privy_user_id, err: err.message,
+    });
+  }
+
+  // ── Step 2: attempt sweep (best-effort) ────────────────────────────────────
+  let sweepResult = { ok: false, reason: 'wallet_id_not_found' };
+  if (walletId) {
+    try {
+      sweepResult = await svc._sweepEmbeddedWalletToCarlos(
+        embeddedWalletAddress,
+        walletId,
+        inflow.amount,
+      );
+    } catch (err) {
+      sweepResult = { ok: false, reason: 'sweep_threw', detail: err.message };
+    }
+  }
+
+  if (!sweepResult.ok) {
+    logger.warn('[privyCheckoutReconcile] embedded wallet sweep failed — will still fulfil', {
+      paymentId: payment.id,
+      embeddedWalletAddress,
+      walletId,
+      sweepReason: sweepResult.reason,
+      detail: sweepResult.detail,
+    });
+  }
+
+  // ── Step 3: flip pending → confirmed ──────────────────────────────────────
+  // Store the inflow tx hash as the canonical tx. If a sweep tx exists, also
+  // persist it in metadata for accounting.
+  let rowCount = 0;
+  try {
+    const metadataExtra = sweepResult.ok
+      ? { embedded_wallet_sweep_tx: sweepResult.txHash, inflow_tx: inflow.tx_hash }
+      : { embedded_wallet_sweep_failed: sweepResult.reason, inflow_tx: inflow.tx_hash };
+
+    ({ rowCount } = await query(
+      `UPDATE checkout_payments
+          SET tx_hash    = $1,
+              status     = 'confirmed',
+              amount_usd = $2,
+              metadata   = metadata || $4::jsonb
+        WHERE id = $3 AND status = 'pending'`,
+      [
+        inflow.tx_hash,
+        inflow.amount,
+        payment.id,
+        JSON.stringify(metadataExtra),
+      ]
+    ));
+  } catch (err) {
+    if (err.code === '23505') {
+      logger.warn('[privyCheckoutReconcile] embedded wallet: inflow tx already on another row', {
+        paymentId: payment.id, txHash: inflow.tx_hash,
+      });
+      return false;
+    }
+    throw err;
+  }
+  if (!rowCount) return false;
+
+  // ── Step 4: fulfil the membership ─────────────────────────────────────────
+  let fulfillResult = { fulfilled: false, reason: 'no_user' };
+  if (payment.pnptv_user_id) {
+    try {
+      fulfillResult = await svc.fulfillCheckoutPayment(payment.id);
+    } catch (err) {
+      logger.error('[privyCheckoutReconcile] embedded wallet: fulfilment failed on confirm', {
+        paymentId: payment.id, err: err.message,
+      });
+    }
+  }
+
+  logger.info('[privyCheckoutReconcile] embedded wallet pending → confirmed', {
+    paymentId: payment.id,
+    pnptvUserId: payment.pnptv_user_id,
+    embeddedWalletAddress,
+    inflowTxHash: inflow.tx_hash,
+    amount: inflow.amount,
+    sweepOk: sweepResult.ok,
+    sweepTxHash: sweepResult.ok ? sweepResult.txHash : undefined,
+    fulfilled: fulfillResult.fulfilled,
+  });
+  return true;
+}
+
+/**
  * Main reconciliation pass. Scheduled every 2 minutes.
  */
 async function reconcilePendingPayments() {
@@ -336,7 +452,7 @@ async function reconcilePendingPayments() {
 
   const { rows: pending } = await query(
     `SELECT id, tx_hash, plan_id, pnptv_user_id, privy_user_id,
-            amount_usd, recipient_address, buyer_email, created_at
+            amount_usd, recipient_address, buyer_email, created_at, metadata
        FROM checkout_payments
       WHERE status = 'pending'
         AND created_at > NOW() - INTERVAL '4 hours'
@@ -388,6 +504,80 @@ async function reconcilePendingPayments() {
     }
   }
 
+  // ── Embedded wallet pass ───────────────────────────────────────────────────
+  // For on-ramp payments that stored an embeddedWalletAddress in metadata, the
+  // Meld provider deposits USDC into the user's Privy embedded wallet rather
+  // than directly to Carlos's split wallet. We check each unique embedded wallet
+  // address for USDC inflows and match them directly (1 wallet : 1 payment owner
+  // → no ambiguity from anonymous sender, so no need for the full planMatches
+  // group logic — a payment matches its own wallet's inflows only).
+  const embeddedPending = pending.filter(p =>
+    !handled.has(p.id) &&
+    typeof p.metadata?.embeddedWalletAddress === 'string' &&
+    /^0x[a-fA-F0-9]{40}$/.test(p.metadata.embeddedWalletAddress)
+  );
+
+  if (embeddedPending.length > 0) {
+    // Collect unique wallet addresses.
+    const uniqueEmbeddedWallets = [...new Set(
+      embeddedPending.map(p => p.metadata.embeddedWalletAddress.toLowerCase())
+    )];
+
+    // Fetch inflows for each embedded wallet (sequential to avoid hammering Alchemy).
+    const embeddedInflowMap = new Map(); // address → transfers[]
+    for (const addr of uniqueEmbeddedWallets) {
+      const result = await _fetchUsdcInflows(addr, 300);
+      if (result.ok) {
+        embeddedInflowMap.set(
+          addr,
+          result.transfers.map(t => ({ ...t, tx_hash: String(t.tx_hash).toLowerCase() }))
+        );
+      } else {
+        logger.warn('[privyCheckoutReconcile] embedded wallet: alchemy fetch failed', { addr, reason: result.reason });
+      }
+    }
+
+    // Match each pending payment against inflows at its own embedded wallet.
+    for (const payment of embeddedPending) {
+      if (handled.has(payment.id)) continue;
+
+      const walletAddr = payment.metadata.embeddedWalletAddress.toLowerCase();
+      const walletInflows = embeddedInflowMap.get(walletAddr) || [];
+
+      // Filter to inflows not already consumed by any other row.
+      const freeInflows = walletInflows.filter(i => !consumed.has(i.tx_hash));
+
+      // Pick the inflow that best matches this payment by amount + time.
+      const matchingInflow = freeInflows
+        .filter(i => _inflowMatches(payment, i))
+        .sort((a, b) =>
+          Math.abs(a.timestamp - new Date(payment.created_at).getTime()) -
+          Math.abs(b.timestamp - new Date(payment.created_at).getTime())
+        )[0] || null;
+
+      if (!matchingInflow) continue;
+
+      // Mark this inflow as consumed so it cannot be matched to another row in
+      // the same pass.
+      consumed.add(matchingInflow.tx_hash);
+      handled.add(payment.id);
+
+      try {
+        if (await _promoteEmbeddedWalletPayment(payment, matchingInflow, walletAddr)) {
+          confirmed++;
+        }
+      } catch (err) {
+        logger.error('[privyCheckoutReconcile] embedded wallet promote failed', {
+          paymentId: payment.id, err: err.message,
+        });
+      }
+    }
+  }
+
+  // ── Timeout pass ───────────────────────────────────────────────────────────
+  // Applies to ALL remaining unhandled pending payments (both Carlos-address and
+  // embedded-wallet). The 30-min window is intentionally short — legitimate
+  // on-ramps settle in 5–10 min.
   let failed = 0;
   for (const payment of pending) {
     if (handled.has(payment.id)) continue;
@@ -401,6 +591,7 @@ async function reconcilePendingPayments() {
   const durationMs = Date.now() - startedAt;
   logger.info('[privyCheckoutReconcile] pass complete', {
     pending: pending.length, confirmed, failed, review: reviewCount, retried, durationMs,
+    embeddedWalletPending: embeddedPending.length,
   });
   return { confirmed, failed, pending: pending.length, review: reviewCount, retried };
 }

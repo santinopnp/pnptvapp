@@ -24745,6 +24745,11 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
     return res.status(400).json({ ok: false, error: 'invalid_tx_hash' });
   }
 
+  const rawEmbeddedWallet = req.body?.embeddedWalletAddress;
+  const embeddedWalletAddress = typeof rawEmbeddedWallet === 'string' && /^0x[a-fA-F0-9]{40}$/.test(rawEmbeddedWallet)
+    ? rawEmbeddedWallet.toLowerCase()
+    : null;
+
   const { privyUserId, email, pnptvUserId } = await resolveCheckoutBuyer(req, rawEmail);
 
   const { verifyCheckoutPayment } = require('../../services/privyCheckoutService');
@@ -24754,6 +24759,7 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
     privyUserId,
     pnptvUserId,
     email,
+    embeddedWalletAddress: isOnramp ? embeddedWalletAddress : null,
   });
 
   if (!result.ok && !result.alreadyConfirmed) {
@@ -24841,6 +24847,11 @@ app.post('/api/checkout/tokens/verify', checkoutVerifyLimiter, requireCheckoutPr
     return res.status(409).json({ ok: false, error: 'user_not_found', message: 'Log in to PNPtv to credit tokens.' });
   }
 
+  const rawEmbeddedWalletTokens = req.body?.embeddedWalletAddress;
+  const embeddedWalletAddressTokens = typeof rawEmbeddedWalletTokens === 'string' && /^0x[a-fA-F0-9]{40}$/.test(rawEmbeddedWalletTokens)
+    ? rawEmbeddedWalletTokens.toLowerCase()
+    : null;
+
   const { createPendingCheckoutPayment } = require('../../services/privyCheckoutService');
   const result = await createPendingCheckoutPayment({
     kind: 'tokens',
@@ -24851,6 +24862,7 @@ app.post('/api/checkout/tokens/verify', checkoutVerifyLimiter, requireCheckoutPr
     amountUsd: Number(pkg.usd),
     metadata: { packageId: pkg.id, tokens: pkg.tokens },
     label: `${pkg.label} tokens`,
+    embeddedWalletAddress: embeddedWalletAddressTokens,
   });
   if (!result.ok) {
     return res.status(CHECKOUT_PENDING_STATUS[result.reason] || 500).json({ ok: false, error: result.reason });
@@ -24907,6 +24919,11 @@ app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPri
     return res.status(409).json({ ok: false, error: 'user_not_found', message: 'Log in to PNPtv to complete this purchase.' });
   }
 
+  const rawEmbeddedWalletCalls = req.body?.embeddedWalletAddress;
+  const embeddedWalletAddressCalls = typeof rawEmbeddedWalletCalls === 'string' && /^0x[a-fA-F0-9]{40}$/.test(rawEmbeddedWalletCalls)
+    ? rawEmbeddedWalletCalls.toLowerCase()
+    : null;
+
   const { createPendingCheckoutPayment } = require('../../services/privyCheckoutService');
   const result = await createPendingCheckoutPayment({
     kind: 'call',
@@ -24917,6 +24934,7 @@ app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPri
     amountUsd: Number(pkg.price_usd),
     metadata: { packageId: String(pkg.id), creatorId, startAt, endAt, clientNotes },
     label: `Call package ${pkg.id}`,
+    embeddedWalletAddress: embeddedWalletAddressCalls,
   });
   if (!result.ok) {
     return res.status(CHECKOUT_PENDING_STATUS[result.reason] || 500).json({ ok: false, error: result.reason });
@@ -24962,6 +24980,11 @@ app.post('/api/checkout/creator-sub/verify', checkoutVerifyLimiter, requireCheck
     return res.status(400).json({ ok: false, error: 'self_subscription_not_allowed' });
   }
 
+  const rawEmbeddedWalletCreatorSub = req.body?.embeddedWalletAddress;
+  const embeddedWalletAddressCreatorSub = typeof rawEmbeddedWalletCreatorSub === 'string' && /^0x[a-fA-F0-9]{40}$/.test(rawEmbeddedWalletCreatorSub)
+    ? rawEmbeddedWalletCreatorSub.toLowerCase()
+    : null;
+
   const { createPendingCheckoutPayment } = require('../../services/privyCheckoutService');
   const result = await createPendingCheckoutPayment({
     kind: 'creator_sub',
@@ -24972,6 +24995,7 @@ app.post('/api/checkout/creator-sub/verify', checkoutVerifyLimiter, requireCheck
     amountUsd: priceUsd,
     metadata: { creatorId },
     label: `Creator subscription @${creatorId}`,
+    embeddedWalletAddress: embeddedWalletAddressCreatorSub,
   });
   if (!result.ok) {
     return res.status(CHECKOUT_PENDING_STATUS[result.reason] || 500).json({ ok: false, error: result.reason });

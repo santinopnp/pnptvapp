@@ -516,8 +516,11 @@ function _syntheticTxHash(privyUserId, ref) {
  * @param {number} opts.amountUsd      — expected net amount (catalog price)
  * @param {object} [opts.metadata]     — fulfilment args
  * @param {string} [opts.label]        — human label for Slack
+ * @param {string|null} [opts.embeddedWalletAddress] — Privy embedded wallet address that
+ *   received the on-ramp USDC deposit. When provided the reconcile worker matches inflows
+ *   at THIS address instead of (or in addition to) the Carlos split wallet.
  */
-async function createPendingCheckoutPayment({ kind, refId, privyUserId, pnptvUserId, email, amountUsd, metadata = {}, label }) {
+async function createPendingCheckoutPayment({ kind, refId, privyUserId, pnptvUserId, email, amountUsd, metadata = {}, label, embeddedWalletAddress = null }) {
   if (!privyUserId || typeof privyUserId !== 'string') return { ok: false, reason: 'invalid_privy_user_id' };
   if (!amountUsd || amountUsd <= 0) return { ok: false, reason: 'price_invalid' };
 
@@ -567,7 +570,13 @@ async function createPendingCheckoutPayment({ kind, refId, privyUserId, pnptvUse
       buyerEmail: email || null,
       status: 'pending',
       kind,
-      metadata: { ...metadata, mode: 'onramp' },
+      metadata: {
+        ...metadata,
+        mode: 'onramp',
+        ...(embeddedWalletAddress && /^0x[a-fA-F0-9]{40}$/.test(embeddedWalletAddress)
+          ? { embeddedWalletAddress: embeddedWalletAddress.toLowerCase() }
+          : {}),
+      },
     });
     const { rows } = await query(`SELECT id FROM checkout_payments WHERE tx_hash = $1 LIMIT 1`, [txHash]);
     checkoutPaymentId = rows[0]?.id || null;
@@ -595,6 +604,123 @@ async function createPendingCheckoutPayment({ kind, refId, privyUserId, pnptvUse
   });
 
   return { ok: true, pending: true, checkoutPaymentId, entitlementIds: [], wasAlreadyActive: false };
+}
+
+/**
+ * Attempt to sweep USDC from a user's Privy embedded wallet to the Carlos split
+ * wallet via Privy's server-side wallet API + authorization key.
+ *
+ * This is best-effort: if the sweep fails for any reason (key misconfigured,
+ * insufficient balance after fees, network blip) the caller MUST still fulfil
+ * the membership — the user already paid via the on-ramp.
+ *
+ * @param {string} embeddedWalletAddress — 0x address of the user's embedded wallet
+ * @param {string} walletId              — Privy wallet ID (from linked_accounts)
+ * @param {number} amountUsd             — amount to sweep (USDC, 1:1 with USD)
+ * @returns {Promise<{ok:true, txHash:string}|{ok:false, reason:string}>}
+ */
+async function _sweepEmbeddedWalletToCarlos(embeddedWalletAddress, walletId, amountUsd) {
+  const appId     = process.env.PRIVY_CHECKOUT_APP_ID || process.env.VITE_PRIVY_CHECKOUT_APP_ID;
+  const appSecret = process.env.PRIVY_CHECKOUT_APP_SECRET;
+  const authKeyRaw = process.env.PRIVY_CHECKOUT_AUTHORIZATION_KEY;
+  const authKeyId  = process.env.PRIVY_CHECKOUT_AUTHORIZATION_KEY_ID;
+  const carlosAddr = (process.env.PRIVY_SPLIT_CARLOS_ADDRESS || '').toLowerCase();
+
+  if (!appId || !appSecret) return { ok: false, reason: 'checkout_client_not_configured' };
+  if (!authKeyRaw || !authKeyId) return { ok: false, reason: 'authorization_key_not_configured' };
+  if (!carlosAddr) return { ok: false, reason: 'carlos_address_not_configured' };
+  if (!walletId) return { ok: false, reason: 'wallet_id_missing' };
+  if (!amountUsd || amountUsd <= 0) return { ok: false, reason: 'invalid_amount' };
+
+  try {
+    const { encodeFunctionData, parseUnits } = require('viem');
+
+    const amountStr = amountUsd.toFixed(6);
+    const amountWei = parseUnits(amountStr, USDC_DECIMALS);
+    const data = encodeFunctionData({
+      abi: USDC_TRANSFER_ABI,
+      functionName: 'transfer',
+      args: [carlosAddr, amountWei],
+    });
+
+    // Build the transaction payload (the body we send to Privy and also sign).
+    const txPayload = {
+      method: 'eth_sendTransaction',
+      caip2: 'eip155:8453',
+      params: {
+        transaction: {
+          from:    embeddedWalletAddress.toLowerCase(),
+          to:      '0x' + USDC_ADDRESS_BASE.replace(/^0x/, ''),
+          data,
+          value:   '0x0',
+          chainId: 8453,
+        },
+      },
+    };
+
+    // The authorization key is stored with a "wallet-auth:" prefix.
+    const pemKey = authKeyRaw.startsWith('wallet-auth:')
+      ? authKeyRaw.slice('wallet-auth:'.length)
+      : authKeyRaw;
+
+    // Sign the request body with ES256 (P-256) using the authorization key.
+    const crypto = require('crypto');
+    const bodyStr = JSON.stringify(txPayload);
+
+    const sign = crypto.createSign('SHA256');
+    sign.update(bodyStr);
+    sign.end();
+    // The key may be PKCS#8 PEM or base64-DER — normalize to PEM if needed.
+    let pemForSigning = pemKey;
+    if (!pemKey.includes('-----')) {
+      // Raw base64 DER → wrap as PKCS#8
+      pemForSigning = `-----BEGIN PRIVATE KEY-----\n${pemKey.replace(/(.{64})/g, '$1\n')}\n-----END PRIVATE KEY-----`;
+    }
+    const sigDer = sign.sign({ key: pemForSigning, dsaEncoding: 'der' });
+    const sigBase64 = sigDer.toString('base64url');
+
+    const authHeader = 'Basic ' + Buffer.from(`${appId}:${appSecret}`).toString('base64');
+    const resp = await fetch(`https://api.privy.io/v1/wallets/${walletId}/rpc`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': authHeader,
+        'privy-app-id': appId,
+        'privy-authorization-key-id': authKeyId,
+        'privy-authorization-signature': sigBase64,
+      },
+      body: bodyStr,
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (!resp.ok) {
+      const errBody = await resp.text().catch(() => '');
+      logger.warn('[privyCheckout] sweep embedded wallet failed — HTTP error', {
+        embeddedWalletAddress, walletId, amountUsd, status: resp.status, body: errBody,
+      });
+      return { ok: false, reason: `privy_rpc_error:${resp.status}`, detail: errBody };
+    }
+
+    const j = await resp.json();
+    const txHash = j?.data?.hash || j?.hash || null;
+    if (!txHash) {
+      logger.warn('[privyCheckout] sweep embedded wallet — no tx hash in response', {
+        embeddedWalletAddress, walletId, response: JSON.stringify(j).slice(0, 300),
+      });
+      return { ok: false, reason: 'no_tx_hash_in_response' };
+    }
+
+    logger.info('[privyCheckout] embedded wallet sweep to Carlos succeeded', {
+      embeddedWalletAddress, walletId, amountUsd, txHash,
+    });
+    return { ok: true, txHash };
+
+  } catch (err) {
+    logger.warn('[privyCheckout] sweep embedded wallet threw', {
+      embeddedWalletAddress, walletId, amountUsd, err: err.message,
+    });
+    return { ok: false, reason: 'exception', detail: err.message };
+  }
 }
 
 async function _sendPlanReceipt({ pnptvUserId, plan, amountUsd, txHash, provider }) {
@@ -900,7 +1026,7 @@ async function fulfillCheckoutPayment(checkoutPaymentId, { sendReceipt = true } 
  *     as `pending`; NOTHING is granted until the reconciliation worker matches
  *     a real USDC inflow (see privyCheckoutReconcileService).
  */
-async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId, email }) {
+async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId, email, embeddedWalletAddress = null }) {
   const isOnramp = !txHash;
 
   if (!isOnramp) {
@@ -933,6 +1059,7 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
       email,
       amountUsd: expectedAmountUsd,
       label: plan.display_name || plan.name || planId,
+      embeddedWalletAddress,
     });
   }
 
@@ -1587,4 +1714,5 @@ module.exports = {
   _grantEntitlements,
   _invalidateUserCache,
   _getCheckoutUserWallets,
+  _sweepEmbeddedWalletToCarlos,
 };
