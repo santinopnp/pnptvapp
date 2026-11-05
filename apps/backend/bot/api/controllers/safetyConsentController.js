@@ -1,6 +1,7 @@
 'use strict';
 
 const onboardingService = require('../../../services/onboardingService');
+const welcomeGateService = require('../../../services/welcomeGateService');
 const logger = require('../../../utils/logger');
 
 function _clientIp(req) {
@@ -35,7 +36,25 @@ const acceptPolicyUpdate = async (req, res) => {
   }
 };
 
+const getWelcomeGate = async (req, res) => {
+  try {
+    return res.json(await welcomeGateService.getStatus(req.session.user.id));
+  } catch (err) {
+    return _fail(res, err, 'getWelcomeGate');
+  }
+};
+
+const acceptWelcomeGate = async (req, res) => {
+  try {
+    return res.json(await welcomeGateService.ack(req.session.user.id));
+  } catch (err) {
+    return _fail(res, err, 'acceptWelcomeGate');
+  }
+};
+
 module.exports = {
   getPolicyUpdate,
   acceptPolicyUpdate,
+  getWelcomeGate,
+  acceptWelcomeGate,
 };

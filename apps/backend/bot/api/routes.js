@@ -12886,6 +12886,8 @@ const safetyConsentController = require('./controllers/safetyConsentController')
 // Existing members re-accept the updated Terms + Privacy Policy (safety scanning).
 app.get('/api/webapp/me/policy-update', requireSessionAuth, asyncHandler(safetyConsentController.getPolicyUpdate));
 app.post('/api/webapp/me/policy-update/accept', requireSessionAuth, socialActionLimiter, asyncHandler(safetyConsentController.acceptPolicyUpdate));
+app.get('/api/webapp/me/welcome-gate', requireSessionAuth, asyncHandler(safetyConsentController.getWelcomeGate));
+app.post('/api/webapp/me/welcome-gate/accept', requireSessionAuth, socialActionLimiter, asyncHandler(safetyConsentController.acceptWelcomeGate));
 
 // ── Compliance: removal requests, NCMEC cases, pre-publication review ──────
 const complianceController = require('./controllers/complianceController');

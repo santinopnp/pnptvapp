@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { router } from "@/router";
 import { useAuth } from "@/hooks/useAuth";
 import { useRushBalance } from "@/hooks/useRushBalance";
 import { useBuyRush } from "@/context/BuyRushContext";
@@ -26,7 +26,9 @@ interface CategoryTile {
  * existing provider / route instead of duplicating UI.
  */
 export function CategoryMenu({ open, onClose }: CategoryMenuProps) {
-  const navigate = useNavigate();
+  // CategoryMenu renders as a sibling of <RouterProvider> (via
+  // CategoryLauncherProvider), so useNavigate() would throw. Use the imperative
+  // router.navigate() instead — same pattern as the incoming-call overlay.
   const { user, isAuthenticated } = useAuth();
   const { regularBalance } = useRushBalance();
   const buyRush = useBuyRush();
@@ -76,7 +78,7 @@ export function CategoryMenu({ open, onClose }: CategoryMenuProps) {
         glyph: "❖",
         onTap: () => {
           onClose();
-          navigate("/subscribe");
+          router.navigate("/subscribe");
         },
       },
       {
@@ -104,7 +106,7 @@ export function CategoryMenu({ open, onClose }: CategoryMenuProps) {
         },
       },
     ];
-  }, [user?.isLifetimePrime, user?.label, regularBalance, onClose, navigate, bookCall, buyRush]);
+  }, [user?.isLifetimePrime, user?.label, regularBalance, onClose, bookCall, buyRush]);
 
   if (!open) return null;
 
