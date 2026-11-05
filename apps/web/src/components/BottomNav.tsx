@@ -66,6 +66,7 @@ function ClassicNav() {
   const searchParams = new URLSearchParams(location.search);
   const viewParam = searchParams.get("view");
   const { nav } = useI18n();
+  const { isAdmin } = useAuth();
 
   const getIsActive = (item: (typeof classicNavItems)[number]) => {
     if (item.id === "feed") {
@@ -76,12 +77,26 @@ function ClassicNav() {
     }
     if (item.id === "explore") return location.pathname.startsWith("/nearby");
     if (item.id === "channels") return location.pathname.startsWith("/channels");
+    if (item.id === "admin") return location.pathname.startsWith("/admin");
     return location.pathname === item.to || location.pathname.startsWith(item.to + "/");
   };
 
-  const visibleNavItems = STREAMS_DEPRECATED
-    ? classicNavItems.filter((item) => item.id !== "live")
-    : classicNavItems;
+  const adminItem: (typeof classicNavItems)[number] = {
+    id: "admin",
+    to: "/admin",
+    icon: (
+      <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+      </svg>
+    ),
+  };
+
+  const visibleNavItems = [
+    ...(STREAMS_DEPRECATED
+      ? classicNavItems.filter((item) => item.id !== "live")
+      : classicNavItems),
+    ...(isAdmin ? [adminItem] : []),
+  ];
 
   return (
     <nav className="bg-pnp-background border-t border-pnp-border safe-area-bottom">
@@ -92,6 +107,7 @@ function ClassicNav() {
             : item.id === "hangouts" ? nav.hangouts
             : item.id === "explore" ? nav.explore
             : item.id === "channels" ? nav.channels
+            : item.id === "admin" ? (nav.admin || "Admin")
             : nav.live;
           return (
             <NavLink
