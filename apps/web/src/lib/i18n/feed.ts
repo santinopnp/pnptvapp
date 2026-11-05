@@ -70,9 +70,9 @@ const strings = {
     noPostsHome: "No posts yet",
     beFirstHome: "Be the first to post something!",
     // Feed tabs
-    tabLatest: "Latest",
+    tabLatest: "Most Recent",
     tabSubscribed: "Subscribed",
-    tabFollowing: "Following",
+    tabFollowing: "Followed",
     tabNew: "New",
     tabNearby: "Nearby",
     tabHot: "Hot right now",
@@ -144,9 +144,9 @@ const strings = {
     noPostsHome: "Aún no hay publicaciones",
     beFirstHome: "¡Sé el primero en publicar algo!",
     // Feed tabs
-    tabLatest: "Recientes",
+    tabLatest: "Más recientes",
     tabSubscribed: "Suscritos",
-    tabFollowing: "Siguiendo",
+    tabFollowing: "Seguidos",
     tabNew: "Nuevos",
     tabNearby: "Cerca",
     tabHot: "Hot right now",

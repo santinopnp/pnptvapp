@@ -2585,7 +2585,7 @@ export function getPublicPost(
 export const getSocialPost = getPublicPost;
 
 /** Feed filter variants for the 5-tab home feed (2026-07-23). */
-export type FeedFilter = "all" | "subscribed" | "following" | "new" | "nearby" | "hot" | "latest" | "slam";
+export type FeedFilter = "all" | "subscribed" | "following" | "new" | "nearby" | "hot" | "latest" | "slam" | "santino";
 
 export interface NewMember {
   id: string;

@@ -2407,7 +2407,7 @@ class SocialPostService {
     userId, filter = 'all', cursor, limit = 20,
     viewerTier, isAdmin = false, blockedIds = [], viewerGeoTags = [],
   }) {
-    const valid = ['all', 'subscribed', 'following', 'new', 'nearby', 'hot', 'latest', 'slam'];
+    const valid = ['all', 'subscribed', 'following', 'new', 'nearby', 'hot', 'latest', 'slam', 'santino'];
     const f = valid.includes(filter) ? filter : 'all';
 
     // All-branch delegates to the original getFeed for backwards compat + boost.
@@ -2543,6 +2543,8 @@ class SocialPostService {
     } else if (f === 'slam') {
       // Opt-in tab — shows only slam-tagged posts chronologically.
       extraWhere = `AND sp.category = 'slam'`;
+    } else if (f === 'santino') {
+      extraWhere = `AND sp.user_id = '8599671840'`;
     }
 
     // Slam is opt-in: exclude from every feed except the dedicated slam tab.
@@ -2579,11 +2581,11 @@ class SocialPostService {
     // prepend ancient posts from live-but-inactive creators above real recent
     // content, making "Latest" show month-old items. Latest/hot/slam are
     // meant to be pure by their sort key.
-    const skipPins = cursorId || f === 'latest' || f === 'hot' || f === 'slam';
+    const skipPins = cursorId || f === 'latest' || f === 'hot' || f === 'slam' || f === 'santino';
     const pinsPromise = skipPins
       ? Promise.resolve([])
       : SocialPostService._fetchLiveOnlinePins(userId, blockedIds);
-    const founderPinsPromise = cursorId
+    const founderPinsPromise = (cursorId || f === 'santino')
       ? Promise.resolve([])
       : SocialPostService._fetchFounderPins(userId, blockedIds);
 
