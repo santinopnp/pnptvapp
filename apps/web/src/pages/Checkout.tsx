@@ -6,7 +6,6 @@ import {
   useLoginWithEmail,
   useDepositFunds,
   useWallets,
-  useSendTransaction,
 } from "@privy-io/react-auth";
 import { base } from "viem/chains";
 import { Skeleton } from "@pnptv/ui-kit";
@@ -32,9 +31,6 @@ import { StripeOnrampModal } from "@/components/payments/StripeOnrampModal";
 // The receiver address comes ONLY from /api/checkout/config. There is no
 // hard-coded fallback: a stale address would send real money to a wallet the
 // reconciler does not watch, so Pay stays disabled until the config loads.
-
-// USDC contract on Base — explicit address avoids symbol-resolution ambiguity in the widget.
-const USDC_BASE_ADDRESS = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 
 // Only these three plans show on /subscribe. All others (lifetime, promo,
 // custom) remain purchasable via direct deep-link (?plan=<id>).
@@ -903,16 +899,11 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
   const { user, getAccessToken } = usePrivy();
   const { depositFunds } = useDepositFunds();
   const { wallets } = useWallets();
-  const { sendTransaction: privySendTransaction } = useSendTransaction();
   const [paying, setPaying] = useState(false);
-  const [stripeLoading, setStripeLoading] = useState(false);
-  const [stripeOnrampSecret, setStripeOnrampSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [switchingMsg, setSwitchingMsg] = useState<string | null>(null);
 
-  // Privy-managed embedded wallet — destination for depositFunds.
-  // Must be a Privy wallet (not an arbitrary EOA); created on login via
-  // createOnLogin: "users-without-wallets" in PrivyProvider config.
+  // Privy-managed embedded wallet — used to pass embeddedWalletAddress to verifyFn
+  // so the reconciler can sweep USDC if the on-ramp settles to the embedded wallet.
   const embeddedWallet = wallets.find(w => w.walletClientType === "privy");
 
   const gross = Number(grossUpForOnramp(amountUsd));
@@ -928,17 +919,10 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       msg.includes("user_exited") || msg.includes("user closed");
   };
 
-  // Attempts a Privy depositFunds call. Tries receiverAddress first so USDC
-  // lands directly at Carlos's split wallet — no sweep needed if confirmed.
-  // Falls back to embeddedWallet if Privy rejects the receiver EOA.
-  // Returns { result, usedReceiver } where usedReceiver=true means no sweep needed.
-  const tryPay = async (provider: "meld" | "moonpay"): Promise<{ result: Awaited<ReturnType<typeof depositFunds>>; usedReceiver: boolean }> => {
-    const walletAddress = embeddedWallet?.address;
-    if (!walletAddress) throw new Error("Wallet not ready — please wait a moment and try again.");
-
-    const localCurrency = geoCountry ? {
+  const tryPay = async (provider: "meld" | "moonpay") => {
+    const localCurrency = geoCountry ? ({
       CO: "cop", MX: "mxn", BR: "brl", AR: "ars", CL: "clp",
-    }[geoCountry.toUpperCase()] : undefined;
+    } as Record<string, string>)[geoCountry.toUpperCase()] : undefined;
     const useMeld = provider === "meld" && !!localCurrency;
     const defaultAsset = useMeld ? localCurrency! : "usd";
     let defaultAmount: string;
@@ -950,170 +934,52 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
     } else {
       defaultAmount = String(gross);
     }
-
-    const fundArgs = (destWallet: string) => ({
-      destination: { wallet: destWallet, asset: "usdc" as const, chain: "base" as const },
+    return await depositFunds({
+      destination: { wallet: receiverAddress, asset: "usdc" as const, chain: "base" as const },
       fiat: {
         environment: "production" as const,
         defaultAmount,
         preferredProvider: provider,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         source: { defaultAsset: defaultAsset as any },
       },
-      crypto: {
-        source: { mode: "all" as const },
-        slippageBps: 50,
-      },
     });
-
-    // Try depositing directly to receiverAddress first. If Privy rejects it
-    // (it only accepts Privy-managed wallets in some configurations), fall back
-    // to the embedded wallet and sweep afterwards.
-    try {
-      const result = await depositFunds(fundArgs(receiverAddress));
-      return { result, usedReceiver: true };
-    } catch {
-      const result = await depositFunds(fundArgs(walletAddress));
-      return { result, usedReceiver: false };
-    }
-  };
-
-  // Inner function: requests a Stripe on-ramp session and opens the modal.
-  // Returns true on success. Throws on any failure so the outer handler can cascade.
-  const handleStripeCheckoutSession = async (): Promise<boolean> => {
-    if (!planId) throw new Error("no_plan_id");
-    const token = await getAccessToken();
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch("/api/checkout/stripe/onramp-session", {
-      method: "POST",
-      credentials: "include",
-      headers,
-      body: JSON.stringify({ planId, planName: label, email: email || undefined }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || "stripe_session_failed");
-    }
-    if (data.checkoutPaymentId) {
-      try { sessionStorage.setItem("pnptv:stripe_onramp_pending", String(data.checkoutPaymentId)); } catch {}
-    }
-    if (data.clientSecret) {
-      setStripeOnrampSecret(data.clientSecret);
-      return true;
-    }
-    if (data.redirectUrl) {
-      window.location.href = data.redirectUrl;
-      return true;
-    }
-    throw new Error("no_client_secret");
   };
 
   const handlePay = async () => {
     if (paying) return;
     setPaying(true);
     setError(null);
-    setSwitchingMsg(null);
 
-    // ── Tier 0: Stripe on-ramp (embedded modal, works in Safari) ──────────────
-    // Skip for TG webview and other popup-blocked environments where Stripe's
-    // embedded JS cannot load. Skip also if Stripe is known rate-limited (4h TTL).
-    if (!shouldSkipToMeld() && !isStripeRateLimited() && planId) {
-      setStripeLoading(true);
-      try {
-        await handleStripeCheckoutSession();
-        // Modal is now open — stop the paying spinner and return.
-        // StripeOnrampModal handles its own completion / success state.
-        setPaying(false);
-        setStripeLoading(false);
-        return;
-      } catch (stripeErr) {
-        // Any Stripe error (network, 503, missing config) → cascade silently.
-        const msg = (stripeErr instanceof Error ? stripeErr.message : String(stripeErr)).toLowerCase();
-        if (msg.includes("rate") || msg.includes("too many")) markStripeRateLimited();
-        setStripeLoading(false);
-        // Don't setError here — user sees no error, just switches to Meld.
-        setSwitchingMsg("Switching payment method…");
-      }
-    }
-
-    // ── Tier 1–2: Meld / MoonPay via Privy depositFunds ───────────────────────
     try {
-      let depositResult: Awaited<ReturnType<typeof depositFunds>>;
-      let usedReceiver = false;
-
-      if (isMeldFailed()) {
-        const r = await tryPay("moonpay");
-        depositResult = r.result;
-        usedReceiver = r.usedReceiver;
-      } else {
-        try {
-          const r = await tryPay("meld");
-          depositResult = r.result;
-          usedReceiver = r.usedReceiver;
-        } catch (meldErr) {
-          if (isUserCancel(meldErr)) throw meldErr;
-          markMeldFailed();
-          setSwitchingMsg("Trying another option…");
-          const r = await tryPay("moonpay");
-          depositResult = r.result;
-          usedReceiver = r.usedReceiver;
-        }
+      let result;
+      try {
+        result = await tryPay("meld");
+      } catch (meldErr) {
+        if (isUserCancel(meldErr)) throw meldErr;
+        result = await tryPay("moonpay");
       }
-
-      setSwitchingMsg(null);
 
       if (!user) {
         throw new Error("Session expired. Please refresh the page and try again.");
       }
-      if (depositResult.status !== "confirmed" && depositResult.status !== "submitted") {
+      if (result.method === "fiat" && (result.status === "confirmed" || result.status === "submitted")) {
+        const token = await getAccessToken();
+        const verifyArgs = {
+          privyUserId: user.id,
+          email: email || undefined,
+          embeddedWalletAddress: embeddedWallet?.address,
+        };
+        await verifyFn(verifyArgs, token);
+        onSuccess();
+      } else {
         throw new Error("Payment completed but the result was unexpected. Please contact support — your payment was received.");
       }
-
-      const token = await getAccessToken();
-
-      if (depositResult.status === "confirmed") {
-        if (usedReceiver) {
-          // USDC already landed at receiverAddress — no sweep needed.
-          const verifyResult = await verifyFn({ privyUserId: user.id, email: email || undefined }, token);
-          onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
-        } else if (embeddedWallet) {
-          // USDC settled in embedded wallet — sweep it to receiverAddress.
-          setSwitchingMsg("Finalizing payment…");
-          const usdcAmount = BigInt(Math.floor(amountUsd * 1_000_000));
-          const to32 = receiverAddress.slice(2).toLowerCase().padStart(64, "0");
-          const amt32 = usdcAmount.toString(16).padStart(64, "0");
-          const sweepData = `0xa9059cbb${to32}${amt32}` as `0x${string}`;
-          const sweepRes = await privySendTransaction(
-            { chainId: 8453, to: USDC_BASE_ADDRESS as `0x${string}`, data: sweepData, value: "0" },
-            { sponsor: true, address: embeddedWallet.address, uiOptions: { showWalletUIs: false } }
-          );
-          setSwitchingMsg(null);
-          const verifyResult = await verifyFn(
-            { privyUserId: user.id, email: email || undefined, txHash: sweepRes.hash as string },
-            token
-          );
-          onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
-        } else {
-          // No embedded wallet — record as pending (reconcile will check Carlos's address directly).
-          const verifyResult = await verifyFn(
-            { privyUserId: user.id, email: email || undefined },
-            token
-          );
-          onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
-        }
-      } else {
-        // status === "submitted": fiat onramp still settling — record as pending with wallet so reconcile can sweep.
-        const verifyResult = await verifyFn(
-          { privyUserId: user.id, email: email || undefined, embeddedWalletAddress: embeddedWallet?.address },
-          token
-        );
-        onSuccess(verifyResult?.wasAlreadyActive, verifyResult?.pending);
-      }
     } catch (err: unknown) {
-      setSwitchingMsg(null);
-      if (!isUserCancel(err)) {
-        setError(err instanceof Error ? err.message : "Payment unavailable, please try again later.");
+      if (isUserCancel(err)) {
+        setError(null);
+      } else {
+        const msg = err instanceof Error ? err.message : "Payment failed. Please try again.";
+        setError(msg);
       }
     } finally {
       setPaying(false);
@@ -1177,37 +1043,19 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
         </div>
       )}
 
-      {switchingMsg && (
-        <div
-          className="flex items-center gap-2.5 px-4 py-3 rounded-xl border text-sm"
-          style={{ background: "rgba(212,0,122,0.07)", borderColor: "rgba(212,0,122,0.25)" }}
-          role="status"
-          aria-live="polite"
-        >
-          <div className="w-3.5 h-3.5 border-2 border-pnp-accent border-t-transparent rounded-full animate-spin flex-shrink-0" aria-hidden="true" />
-          <span className="text-pnp-textSecondary">{switchingMsg}</span>
-        </div>
-      )}
-
       <div className="space-y-3">
-        {!embeddedWallet && !paying && (
-          <div className="flex items-center justify-center gap-2 text-xs text-pnp-textSecondary/60 py-1">
-            <div className="w-3 h-3 border-2 border-pnp-accent/40 border-t-transparent rounded-full animate-spin" />
-            Preparing secure wallet…
-          </div>
-        )}
         <button
           type="button"
           onClick={handlePay}
-          disabled={paying || stripeLoading || !receiverAddress || !embeddedWallet}
+          disabled={paying || !receiverAddress}
           className="w-full h-12 rounded-xl font-bold text-base text-white transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
           style={{ background: "#D4007A" }}
           aria-label={`Pay ${fmt(gross)}`}
         >
-          {paying || stripeLoading ? (
+          {paying ? (
             <span className="flex items-center justify-center gap-2">
               <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" aria-hidden="true" />
-              {stripeLoading ? "Preparing…" : "Processing…"}
+              Processing…
             </span>
           ) : (
             <span className="flex items-center justify-center gap-2">
@@ -1217,22 +1065,10 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
           )}
         </button>
 
-        <StripeOnrampModal
-          open={!!stripeOnrampSecret}
-          clientSecret={stripeOnrampSecret}
-          amountUsd={amountUsd}
-          onClose={() => setStripeOnrampSecret(null)}
-          onFulfilled={() => {
-            // Stripe reports fulfilled; actual entitlement grant happens once
-            // the Alchemy reconciler sees the USDC inflow. User sees a success
-            // banner inside the modal; they can close and hit "I paid" below.
-          }}
-        />
-
         <button
           type="button"
           onClick={onBack}
-          disabled={paying || stripeLoading}
+          disabled={paying}
           className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl text-sm font-medium text-pnp-textSecondary hover:text-pnp-textPrimary transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent/50"
           aria-label="Go back"
         >
@@ -1243,7 +1079,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
 
       <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-pnp-textSecondary/50 leading-relaxed">
         <Lock className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
-        Secured by Privy · Stripe
+        Secured by Privy · Meld
       </p>
     </div>
   );
@@ -2065,7 +1901,7 @@ export default function Checkout() {
           loginMethodsAndOrder: {
             primary: ["email"],
           },
-          embeddedWallets: { ethereum: { createOnLogin: "users-without-wallets" } },
+          embeddedWallets: { ethereum: { createOnLogin: "off" } },
           appearance: {
             theme: "dark",
             accentColor: "#D4007A",
