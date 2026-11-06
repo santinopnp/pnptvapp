@@ -24,7 +24,6 @@ import {
 import { shouldSkipToMeld, markStripeRateLimited, isStripeRateLimited, markMeldFailed, isMeldFailed } from "@/lib/browserEnv";
 import { grossUpForOnramp } from "@/components/payments/PayInWalletChips";
 import { CryptoInfoModal } from "@/components/payments/CryptoInfoModal";
-import { StripeOnrampModal } from "@/components/payments/StripeOnrampModal";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
