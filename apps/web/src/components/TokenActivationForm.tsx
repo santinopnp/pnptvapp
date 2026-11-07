@@ -16,6 +16,7 @@ import {
   type TokenActivationReserveResult,
 } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { copyToClipboard } from "@/lib/browserEnv";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -183,7 +184,7 @@ export function TokenActivationForm({
   // ── Handlers ────────────────────────────────────────────────────────────────
 
   const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(reservation.activationCode).catch(() => {});
+    copyToClipboard(reservation.activationCode).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
   }, [reservation.activationCode]);

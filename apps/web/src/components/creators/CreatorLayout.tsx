@@ -13,6 +13,7 @@ import { useCreatorData } from "@/hooks/useCreatorData";
 import { useI18n } from "@/lib/i18n";
 import { Toast } from "@/components/Toast";
 import { ConfirmDialog } from "@/components/creators/ConfirmDialog";
+import { copyToClipboard } from "@/lib/browserEnv";
 import {
   getCreatorSetupStatus,
   getSpendersOnline,
@@ -576,7 +577,7 @@ function InviteLinksPanel() {
   };
 
   const copyUrl = (code: string) => {
-    navigator.clipboard.writeText(`https://pnptv.app/invite/${code}`).catch(() => {});
+    copyToClipboard(`https://pnptv.app/invite/${code}`).catch(() => {});
     setCopied(code);
     setTimeout(() => setCopied(null), 2000);
   };

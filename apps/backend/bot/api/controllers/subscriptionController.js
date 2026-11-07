@@ -33,6 +33,7 @@ class SubscriptionController {
       const recommendedPlanId = process.env.SUBSCRIBE_RECOMMENDED_PLAN_ID
         || 'prime-diamond-pass-365d';
 
+      res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.json({
         success: true,
         plans,

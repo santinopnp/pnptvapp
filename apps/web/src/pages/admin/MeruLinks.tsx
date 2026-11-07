@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { copyToClipboard } from "@/lib/browserEnv";
 import { useI18n } from "@/lib/i18n";
 import { DataTable } from "@/components/admin/DataTable";
 import { ConfirmModal } from "@/components/admin/ConfirmModal";
@@ -120,20 +121,10 @@ export default function MeruLinks() {
   // ── Copy URL ──────────────────────────────────────────────────────────────
 
   const handleCopy = useCallback((link: MeruLink) => {
-    navigator.clipboard.writeText(link.url).then(() => {
+    copyToClipboard(link.url).then(() => {
       setCopiedId(link.id);
       setTimeout(() => setCopiedId(null), 1500);
-    }).catch(() => {
-      // Fallback: select a temporary input
-      const el = document.createElement("textarea");
-      el.value = link.url;
-      document.body.appendChild(el);
-      el.select();
-      document.execCommand("copy");
-      document.body.removeChild(el);
-      setCopiedId(link.id);
-      setTimeout(() => setCopiedId(null), 1500);
-    });
+    }).catch(() => {});
   }, []);
 
   // ── Add links ─────────────────────────────────────────────────────────────

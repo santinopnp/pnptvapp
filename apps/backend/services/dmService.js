@@ -124,6 +124,10 @@ class DmService {
     let dmIntroKey = null;
     let dmIntroUsed = 0;
 
+    // Free-DM promo: 2026-11-06 → 2026-11-13 23:59:59 UTC — skip creator gate for all users
+    const PROMO_FREE_DM_UNTIL = new Date('2026-11-13T23:59:59Z').getTime();
+    const promoActive = Date.now() < PROMO_FREE_DM_UNTIL;
+
     const resolvedRecipientId = await resolveUserId(recipientId);
     if (!resolvedRecipientId) {
       throw { statusCode: 404, message: 'Recipient not found' };
@@ -193,7 +197,7 @@ class DmService {
       if (recipientRow.role === 'model' && recipientRow.creator_status === 'active') {
         if (senderCreatorStatus !== 'active' || senderRow.role !== 'model') {
           const dmPolicy = privacy.creatorDmPolicy || 'prime_or_subscriber';
-          if (dmPolicy !== 'open') {
+          if (dmPolicy !== 'open' && !promoActive) {
             const senderTier = (options.senderTier || 'free').toLowerCase();
             if (senderTier !== 'prime') {
               const [subscriberCheck, creatorMsgFirst] = await Promise.all([

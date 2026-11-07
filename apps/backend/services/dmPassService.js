@@ -18,6 +18,9 @@ const logger = require('../utils/logger');
 const SANTINO_USER_ID = '8599671840';
 const RUSH_TO_DM_SANTINO = 60;
 
+// Free-DM promo: 2026-11-06 → 2026-11-13 23:59:59 UTC — all DMs free for one week
+const PROMO_FREE_DM_UNTIL = new Date('2026-11-13T23:59:59Z').getTime();
+
 /**
  * Evaluate whether `senderId` is allowed to DM `recipientId` right now.
  * Returns the gate decision used by dmService.sendMessage:
@@ -29,6 +32,9 @@ const RUSH_TO_DM_SANTINO = 60;
 async function evaluateSend(senderId, recipientId) {
   const toSantino = String(recipientId) === SANTINO_USER_ID;
   if (!toSantino) {
+    return { allowed: true, action: 'none' };
+  }
+  if (Date.now() < PROMO_FREE_DM_UNTIL) {
     return { allowed: true, action: 'none' };
   }
   return { allowed: true, action: 'debit_rush', rushCost: RUSH_TO_DM_SANTINO };

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { copyToClipboard } from "@/lib/browserEnv";
 import { createPortal } from "react-dom";
 import { useParams, useNavigate } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
@@ -1310,21 +1311,6 @@ function StreamInner() {
       }
       return;
     }
-    // Clipboard fallback for desktop
-    const copyToClipboard = async (text: string) => {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
-      }
-    };
     try {
       await copyToClipboard(url);
       setShareCopied(true);

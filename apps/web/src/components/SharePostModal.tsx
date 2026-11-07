@@ -12,6 +12,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { copyToClipboard } from "@/lib/browserEnv";
 import { ApiError, getXLoginUrl, getXStatus, sharePostToX, getHangoutGroups, sharePostToHangouts, getDmThreads, sharePostToDm, type XStatus, type HangoutGroup, type TopicLite, type MessageThread } from "@/lib/api";
 
 const APP_BASE = "https://pnptv.app";
@@ -194,7 +195,7 @@ export function SharePostModal({
 
   const handleCopyLink = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(shareUrl);
+      await copyToClipboard(shareUrl);
       setCopyState("copied");
       if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
       copyTimeoutRef.current = setTimeout(() => setCopyState("idle"), 2500);

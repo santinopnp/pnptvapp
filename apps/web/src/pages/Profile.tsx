@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { copyToClipboard } from "@/lib/browserEnv";
 import { createPortal } from "react-dom";
 import { Helmet } from "react-helmet-async";
 import { AdSlot } from "@/components/AdSlot";
@@ -1828,7 +1829,10 @@ export default function Profile() {
                   <p className="text-xs text-center w-full" style={{ color: "#FF453A" }}>{followError}</p>
                 )}
                 {(() => {
+                  // Free-DM promo: 2026-11-06 → 2026-11-13 23:59:59 UTC
+                  const promoFreeDmUntil = new Date('2026-11-13T23:59:59Z').getTime();
                   const isCreatorDmLocked =
+                    Date.now() >= promoFreeDmUntil &&
                     profile.creatorStatus === "active" &&
                     user?.tier !== "prime" &&
                     user?.creator_status !== "active";
@@ -3201,7 +3205,7 @@ export default function Profile() {
 
         const handleCopyLink = async () => {
           try {
-            await navigator.clipboard.writeText(shareUrl);
+            await copyToClipboard(shareUrl);
             setShareProfileCopied(true);
             setTimeout(() => {
               setShowShareSheet(false);

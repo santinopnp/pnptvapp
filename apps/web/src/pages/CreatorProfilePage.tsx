@@ -6,6 +6,7 @@
  * redirects active creators here. Edit affordances live in Creator Studio.
  */
 
+import { copyToClipboard } from "@/lib/browserEnv";
 import React, {
   useState,
   useEffect,
@@ -2970,7 +2971,7 @@ export default function CreatorProfilePage() {
 
         const handleCopyLink = async () => {
           try {
-            await navigator.clipboard.writeText(shareUrl);
+            await copyToClipboard(shareUrl);
             setShareProfileCopied(true);
             setTimeout(() => {
               setShowShareSheet(false);

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Shield, X as XIcon, Copy, CheckCircle } from "lucide-react";
+import { copyToClipboard } from "@/lib/browserEnv";
 
 export function hasSeenCryptoModal(): boolean {
   try { return sessionStorage.getItem("pnptv_crypto_seen") === "1"; } catch { return false; }
@@ -18,7 +19,7 @@ export function CryptoInfoModal({ userEmail, onConfirm, onClose }: {
 
   const handleCopy = () => {
     if (!userEmail) return;
-    navigator.clipboard.writeText(userEmail).then(() => {
+    copyToClipboard(userEmail).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }).catch(() => {});

@@ -100,6 +100,7 @@ class Plan {
       'mondays_spundays_promo_20',  // redeemable only via /redeem/mondays-spundays
       'lifetime-pass',  // Founders — sold only via /lifetime100 landing
       'lifetime50',     // flash founders deal — direct link only, not on /subscribe
+      'lifetime100',    // flash founders $50 — direct link only, not on /subscribe
     ]);
     // custom-prime-* are one-time operator-issued plans — never surface publicly
     const isCustomPlan = (plan) => plan.id.startsWith('custom-prime-');

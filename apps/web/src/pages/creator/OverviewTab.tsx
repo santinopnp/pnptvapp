@@ -1,4 +1,5 @@
 import React, { lazy, Suspense } from "react";
+import { copyToClipboard } from "@/lib/browserEnv";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import type { CreatorDashboard as DashboardData } from "@/lib/api";
@@ -614,7 +615,7 @@ export function OverviewTab({ dashboard, user, withdrawable, t, onTabChange }: O
             </div>
             <button
               onClick={() => {
-                navigator.clipboard.writeText(promoCode);
+                copyToClipboard(promoCode).catch(() => {});
                 setCopied(true);
                 setTimeout(() => setCopied(false), 2000);
               }}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { copyToClipboard as _copyToClipboard } from "@/lib/browserEnv";
 import Picker from "@emoji-mart/react";
 import data from "@emoji-mart/data";
 import { Helmet } from "react-helmet-async";
@@ -388,9 +389,8 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
   }, [searchParams, setSearchParams]);
 
   const copyToClipboard = useCallback(async (value: string) => {
-    if (!navigator.clipboard?.writeText) return false;
     try {
-      await navigator.clipboard.writeText(value);
+      await _copyToClipboard(value);
       return true;
     } catch {
       return false;
@@ -1169,7 +1169,7 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
   const handleCopyMsg = async (msg: DmMessage) => {
     setContextMenu(null);
     if (!msg.content) return;
-    try { await navigator.clipboard.writeText(msg.content); } catch { /* ignore */ }
+    try { await _copyToClipboard(msg.content); } catch { /* ignore */ }
   };
 
   const handleForwardMsg = (msg: DmMessage) => {

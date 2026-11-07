@@ -42,6 +42,7 @@ import type { CreatorCardCreator } from "@/components/creators/CreatorCard";
 import CreatorSubscribeWizard from "@/components/creators/CreatorSubscribeWizard";
 import { TipRushRail } from "@/components/payments/TipRushRail";
 import { usePrivy } from "@privy-io/react-auth";
+import { copyToClipboard } from "@/lib/browserEnv";
 
 // ── Guest credential shape (written by MainStageGuestJoin, consumed once here) ─
 
@@ -972,7 +973,7 @@ export default function MainStage() {
   const [pinCopied, setPinCopied] = useState(false);
   const copyPin = useCallback(() => {
     if (!visiblePin) return;
-    navigator.clipboard.writeText(visiblePin.text).then(() => {
+    copyToClipboard(visiblePin.text).then(() => {
       setPinCopied(true);
       setTimeout(() => setPinCopied(false), 1800);
     }).catch(() => {});

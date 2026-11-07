@@ -6,6 +6,7 @@ import {
   type MainStageInvite,
   ApiError,
 } from "@/lib/api";
+import { copyToClipboard } from "@/lib/browserEnv";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -48,7 +49,7 @@ function InviteRow({
   const [revoking, setRevoking] = useState(false);
 
   const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(invite.url).then(() => {
+    copyToClipboard(invite.url).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }).catch(() => {});
@@ -166,7 +167,7 @@ export default function InvitePanel() {
 
   const handleCopyGenerated = useCallback(() => {
     if (!generatedInvite) return;
-    navigator.clipboard.writeText(generatedInvite.url).then(() => {
+    copyToClipboard(generatedInvite.url).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }).catch(() => {

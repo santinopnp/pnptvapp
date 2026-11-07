@@ -48,6 +48,12 @@ const MARQUEE_END_PAD_PX = 12; // ensure the last character clears the edge
 const UPDATE_MESSAGES: RawMessage[] = [
   {
     category: "UPDATE",
+    en: "⚡ $50 LIFETIME — 24H ONLY. Watch Santino's new drop →",
+    es: "⚡ $50 DE POR VIDA — SOLO 24H. Mira el nuevo drop de Santino →",
+    href: "/social/post/20544",
+  },
+  {
+    category: "UPDATE",
     en: "🎥 New: watch how Ru$h actually works — card in, tips out in 30 sec →",
     es: "🎥 Nuevo: mira cómo funciona Ru$h — tarjeta a tips en 30 seg →",
     href: "/subscribe",

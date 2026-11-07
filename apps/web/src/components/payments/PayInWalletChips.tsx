@@ -218,7 +218,7 @@ import { useEffect as _useEffect, useState as _useState, useRef as _useRef } fro
 import { usePrivy, useWallets, useAddFunds, useFundWallet, useConnectWallet, useSendTransaction, useUnlinkWallet, useCreateWallet, type WalletListEntry } from "@privy-io/react-auth";
 import { getLinkedWallet } from "@/lib/api";
 import { OpenInBrowserButton } from "@/components/telegram/OpenInBrowserButton";
-import { isIOSStandalone, popupsUnsupported, smsVerifLikelyBlocked, shouldPreferMoonPay, markStripeRateLimited } from "@/lib/browserEnv";
+import { isIOSStandalone, popupsUnsupported, smsVerifLikelyBlocked, shouldPreferMoonPay, markStripeRateLimited, copyToClipboard } from "@/lib/browserEnv";
 import { createWalletClient, custom, encodeFunctionData, parseUnits, parseEther } from "viem";
 import { base, mainnet } from "viem/chains";
 
@@ -2083,7 +2083,7 @@ export function WalletHomeSheet({ onClose }: { onClose: () => void }) {
 
   const copyAddress = () => {
     if (!address) return;
-    navigator.clipboard.writeText(address).then(() => {
+    copyToClipboard(address).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     }).catch(() => {});

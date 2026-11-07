@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { copyToClipboard } from "@/lib/browserEnv";
 import {
   listMercadoPagoActivations,
   activateMercadoPagoPayment,
@@ -80,7 +81,7 @@ function CopyCell({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(value);
+      await copyToClipboard(value);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {

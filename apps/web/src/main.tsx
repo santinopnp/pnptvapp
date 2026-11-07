@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import * as Sentry from "@sentry/react";
 import App from "./App";
 import "./styles/globals.css";
+// build: 2026-11-07
 
 // crypto.randomUUID polyfill — iOS Safari <15.4 and some in-app browsers lack it.
 // Without this, App.tsx / MainStageProvider crash on first render.

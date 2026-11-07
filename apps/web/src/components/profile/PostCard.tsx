@@ -12,9 +12,10 @@ const PRIME_UPSELL_CREATOR_IDS = new Set(["8599671840", "8552451957", "8f5f4dd1-
 const creatorPackageCache = new Map<string, boolean>();
 
 const CHECKOUT_MODAL_PLANS = [
-  { id: "member_monthly",          label: "Basic Membership", tag: "30 days · full platform + 30 Ru$h", price: 14.99  },
-  { id: "monthly-pass",            label: "PRIME Monthly",    tag: "30 days · Basic + PNP Latino TV",    price: 24.99  },
-  { id: "prime-diamond-pass-365d", label: "PRIME Yearly",     tag: "1 year · best value",                price: 99.99  },
+  { id: "prime-week-pass-7d",      label: "Week Pass",        tag: "7 days · full PRIME access",          price: 14.99  },
+  { id: "monthly-pass",            label: "PRIME Monthly",    tag: "30 days · Basic + PNP Latino TV",     price: 24.99  },
+  { id: "prime-diamond-pass-365d", label: "PRIME Yearly",     tag: "1 year · best value",                 price: 99.99  },
+  { id: "prime-lifetime-249",      label: "Lifetime Pass",    tag: "Forever · founders price",            price: 249.99 },
 ] as const;
 import {
   togglePostLike,

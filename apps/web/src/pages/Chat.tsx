@@ -1,3 +1,4 @@
+import { copyToClipboard } from "@/lib/browserEnv";
 import React, {
   useState,
   useEffect,
@@ -2125,7 +2126,7 @@ function HangoutChatPanel({
             {cmsg.content && !cmsg.content.startsWith('[') && (
               <button
                 onClick={() => {
-                  navigator.clipboard?.writeText(cmsg.content!).catch(() => {});
+                  copyToClipboard(cmsg.content!).catch(() => {});
                   setContextMenu(null);
                 }}
                 className={`w-full px-5 ${py} text-[15px] text-left text-white active:bg-white/10 hover:bg-white/10 transition-colors flex items-center gap-3`}
@@ -3002,16 +3003,11 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
           await nav.share({ title: activeGroup?.name || 'Hangout', url });
           setShareStatus('copied');
         } catch {
-          if (navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(url);
-            setShareStatus('copied');
-          }
+          await copyToClipboard(url).catch(() => {});
+          setShareStatus('copied');
         }
-      } else if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-        setShareStatus('copied');
       } else {
-        window.prompt('Copy this link:', url);
+        await copyToClipboard(url).catch(() => window.prompt('Copy this link:', url));
         setShareStatus('copied');
       }
     } catch {
@@ -5090,7 +5086,7 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
                               }
                               setInviteUrl(data.inviteUrl);
                               try {
-                                await navigator.clipboard.writeText(data.inviteUrl);
+                                await copyToClipboard(data.inviteUrl);
                                 setInviteCopied(true);
                                 setTimeout(() => setInviteCopied(false), 2000);
                               } catch {

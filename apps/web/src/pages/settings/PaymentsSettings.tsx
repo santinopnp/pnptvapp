@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { copyToClipboard } from "@/lib/browserEnv";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useI18n } from "@/lib/i18n";
@@ -183,10 +184,10 @@ export default function PaymentsSettings() {
                 </span>
                 <button
                   onClick={() => {
-                    void navigator.clipboard.writeText(payoutWalletAddress).then(() => {
+                    void copyToClipboard(payoutWalletAddress).then(() => {
                       setPayoutWalletCopied(true);
                       setTimeout(() => setPayoutWalletCopied(false), 2000);
-                    });
+                    }).catch(() => {});
                   }}
                   className="text-xs font-semibold px-2.5 py-1 rounded-full transition-colors"
                   style={{ background: "rgba(212,0,122,0.2)", color: "#FF69B4" }}

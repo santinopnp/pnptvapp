@@ -9,8 +9,10 @@ interface FreeTierOverlayProps {
 }
 
 const PROMO_PLANS = [
-  { id: 'monthly-pass',  price: 24.99, labelEn: 'PRIME Monthly',  labelEs: 'PRIME mensual',  tagEn: '🔥 Most popular',    tagEs: '🔥 Más popular',     subEn: '30 days full access',             subEs: '30 días acceso completo' },
-  { id: 'lifetime-pass', price: 99.99, labelEn: 'PNPtv Founders', labelEs: 'PNPtv Founders', tagEn: '🖤 Founders edition', tagEs: '🖤 Edición Founders', subEn: '18 mo PRIME + lifetime membership', subEs: '18 meses PRIME + membresía vitalicia' },
+  { id: 'prime-week-pass-7d',      price: 14.99,  labelEn: 'Week Pass',      labelEs: 'Pase semanal',   tagEn: '7 days',             tagEs: '7 días',              subEn: '7 days full PRIME access',          subEs: '7 días acceso PRIME completo' },
+  { id: 'monthly-pass',            price: 24.99,  labelEn: 'PRIME Monthly',  labelEs: 'PRIME mensual',  tagEn: '🔥 Most popular',    tagEs: '🔥 Más popular',     subEn: '30 days full access',               subEs: '30 días acceso completo' },
+  { id: 'prime-diamond-pass-365d', price: 99.99,  labelEn: 'PRIME Yearly',   labelEs: 'PRIME anual',    tagEn: '⭐ Best value',       tagEs: '⭐ Mejor valor',      subEn: '1 year full access',                subEs: '1 año acceso completo' },
+  { id: 'prime-lifetime-249',      price: 249.99, labelEn: 'Lifetime Pass',  labelEs: 'Acceso vitalicio', tagEn: '🖤 Forever',        tagEs: '🖤 Para siempre',    subEn: 'Forever access',                    subEs: 'Acceso para siempre' },
 ] as const;
 
 export default function FreeTierOverlay({ label, requiredTier = 'member', children }: FreeTierOverlayProps) {

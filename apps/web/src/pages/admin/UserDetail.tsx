@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { copyToClipboard } from "@/lib/browserEnv";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { ConfirmModal } from "@/components/admin/ConfirmModal";
 import { useI18n } from "@/lib/i18n";
@@ -50,7 +51,7 @@ function CopyField({ label, value }: { label: string; value?: string | null }) {
   const [copied, setCopied] = useState(false);
   if (!value) return null;
   const copy = () => {
-    navigator.clipboard.writeText(value).catch(() => {});
+    copyToClipboard(value).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };

@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect, useRef } from "react";
+import { copyToClipboard } from "@/lib/browserEnv";
 import { Helmet } from "react-helmet-async";
 import { Card, Button } from "@pnptv/ui-kit";
 import { useAuth } from "@/hooks/useAuth";
@@ -419,23 +420,10 @@ export default function CreatorLive() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const copy = (text: string, field: string) => {
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).then(() => {
-        setCopied(field);
-        setTimeout(() => setCopied(null), 2000);
-      });
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
+    copyToClipboard(text).then(() => {
       setCopied(field);
       setTimeout(() => setCopied(null), 2000);
-    }
+    }).catch(() => {});
   };
 
   const [wizardDone, setWizardDone] = useState(() => {

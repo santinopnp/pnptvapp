@@ -31,16 +31,18 @@ function AnimatedCounter({ value }: { value: number }) {
 }
 
 const PRIME_PLANS = [
-  { id: "member_monthly",          label: "Basic Membership",      duration: "30 days",  price: "14.99", isRecurring: true,  recommended: false },
+  { id: "prime-week-pass-7d",      label: "Week Pass",             duration: "7 days",   price: "14.99", isRecurring: true,  recommended: false },
   { id: "monthly-pass",            label: "PRIME Monthly",         duration: "30 days",  price: "24.99", isRecurring: true,  recommended: true  },
   { id: "prime-diamond-pass-365d", label: "PRIME Yearly",          duration: "1 year",   price: "99.99", isRecurring: false, recommended: false },
+  { id: "prime-lifetime-249",      label: "Lifetime Pass",         duration: "Forever",  price: "249.99", isRecurring: false, recommended: false },
 ] as const;
 
 type CheckoutModalPlan = { id: string; label: string; tag?: string; price: number; weekend?: boolean };
 const CHECKOUT_MODAL_PLANS: CheckoutModalPlan[] = [
-  { id: "member_monthly",          label: "Basic Membership", tag: "30 days · full platform + 30 Ru$h", price: 14.99 },
-  { id: "monthly-pass",            label: "PRIME Monthly",    tag: "30 days · Basic + PNP Latino TV",    price: 24.99 },
-  { id: "prime-diamond-pass-365d", label: "PRIME Yearly",     tag: "1 year · best value",                price: 99.99 },
+  { id: "prime-week-pass-7d",      label: "Week Pass",        tag: "7 days · full PRIME access",          price: 14.99 },
+  { id: "monthly-pass",            label: "PRIME Monthly",    tag: "30 days · Basic + PNP Latino TV",     price: 24.99 },
+  { id: "prime-diamond-pass-365d", label: "PRIME Yearly",     tag: "1 year · best value",                 price: 99.99 },
+  { id: "prime-lifetime-249",      label: "Lifetime Pass",    tag: "Forever · founders price",            price: 249.99 },
 ];
 import { MentionText } from "@/components/MentionText";
 import { MentionInput } from "@/components/MentionInput";

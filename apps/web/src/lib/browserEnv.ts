@@ -175,3 +175,24 @@ export function shouldPreferMoonPay(): boolean {
   if (import.meta.env.VITE_MOONPAY_ONRAMP_ENABLED === "false") return false;
   return isStripeRateLimited() && isMeldFailed();
 }
+
+// Cross-browser clipboard write. Tries the async Clipboard API first (requires
+// HTTPS + user gesture; may be absent in Telegram WebApp and some iOS WebViews),
+// then falls back to the legacy textarea + execCommand path. Throws if both fail.
+export async function copyToClipboard(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  // execCommand fallback for WebViews where Clipboard API is unavailable
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;pointer-events:none";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  const ok = document.execCommand("copy");
+  document.body.removeChild(ta);
+  if (!ok) throw new Error("copy failed");
+}

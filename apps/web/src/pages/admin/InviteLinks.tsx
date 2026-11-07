@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { copyToClipboard } from "@/lib/browserEnv";
 import {
   listAdminInviteLinks,
   createAdminInviteLink,
@@ -486,7 +487,7 @@ function CopyButton({ text }: { text: string }) {
     <button
       type="button"
       onClick={() => {
-        navigator.clipboard.writeText(text).then(() => {
+        copyToClipboard(text).then(() => {
           setCopied(true);
           setTimeout(() => setCopied(false), 2000);
         }).catch(() => {});

@@ -918,7 +918,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       msg.includes("user_exited") || msg.includes("user closed");
   };
 
-  const tryPay = async (provider: "meld" | "moonpay") => {
+  const tryPay = async (provider: "meld" | "moonpay" | "stripe") => {
     const localCurrency = geoCountry ? ({
       CO: "cop", MX: "mxn", BR: "brl", AR: "ars", CL: "clp",
     } as Record<string, string>)[geoCountry.toUpperCase()] : undefined;
@@ -952,10 +952,15 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
     try {
       let result;
       try {
-        result = await tryPay("meld");
-      } catch (meldErr) {
-        if (isUserCancel(meldErr)) throw meldErr;
-        result = await tryPay("moonpay");
+        result = await tryPay("stripe");
+      } catch (stripeErr) {
+        if (isUserCancel(stripeErr)) throw stripeErr;
+        try {
+          result = await tryPay("meld");
+        } catch (meldErr) {
+          if (isUserCancel(meldErr)) throw meldErr;
+          result = await tryPay("moonpay");
+        }
       }
 
       if (!user) {

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { copyToClipboard } from "@/lib/browserEnv";
 import { useNavigate } from "react-router-dom";
 import { Badge } from "@pnptv/ui-kit";
 import { useAuth } from "@/hooks/useAuth";
@@ -134,21 +135,7 @@ export default function AccountSettings() {
       setReferralCopied(true);
       setTimeout(() => setReferralCopied(false), 2000);
     };
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).then(onSuccess).catch(() => {
-        const ta = document.createElement("textarea");
-        ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
-        document.body.appendChild(ta); ta.select();
-        document.execCommand("copy"); document.body.removeChild(ta);
-        onSuccess();
-      });
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
-      document.body.appendChild(ta); ta.select();
-      document.execCommand("copy"); document.body.removeChild(ta);
-      onSuccess();
-    }
+    copyToClipboard(text).then(onSuccess).catch(() => {});
   }, [referralStats]);
 
   const tierLabel = isPrime ? "PRIME" : tier.charAt(0).toUpperCase() + tier.slice(1);
