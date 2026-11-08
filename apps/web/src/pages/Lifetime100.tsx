@@ -1553,9 +1553,10 @@ export default function Lifetime100() {
     persistLang(next);
   };
 
-  // Availability (hero view only)
+  // Availability (hero view only) — button is immediately clickable (optimistic);
+  // we update to sold-out only if the fetch confirms available === 0.
   const [available, setAvailable] = useState<number | null>(null);
-  const [availabilityLoading, setAvailabilityLoading] = useState(!isActivateMode);
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
 
   useEffect(() => {
     document.title = s.pageTitle;
@@ -1564,7 +1565,6 @@ export default function Lifetime100() {
   useEffect(() => {
     if (isActivateMode) return;
     let cancelled = false;
-    setAvailabilityLoading(true);
     fetch(`${API_BASE}/api/public/${cfg.apiSlug}/availability`, {
       credentials: "include",
     })
@@ -1573,10 +1573,11 @@ export default function Lifetime100() {
         if (cancelled) return;
         if (typeof data.available === "number") {
           setAvailable(data.available);
+          // Only block the button if we're confirmed sold out
+          if (data.available === 0) setAvailabilityLoading(false);
         }
       })
       .catch(() => {
-        // On error, don't block the CTA — treat as available
         if (!cancelled) setAvailable(null);
       })
       .finally(() => {

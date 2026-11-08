@@ -15343,6 +15343,7 @@ app.get('/api/public/lifetime100/availability', asyncHandler(async (req, res) =>
          AND metadata->>'flow' = 'lifetime100-public'`
     );
     const sold = parseInt(rows[0]?.sold || 0, 10);
+    res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     return res.json({ success: true, available: Math.max(0, TOTAL_SLOTS - sold), sold, total: TOTAL_SLOTS });
   } catch (err) {
     logger.error('lifetime100/availability error', err);
