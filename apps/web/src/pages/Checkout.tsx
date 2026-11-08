@@ -918,28 +918,17 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       msg.includes("user_exited") || msg.includes("user closed");
   };
 
-  const tryPay = async (provider: "meld" | "moonpay" | "stripe") => {
-    const localCurrency = geoCountry ? ({
-      CO: "cop", MX: "mxn", BR: "brl", AR: "ars", CL: "clp",
-    } as Record<string, string>)[geoCountry.toUpperCase()] : undefined;
-    const useMeld = provider === "meld" && !!localCurrency;
-    const defaultAsset = useMeld ? localCurrency! : "usd";
-    let defaultAmount: string;
-    if (useMeld && geoCountry) {
-      const fx = FX_RATES[geoCountry.toUpperCase()];
-      const rate = (geoRate && geoRate > 0) ? geoRate : (fx?.rate ?? 1);
-      const localAmt = gross * rate;
-      defaultAmount = localAmt >= 100 ? String(Math.round(localAmt)) : localAmt.toFixed(2);
-    } else {
-      defaultAmount = String(gross);
-    }
+  const tryPay = async (provider: "swapped" | "moonpay") => {
     return await depositFunds({
       destination: { wallet: receiverAddress, asset: "usdc" as const, chain: "base" as const },
       fiat: {
         environment: "production" as const,
-        defaultAmount,
-        preferredProvider: provider,
-        source: { defaultAsset: defaultAsset as any },
+        defaultAmount: String(gross),
+        // "swapped" is passed as any — Privy shows the full provider selector
+        // and routes USDC directly to destination.wallet (confirmed on-chain).
+        // This is the Oct 28 provider that produced real tx hashes at Carlos's address.
+        preferredProvider: provider as any,
+        source: { defaultAsset: "usd" as any },
       },
     });
   };
@@ -952,9 +941,9 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
     try {
       let result;
       try {
-        result = await tryPay("meld");
-      } catch (meldErr) {
-        if (isUserCancel(meldErr)) throw meldErr;
+        result = await tryPay("swapped");
+      } catch (swappedErr) {
+        if (isUserCancel(swappedErr)) throw swappedErr;
         result = await tryPay("moonpay");
       }
 
@@ -1085,7 +1074,7 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
 
       <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-pnp-textSecondary/50 leading-relaxed">
         <Lock className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
-        Secured by Privy · Meld
+        Secured by Privy
       </p>
     </div>
   );
