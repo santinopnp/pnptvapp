@@ -952,15 +952,10 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
     try {
       let result;
       try {
-        result = await tryPay("stripe");
-      } catch (stripeErr) {
-        if (isUserCancel(stripeErr)) throw stripeErr;
-        try {
-          result = await tryPay("meld");
-        } catch (meldErr) {
-          if (isUserCancel(meldErr)) throw meldErr;
-          result = await tryPay("moonpay");
-        }
+        result = await tryPay("meld");
+      } catch (meldErr) {
+        if (isUserCancel(meldErr)) throw meldErr;
+        result = await tryPay("moonpay");
       }
 
       if (!user) {
