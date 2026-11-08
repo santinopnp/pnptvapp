@@ -11,7 +11,7 @@ const STORAGE_KEY = `pnptv:promo:seen:${POST_ID}`;
 const SKIP_ROUTES = [
   "/subscribe", "/lifetime", "/donate", "/checkout",
   "/onboarding", "/login", "/register", "/verify",
-  "/main-stage", "/chat/", "/call/",
+  "/main-stage", "/chat/", "/call/", "/dm",
 ];
 
 export function PromoPostModal() {
