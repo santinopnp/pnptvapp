@@ -557,6 +557,26 @@ async function createPendingCheckoutPayment({ kind, refId, privyUserId, pnptvUse
     return { ok: false, reason: 'too_many_pending' };
   }
 
+  // Meld routes USDC to the user's Privy embedded wallet rather than directly
+  // to the split wallet. If the frontend didn't send the address (useWallets()
+  // race condition — wallet created during on-ramp, React state not yet updated),
+  // look it up from Privy's API so the reconciler can watch the right address.
+  if (!embeddedWalletAddress) {
+    try {
+      const privyUser = await getCheckoutClient().getUserById(privyUserId);
+      const accounts = privyUser?.linkedAccounts || privyUser?.linked_accounts || [];
+      const embeddedAcct = accounts.find(
+        a => a.type === 'wallet' && a.wallet_client_type === 'privy' && typeof a.address === 'string'
+      );
+      if (embeddedAcct?.address && /^0x[a-fA-F0-9]{40}$/.test(embeddedAcct.address)) {
+        embeddedWalletAddress = embeddedAcct.address.toLowerCase();
+        logger.info('[privyCheckout] onramp: resolved embedded wallet via Privy API', { privyUserId, embeddedWalletAddress });
+      }
+    } catch (err) {
+      logger.warn('[privyCheckout] onramp: embedded wallet lookup failed — reconciler will fall back to Carlos address', { privyUserId, err: err.message });
+    }
+  }
+
   const txHash = _syntheticTxHash(privyUserId, refId);
   let checkoutPaymentId = null;
   try {

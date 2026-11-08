@@ -963,10 +963,17 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
       }
       if (result.method === "fiat" && (result.status === "confirmed" || result.status === "submitted")) {
         const token = await getAccessToken();
+        // Privy may have created the embedded wallet during the on-ramp.
+        // user.linkedAccounts is updated synchronously before depositFunds
+        // resolves, while useWallets() may lag a render cycle.
+        const freshEmbeddedAddr =
+          (user.linkedAccounts as Array<{type:string; walletClientType?:string; address?:string}>)
+            ?.find(a => a.type === "wallet" && a.walletClientType === "privy")?.address
+          ?? embeddedWallet?.address;
         const verifyArgs = {
           privyUserId: user.id,
           email: email || undefined,
-          embeddedWalletAddress: embeddedWallet?.address,
+          embeddedWalletAddress: freshEmbeddedAddr,
         };
         await verifyFn(verifyArgs, token);
         onSuccess();
