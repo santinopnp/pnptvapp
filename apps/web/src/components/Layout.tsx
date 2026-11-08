@@ -21,6 +21,7 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { useCategoryLauncher } from "@/context/CategoryLauncherContext";
 import { UserAvatar } from "@/components/UserAvatar";
 import { FeaturedModelInterstitial, PnpFamWelcomeGate } from "@/components/badges/PnpFamWelcomeGate";
+import { PromoPostModal } from "@/components/PromoPostModal";
 import { MenPageBanner } from "@/components/AdSlot";
 import { Toast } from "@/components/Toast";
 import { PolicyUpdateModal } from "@/components/safety/PolicyUpdateModal";
@@ -2226,6 +2227,9 @@ export function Layout() {
           above bottom-nav (mobile). Free users: every page. PRIME: 30-min
           cooldown + 33% chance. Suppressed on checkout/auth/onboarding. */}
       <MenPageBanner isMobile={isMobile} />
+
+      {/* Fundraiser promo — once per session for all verified users */}
+      <PromoPostModal />
 
       {/* PNP Fam one-time welcome modal — auto-fires for fam members OR on
           ?preview=pnp-fam-welcome (Santino canary). */}

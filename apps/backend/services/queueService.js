@@ -56,7 +56,7 @@ function makeBullConnection() {
 // ─── Default job options ─────────────────────────────────────────────────────
 const DEFAULT_JOB_OPTIONS = {
   removeOnComplete: { count: 500, age: 7 * 24 * 3600 },
-  removeOnFail: false, // keep failed jobs forever — visible in Bull Board DLQ view
+  removeOnFail: { count: 200, age: 7 * 24 * 3600 }, // keep last 200 failures per queue for DLQ review
   attempts: 3,
   backoff: { type: 'exponential', delay: 30000 },
 };

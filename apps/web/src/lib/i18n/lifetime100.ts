@@ -79,7 +79,7 @@ export const strings = {
     walletModalSubtitle: "Pay with your credit/debit card, Apple Pay, Google Pay, or connect Trust / MetaMask. Settles instantly as USDC on Base — PRIME activates the moment the payment confirms.",
     walletPayLabel: "Pay $50 · PNPtv Founders Flash",
     signupCheckoutNote: "After signup you'll go directly to checkout — $50.",
-    upsellAnnualLink: "Not ready? 1 Year of PRIME for $50 →",
+    upsellAnnualLink: "Not ready? 1 Year of PRIME for $100 →",
 
     // ── Email capture modal ────────────────────────────────────────────────────
     modalTitle: "Get Your Payment Link",
@@ -253,7 +253,7 @@ export const strings = {
     walletModalSubtitle: "Paga con tu tarjeta de crédito/débito, Apple Pay, Google Pay, o conecta Trust / MetaMask. Se acredita al instante como USDC en Base — PRIME se activa apenas confirme el pago.",
     walletPayLabel: "Pagar $50 · PNPtv Founders Flash",
     signupCheckoutNote: "Después de registrarte irás directo al checkout — $50.",
-    upsellAnnualLink: "¿No estás listo? 1 Año de PRIME por $50 →",
+    upsellAnnualLink: "¿No estás listo? 1 Año de PRIME por $100 →",
 
     // ── Email capture modal ────────────────────────────────────────────────────
     modalTitle: "Obtén Tu Link de Pago",

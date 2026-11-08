@@ -811,35 +811,8 @@ export function PostComposer({
 
       if (mediaUrls.length > 0) {
         // Post with pre-uploaded media URLs
-        const firstFile = uploadItems[orderedIds[0]]?.file;
-        const isCreatorVideo = isActiveCreator && firstFile && isVideoType(firstFile);
-
-        if (isCreatorVideo && mediaUrls.length === 1) {
-          // Creator video: use Mux path — re-upload via Mux since tus gave us a local URL
-          const muxUploadUrl = await getSocialMuxUploadUrl();
-          await new Promise<void>((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            xhr.upload.addEventListener("progress", () => {});
-            xhr.addEventListener("load", () => { if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error(`Mux upload failed (${xhr.status})`)); });
-            xhr.addEventListener("error", () => reject(new Error("Network error")));
-            xhr.addEventListener("abort", () => reject(new Error("Cancelled")));
-            xhr.open("PUT", muxUploadUrl.uploadUrl);
-            xhr.setRequestHeader("Content-Type", firstFile.type || "video/mp4");
-            xhr.send(firstFile);
-          });
-          result = await finalizeSocialMuxPost({
-            uploadId: muxUploadUrl.uploadId,
-            content: trimmed,
-            isExclusive,
-            isShareable: true,
-            isAiGenerated: false,
-            hangoutGroupId: hangoutGroupId ?? null,
-            category: category ?? null,
-            channelId: selectedChannelId ?? null,
-            taggedPerformerIds: taggedPerformers.length ? taggedPerformers.map((p) => p.id) : null,
-          });
-        } else {
-          // Image(s) or regular video — use multi-media endpoint with tus URLs
+        {
+          // All media (images and videos) use the tus-media endpoint
           const mediaType = orderedIds.some((id) => { const f = uploadItems[id]?.file; return f && isVideoType(f); }) ? "video" : "image";
           const body: Record<string, unknown> = {
             content: trimmed,

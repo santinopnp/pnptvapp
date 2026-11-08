@@ -1047,8 +1047,10 @@ module.exports = {
   notifyDmThreat: _wrap('notifyDmThreat', notifyDmThreat),
   notifyAdsHealthFail: _wrap('notifyAdsHealthFail', notifyAdsHealthFail),
   // Direct originals — used ONLY by the BullMQ worker to avoid infinite loops
+  _direct_notifyPaymentPending: notifyPaymentPending,
   _direct_notifyPaymentSuccess: notifyPaymentSuccess,
   _direct_notifyPaymentFailed: notifyPaymentFailed,
+  _direct_notifyDmThreat: notifyDmThreat,
   _direct_notifyLargeRefund: notifyLargeRefund,
   _direct_notifyTipPayout: notifyTipPayout,
   _direct_notifyUnhandledError: notifyUnhandledError,
