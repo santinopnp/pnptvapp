@@ -18,6 +18,7 @@ interface PlanPageConfig {
 }
 const PLAN_CONFIGS: Record<string, PlanPageConfig> = {
   "yearly50": { planId: "yearly50", priceUsd: 50, apiSlug: "yearly50", basePath: "/yearly50", totalSlots: 50 },
+  "lifetime50": { planId: "lifetime50", priceUsd: 50, apiSlug: "lifetime100", basePath: "/lifetime50", totalSlots: 100 },
   "lifetime100": { planId: "lifetime100", priceUsd: 100, apiSlug: "lifetime100", basePath: "/lifetime100", totalSlots: 100 },
 };
 const PlanConfigContext = React.createContext<PlanPageConfig>(PLAN_CONFIGS.lifetime100);
@@ -1523,7 +1524,11 @@ export default function Lifetime100() {
   const location = useLocation();
 
   // Pick plan config based on current path
-  const cfg = location.pathname.startsWith("/yearly50") ? PLAN_CONFIGS.yearly50 : PLAN_CONFIGS.lifetime100;
+  const cfg = location.pathname.startsWith("/yearly50")
+    ? PLAN_CONFIGS.yearly50
+    : location.pathname.startsWith("/lifetime50")
+      ? PLAN_CONFIGS.lifetime50
+      : PLAN_CONFIGS.lifetime100;
 
   // Determine display mode
   const isActivatePath = location.pathname.includes("/activate");

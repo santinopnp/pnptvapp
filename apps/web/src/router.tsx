@@ -1577,7 +1577,14 @@ export const router = createBrowserRouter([
   // Public alias — /lifetime → /subscribe (offer closed)
   { path: "/lifetime", element: <Navigate to="/subscribe" replace /> },
   { path: "/lifetime100b", element: <Navigate to="/yearly50" replace /> },
-  { path: "/lifetime50", element: <Navigate to="/lifetime100" replace /> },
+  {
+    path: "/lifetime50",
+    element: (
+      <ModuleLoader>
+        <Lifetime100 />
+      </ModuleLoader>
+    ),
+  },
   { path: "/nequinegocios", element: <Navigate to="/subscribe" replace /> },
   { path: "/mercadopago", element: <Navigate to="/subscribe" replace /> },
   {

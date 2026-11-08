@@ -412,11 +412,49 @@ const yearly50Overrides = {
   },
 };
 
+const lifetime50Overrides = {
+  en: {
+    pageTitle: "Lifetime PRIME — $50 Flash — PNPtv!",
+    heroTitle: "LIFETIME PRIME",
+    heroSubtitle: "Santino's full library — forever — for just $50. Flash price.",
+    oldPrice: "$100",
+    newPrice: "$50",
+    limitedBadge: "⚡ FLASH SALE · LIMITED TIME",
+    noticeFundraising: "Your $50 goes directly to keeping PNPtv alive — forever access at half price.",
+    noticeEarlyAccess: "Lock in lifetime PRIME access for just $50 while this flash sale lasts.",
+    ctaGetAccess: "CLAIM YOUR SPOT — $50",
+    ctaPayWithCrypto: "₿ Apps & wallets — $50",
+    ctaPayWithCard: "💳 PAY WITH CARD — $50",
+    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $50",
+    walletPayLabel: "Pay $50 · PNPtv Founders Flash",
+    signupCheckoutNote: "After signup you'll go directly to checkout — $50.",
+  },
+  es: {
+    pageTitle: "PRIME de por vida — $50 Flash — PNPtv!",
+    heroTitle: "PRIME DE POR VIDA",
+    heroSubtitle: "La biblioteca completa de Santino — para siempre — por solo $50. Precio flash.",
+    oldPrice: "$100",
+    newPrice: "$50",
+    limitedBadge: "⚡ OFERTA FLASH · TIEMPO LIMITADO",
+    noticeFundraising: "Tus $50 van directamente a mantener PNPtv vivo — acceso de por vida a mitad de precio.",
+    noticeEarlyAccess: "Asegura acceso PRIME de por vida por solo $50 mientras dure esta oferta flash.",
+    ctaGetAccess: "RECLAMA TU LUGAR — $50",
+    ctaPayWithCrypto: "₿ Apps y wallets — $50",
+    ctaPayWithCard: "💳 PAGAR CON TARJETA — $50",
+    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $50",
+    walletPayLabel: "Pagar $50 · PNPtv Founders Flash",
+    signupCheckoutNote: "Después de registrarte irás directo al checkout — $50.",
+  },
+};
+
 export function useLifetime100Strings(lang?: string, planId?: string): Lifetime100Strings {
   const key = (lang || "es").toLowerCase().startsWith("en") ? "en" : "es";
   const base = strings[key as keyof typeof strings];
   if (planId === "yearly50") {
     return { ...base, ...yearly50Overrides[key as keyof typeof yearly50Overrides] };
+  }
+  if (planId === "lifetime50") {
+    return { ...base, ...lifetime50Overrides[key as keyof typeof lifetime50Overrides] };
   }
   return base;
 }
