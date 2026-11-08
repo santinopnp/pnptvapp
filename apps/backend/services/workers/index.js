@@ -1352,6 +1352,23 @@ async function cronProcessor(job) {
       return;
     }
 
+    case 'privy-checkout-reconcile':
+      // Owned by scripts/cron.js (node-cron). BullMQ fires this ghost repeatable
+      // but cron.js already runs it — drain silently to avoid double-execution.
+      return;
+
+    case 'rush-ledger-sweep':
+      // rushLedgerService was removed; inline settle handles it. No-op to drain.
+      return;
+
+    case 'wallet-reconcile': {
+      const { reconcileWallets } = _safeRequire('../privyWalletService') || {};
+      if (typeof reconcileWallets === 'function') {
+        await reconcileWallets().catch(e => logger.warn('[BullMQ] wallet-reconcile error', { err: e.message }));
+      }
+      return;
+    }
+
     default:
       logger.warn(`[BullMQ] cronProcessor: unhandled job name "${job.name}"`);
   }
