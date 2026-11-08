@@ -12,6 +12,7 @@ const SKIP_ROUTES = [
   "/subscribe", "/lifetime", "/donate", "/checkout",
   "/onboarding", "/login", "/register", "/verify",
   "/main-stage", "/chat/", "/call/", "/dm",
+  "/yearly50", "/lifetime50", "/lifetime100",
 ];
 
 export function PromoPostModal() {

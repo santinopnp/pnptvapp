@@ -22,6 +22,7 @@ import { useCategoryLauncher } from "@/context/CategoryLauncherContext";
 import { UserAvatar } from "@/components/UserAvatar";
 import { FeaturedModelInterstitial, PnpFamWelcomeGate } from "@/components/badges/PnpFamWelcomeGate";
 import { PromoPostModal } from "@/components/PromoPostModal";
+import { InAppBrowserOverlay } from "@/components/InAppBrowserOverlay";
 import { MenPageBanner } from "@/components/AdSlot";
 import { Toast } from "@/components/Toast";
 import { PolicyUpdateModal } from "@/components/safety/PolicyUpdateModal";
@@ -2227,6 +2228,11 @@ export function Layout() {
           above bottom-nav (mobile). Free users: every page. PRIME: 30-min
           cooldown + 33% chance. Suppressed on checkout/auth/onboarding. */}
       <MenPageBanner isMobile={isMobile} />
+
+      {/* In-app browser intercept — fires immediately for Twitter/X, Instagram,
+          Facebook, TikTok, GSA. Android auto-redirects via intent://; iOS shows
+          instructions overlay since WKWebView can't be programmatically escaped. */}
+      <InAppBrowserOverlay />
 
       {/* Fundraiser promo — once per session for all verified users */}
       <PromoPostModal />
