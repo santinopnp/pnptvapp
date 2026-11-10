@@ -262,10 +262,9 @@ const token = asyncHandler(async (req, res) => {
   const hasPrime = hasMembership && userRow.tier === 'PRIME';
   const participantTier = adminUser ? 'admin' : hasPrime ? 'prime' : hasMembership ? 'member' : 'newcomer';
 
-  // All tiers: cam + mic. Newcomers: no screenshare. Members / Prime / Admin: + screenshare.
-  // No session cap for any tier — MAX_CAMMERS (100) is the only backstop.
-  const canScreenShare  = participantTier !== 'newcomer';
-  const canPublishAudio = participantTier !== 'newcomer'; // newcomer/free cannot unmute
+  // All tiers: cam + mic + screenshare. No session cap — MAX_CAMMERS (100) is the only backstop.
+  const canScreenShare  = true;
+  const canPublishAudio = true;
 
   const tokenTtlSeconds = 24 * 3600; // 24h for all tiers
 
