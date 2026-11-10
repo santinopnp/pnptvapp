@@ -101,19 +101,21 @@ async function main() {
 
   const { rows: users } = await query(AUDIENCE_SQL, [SENDER_ID, FORCE_IDS]);
 
-  // Dedup against ALL lifetime100 campaigns (covers -deal-, -push-, -mp-, and future -promo- runs)
+  // Dedup only within this exact run (guards against accidental double-fire
+  // within the same minute). Cross-run dedup intentionally removed — every
+  // 6h run reaches ALL non-lifetime users.
   const { rows: alreadyRows } = await query(`
     SELECT recipient_id FROM direct_messages
      WHERE sender_id = $1
-       AND meta->>'broadcastId' LIKE $2
-  `, [SENDER_ID, 'lifetime100%']);
+       AND meta->>'broadcastId' = $2
+  `, [SENDER_ID, RUN_ID]);
   const alreadySent = new Set(alreadyRows.map((r) => r.recipient_id));
 
   const targets = users.filter((u) => !alreadySent.has(u.id));
   const byLang  = { en: 0, es: 0 };
   for (const u of targets) byLang[resolveLang(u.language)]++;
 
-  console.log(`   Eligible: ${users.length} · already sent: ${alreadySent.size} · new: ${targets.length}`);
+  console.log(`   Audience: ${users.length} · this run already sent: ${alreadySent.size} · sending: ${targets.length}`);
   console.log(`     • EN: ${byLang.en} · ES: ${byLang.es}`);
 
   if (DRY_RUN) {
@@ -121,7 +123,7 @@ async function main() {
     console.log('\n── ES ──\n' + COPY.es + '\n');
     process.exit(0);
   }
-  if (!targets.length) { console.log('nothing to send'); process.exit(0); }
+  if (!targets.length) { console.log('already sent to all this run'); process.exit(0); }
 
   const meta      = JSON.stringify({ broadcastId: RUN_ID });
   const byLangIds = { en: [], es: [] };
