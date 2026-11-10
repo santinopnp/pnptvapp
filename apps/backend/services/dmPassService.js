@@ -1,16 +1,10 @@
 'use strict';
 
 /**
- * DM Pricing Service — Ru$h-per-message model (2026-11-04 pivot).
+ * DM Pricing Service — all DMs free as of 2026-11-10.
  *
- *   • DMs to @SantinoFurioso          → 60 Ru$h ($10) per message, debited from sender.
- *   • DMs to anyone else (fan↔fan)    → free.
- *   • Admins / super-god              → always free to send.
- *
- * The earlier two-tier pass model (dm_santino / dm_everyone SKUs with quotas)
- * is retired as of this commit. The `dm_passes` DB table is kept (empty) so a
- * future revival doesn't need a schema change, but no code path reads or
- * writes to it anymore.
+ *   • All DMs are free — no Ru$h cost, no gates.
+ *   • The `dm_passes` DB table is kept (empty) for schema compatibility.
  */
 
 const logger = require('../utils/logger');
@@ -18,26 +12,12 @@ const logger = require('../utils/logger');
 const SANTINO_USER_ID = '8599671840';
 const RUSH_TO_DM_SANTINO = 60;
 
-// Free-DM promo: 2026-11-06 → 2026-11-13 23:59:59 UTC — all DMs free for one week
-const PROMO_FREE_DM_UNTIL = new Date('2026-11-13T23:59:59Z').getTime();
-
 /**
  * Evaluate whether `senderId` is allowed to DM `recipientId` right now.
- * Returns the gate decision used by dmService.sendMessage:
- *
- *   { allowed: true, action: 'none' }                       — fan↔fan, free
- *   { allowed: true, action: 'debit_rush', rushCost: N }    — paid DM to Santino
- *   { allowed: false, code, message, rushCost, rushBalance? } — insufficient Ru$h
+ * All DMs are free — always returns { allowed: true, action: 'none' }.
  */
-async function evaluateSend(senderId, recipientId) {
-  const toSantino = String(recipientId) === SANTINO_USER_ID;
-  if (!toSantino) {
-    return { allowed: true, action: 'none' };
-  }
-  if (Date.now() < PROMO_FREE_DM_UNTIL) {
-    return { allowed: true, action: 'none' };
-  }
-  return { allowed: true, action: 'debit_rush', rushCost: RUSH_TO_DM_SANTINO };
+async function evaluateSend(_senderId, _recipientId) {
+  return { allowed: true, action: 'none' };
 }
 
 /**

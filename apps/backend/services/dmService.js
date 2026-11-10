@@ -120,14 +120,6 @@ class DmService {
       }
     }
 
-    const DM_INTRO_LIMIT = 5;
-    let dmIntroKey = null;
-    let dmIntroUsed = 0;
-
-    // Free-DM promo: 2026-11-06 → 2026-11-13 23:59:59 UTC — skip creator gate for all users
-    const PROMO_FREE_DM_UNTIL = new Date('2026-11-13T23:59:59Z').getTime();
-    const promoActive = Date.now() < PROMO_FREE_DM_UNTIL;
-
     const resolvedRecipientId = await resolveUserId(recipientId);
     if (!resolvedRecipientId) {
       throw { statusCode: 404, message: 'Recipient not found' };
@@ -194,53 +186,6 @@ class DmService {
         }
       }
 
-      if (recipientRow.role === 'model' && recipientRow.creator_status === 'active') {
-        if (senderCreatorStatus !== 'active' || senderRow.role !== 'model') {
-          const dmPolicy = privacy.creatorDmPolicy || 'prime_or_subscriber';
-          if (dmPolicy !== 'open' && !promoActive) {
-            const senderTier = (options.senderTier || 'free').toLowerCase();
-            if (senderTier !== 'prime') {
-              const [subscriberCheck, creatorMsgFirst] = await Promise.all([
-                query(
-                  `SELECT 1 FROM user_entitlements
-                   WHERE user_id = $1 AND add_on_id = 'creator-subscription' AND creator_id = $2
-                     AND (is_lifetime = true OR expires_at > NOW())
-                   LIMIT 1`,
-                  [String(senderId), String(resolvedRecipientId)]
-                ),
-                query(
-                  `SELECT 1 FROM direct_messages
-                   WHERE sender_id = $1 AND recipient_id = $2 AND is_deleted = false
-                   LIMIT 1`,
-                  [resolvedRecipientId, senderId]
-                ),
-              ]);
-
-              const isSubscriber = subscriberCheck.rows.length > 0;
-              const creatorReplied = creatorMsgFirst.rows.length > 0;
-
-              if (!isSubscriber && !creatorReplied) {
-                dmIntroKey = `dm:intro:${senderId}:${resolvedRecipientId}`;
-                try {
-                  const { getRedis } = require('../config/redis');
-                  dmIntroUsed = parseInt(await getRedis().get(dmIntroKey) || '0', 10);
-                } catch (_) {
-                  dmIntroUsed = DM_INTRO_LIMIT;
-                }
-
-                if (dmIntroUsed >= DM_INTRO_LIMIT) {
-                  throw {
-                    statusCode: 403,
-                    message: `You've used your ${DM_INTRO_LIMIT} free intro messages with this creator. Subscribe to unlock unlimited DMs (also unlocks their private hangout and paid channel).`,
-                    code: 'CREATOR_DM_RESTRICTED',
-                    remaining: 0,
-                  };
-                }
-              }
-            }
-          }
-        }
-      }
     }
 
     let resolvedReplyToId = null;
@@ -371,14 +316,6 @@ class DmService {
       throw txErr;
     }
     txClient.release();
-
-    if (dmIntroKey) {
-      try {
-        const { getRedis } = require('../config/redis');
-        await getRedis().incr(dmIntroKey);
-      } catch (_) {}
-      message._remaining = DM_INTRO_LIMIT - dmIntroUsed - 1;
-    }
 
     (async () => {
       try {

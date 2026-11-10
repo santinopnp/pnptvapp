@@ -7,8 +7,6 @@ import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useTier } from "@/hooks/useTier";
 import { useTutorial } from "@/hooks/useTutorial";
-import { useRushBalance } from "@/hooks/useRushBalance";
-import { useBuyRush } from "@/context/BuyRushContext";
 import { TutorialOverlay } from "@/components/tutorial/TutorialOverlay";
 import { useI18n } from "@/lib/i18n";
 import { PermissionGate } from "@/components/PermissionGate";
@@ -280,9 +278,6 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
   const { user: authUser } = useAuth();
   const navigate = useNavigate();
   const { openCall: openFloatingCall } = useFloatingCall();
-  const { open: openBuyRush } = useBuyRush();
-  const { regularBalance, refresh: refreshRushBalance } = useRushBalance();
-  // True when this DM thread is with Santino (the paid-DM creator)
   const partnerIsSantino = String(userId) === SANTINO_USER_ID;
   const [searchParams, setSearchParams] = useSearchParams();
   const [messages, setMessages] = useState<DmMessage[]>([]);
@@ -304,10 +299,6 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
   const [partnerName, setPartnerName] = useState("");
   const [partnerPhoto, setPartnerPhoto] = useState<string | null>(null);
   const [partnerIsCreator, setPartnerIsCreator] = useState(false);
-  const [dmRestricted, setDmRestricted] = useState(false);
-  const [dmPaywall, setDmPaywall] = useState<{ rushCost?: number; rushBalance?: number; message?: string } | null>(null);
-  // Brief "−60 Ru$h" toast shown after a successful Santino DM send
-  const [rushToast, setRushToast] = useState<{ id: number } | null>(null);
   const [showPermGate, setShowPermGate] = useState(false);
   const [pendingCallRoom, setPendingCallRoom] = useState<string | null>(null);
   const [activeCall, setActiveCall] = useState<DmVideoCallSession | null>(null);
@@ -463,13 +454,6 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "auto" }), 50);
     }
   }, [isLoading]);
-
-  // Auto-dismiss the Ru$h debit toast after 2.5 s
-  useEffect(() => {
-    if (!rushToast) return;
-    const tid = setTimeout(() => setRushToast(null), 2500);
-    return () => clearTimeout(tid);
-  }, [rushToast?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!inviteRoomFromQuery || activeCall?.roomName === inviteRoomFromQuery) return;
@@ -848,15 +832,7 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
           body: JSON.stringify(body),
         });
         if (!res.ok) {
-          const err = await res.json().catch(() => ({})) as { error?: string; code?: string; message?: string; remaining?: number; limit?: number; rushCost?: number; rushBalance?: number };
-          if (err.error === "CREATOR_DM_RESTRICTED" || err.code === "CREATOR_DM_RESTRICTED") {
-            setDmRestricted(true);
-            return;
-          }
-          if (err.code === "DM_INSUFFICIENT_RUSH") {
-            setDmPaywall({ rushCost: err.rushCost, rushBalance: err.rushBalance, message: err.error });
-            return;
-          }
+          const err = await res.json().catch(() => ({})) as { error?: string; code?: string; message?: string };
           throw new Error(err.message || err.error || "Failed to send");
         }
         const data = await res.json();
@@ -871,11 +847,6 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
           }
           setMessageInput("");
           setReplyTo(null);
-          // Show Ru$h debit toast and refresh balance after a successful Santino DM
-          if (partnerIsSantino) {
-            setRushToast({ id: Date.now() });
-            void refreshRushBalance();
-          }
         }
       }
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
@@ -1725,76 +1696,6 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
         </div>
       )}
 
-      {/* DM restricted — upgrade CTA */}
-      {dmRestricted && (
-        <div className="px-4 py-3 flex-shrink-0 border-b border-white/8"
-          style={{ background: "linear-gradient(135deg,rgba(123,97,255,.12),rgba(212,0,122,.08))" }}>
-          <div className="flex items-start gap-3">
-            <span className="text-[20px] flex-shrink-0">🔒</span>
-            <div className="flex-1 min-w-0">
-              <p className="text-[13px] font-semibold text-pnp-textPrimary">PRIME or subscriber required</p>
-              <p className="text-[11px] text-pnp-textSecondary mt-0.5">
-                Upgrade to PRIME or subscribe to this creator to send messages.
-                {partnerName ? ` Once ${partnerName} messages you first, you can reply freely.` : " Once the creator messages you first, you can reply freely."}
-              </p>
-              <div className="flex gap-2 mt-2">
-                <button
-                  onClick={() => navigate("/subscribe")}
-                  className="px-3 py-1.5 rounded-full text-[11px] font-bold text-white"
-                  style={{ background: "linear-gradient(135deg,#7B61FF,#D4007A)" }}
-                >
-                  Get PRIME
-                </button>
-                <button onClick={() => setDmRestricted(false)} className="text-[11px] text-pnp-textSecondary hover:text-pnp-textPrimary">
-                  Dismiss
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* DM Ru$h paywall — insufficient balance to message Santino */}
-      {dmPaywall && (
-        <div className="px-4 py-3 flex-shrink-0 border-b border-white/8"
-          style={{ background: "linear-gradient(135deg,rgba(212,0,122,.18),rgba(230,145,56,.12))" }}>
-          <div className="flex items-start gap-3">
-            <span className="text-[20px] flex-shrink-0">⚡</span>
-            <div className="flex-1 min-w-0">
-              <p className="text-[13px] font-semibold text-pnp-textPrimary">Not enough Ru$h</p>
-              <p className="text-[11px] text-pnp-textSecondary mt-0.5">
-                {dmPaywall.message || (dmPaywall.rushCost
-                  ? `Reaching Santino costs ${dmPaywall.rushCost} Ru$h per message.`
-                  : "Top up your Ru$h balance to send this message.")}
-                {typeof dmPaywall.rushBalance === "number" && (
-                  <span className="block mt-0.5">You have {dmPaywall.rushBalance} Ru$h.</span>
-                )}
-              </p>
-              <div className="flex flex-wrap gap-2 mt-2">
-                <button
-                  onClick={() => {
-                    openBuyRush({
-                      onContinue: () => {
-                        setDmPaywall(null);
-                        void refreshRushBalance();
-                        handleSendMessage();
-                      },
-                    });
-                  }}
-                  className="px-3 py-1.5 rounded-full text-[11px] font-bold text-white"
-                  style={{ background: "linear-gradient(135deg,#D4007A,#E69138)" }}
-                >
-                  Top up Ru$h
-                </button>
-                <button onClick={() => setDmPaywall(null)} className="text-[11px] text-pnp-textSecondary hover:text-pnp-textPrimary">
-                  Dismiss
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Error banner — dismissible */}
       {chatError && (
         <div className="px-4 py-2 bg-red-500/10 border-b border-red-500/20 flex-shrink-0 flex items-center justify-between gap-2">
@@ -1822,27 +1723,7 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
               <p className="text-sm font-semibold text-pnp-textPrimary mb-0.5">
                 {partnerIsSantino ? "Say hi to Santino! 👋" : `Say hi to ${partnerName || "them"}!`}
               </p>
-              {partnerIsSantino ? (
-                <div className="space-y-1.5">
-                  <p className="text-xs text-pnp-textSecondary">Each message costs 💎 60 Ru$h.</p>
-                  {regularBalance >= 60 ? (
-                    <p className="text-xs text-green-400/80">You have {regularBalance} Ru$h — you&apos;re good to go.</p>
-                  ) : (
-                    <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                      <p className="text-xs text-pnp-textSecondary">You have {regularBalance} Ru$h.</p>
-                      <button
-                        type="button"
-                        onClick={() => openBuyRush()}
-                        className="text-xs font-semibold text-pnp-accent hover:underline"
-                      >
-                        Top up Ru$h →
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="text-xs text-pnp-textSecondary">Send a message to start the conversation.</p>
-              )}
+              <p className="text-xs text-pnp-textSecondary">Send a message to start the conversation.</p>
             </div>
           </div>
         ) : (
@@ -2390,15 +2271,6 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
           </div>
         </div>
 
-        {/* Cost hint for Santino DMs */}
-        {partnerIsSantino && (
-          <div className="flex items-center justify-end px-3 pb-0.5">
-            <span className="text-xs text-white/50 flex items-center gap-1">
-              💎 60 Ru$h per message
-            </span>
-          </div>
-        )}
-
         {/* Main input row */}
         <div className="flex items-end gap-2 px-3 py-2">
           <button type="button" onClick={() => imageInputRef.current?.click()} className="p-2.5 rounded-full text-pnp-textSecondary hover:text-white hover:bg-white/10 active:scale-90 transition-all flex-shrink-0" aria-label="Send picture" title="Send picture">
@@ -2458,20 +2330,6 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
           )}
         </div>
       </div>
-      )}
-
-      {/* Ru$h debit toast — shown briefly after a successful Santino DM send */}
-      {rushToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[60] pointer-events-none"
-        >
-          <div className="px-4 py-2 rounded-full text-xs font-semibold text-white/90 shadow-lg"
-            style={{ background: "linear-gradient(135deg,rgba(212,0,122,0.85),rgba(230,145,56,0.85))", backdropFilter: "blur(8px)" }}>
-            💎 −60 Ru$h
-          </div>
-        </div>
       )}
 
       {/* Context menu */}
