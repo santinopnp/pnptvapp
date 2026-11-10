@@ -31,28 +31,23 @@ docker run --rm \
   node /app/backend/scripts/broadcast-dm-lifetime100-promo-recurring.js
 log "DM broadcast done."
 
-# ── Push notification (noon UTC only) ────────────────────────────────────────
-HOUR=$(date -u +%H)
-if [ "$HOUR" = "12" ]; then
-  log "Starting push broadcast (noon UTC run)..."
-  docker run --rm \
-    --network pnptvapp_pnptvapp_net \
-    -e NODE_ENV=production \
-    -e "POSTGRES_HOST=${POSTGRES_HOST}" \
-    -e "POSTGRES_PORT=${POSTGRES_PORT:-5432}" \
-    -e "POSTGRES_DATABASE=${POSTGRES_DATABASE}" \
-    -e "POSTGRES_USER=${POSTGRES_USER}" \
-    -e "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}" \
-    -e "POSTGRES_SSL=${POSTGRES_SSL:-false}" \
-    -e "VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY}" \
-    -e "VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY}" \
-    -e "VAPID_SUBJECT=${VAPID_SUBJECT}" \
-    -v /opt/pnptvapp:/app \
-    pnptv-bot:latest \
-    node /app/apps/backend/scripts/broadcast-push-lifetime100-promo-recurring.js
-  log "Push broadcast done."
-else
-  log "Skipping push (not noon UTC, hour=${HOUR})."
-fi
+# ── Push notification (every run) ────────────────────────────────────────────
+log "Starting push broadcast..."
+docker run --rm \
+  --network pnptvapp_pnptvapp_net \
+  -e NODE_ENV=production \
+  -e "POSTGRES_HOST=${POSTGRES_HOST}" \
+  -e "POSTGRES_PORT=${POSTGRES_PORT:-5432}" \
+  -e "POSTGRES_DATABASE=${POSTGRES_DATABASE}" \
+  -e "POSTGRES_USER=${POSTGRES_USER}" \
+  -e "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}" \
+  -e "POSTGRES_SSL=${POSTGRES_SSL:-false}" \
+  -e "VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY}" \
+  -e "VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY}" \
+  -e "VAPID_SUBJECT=${VAPID_SUBJECT}" \
+  -v /opt/pnptvapp:/app \
+  pnptv-bot:latest \
+  node /app/apps/backend/scripts/broadcast-push-lifetime100-promo-recurring.js
+log "Push broadcast done."
 
 log "All done."

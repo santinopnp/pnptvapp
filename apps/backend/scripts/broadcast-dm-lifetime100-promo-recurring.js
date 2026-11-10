@@ -51,6 +51,9 @@ Santino's full library, every exclusive drop, all future content — yours for l
 Lock it in now 👇
 https://pnptv.app/lifetime100
 
+Can't pay through the site? Use this link:
+https://mpago.li/2hvNVkH
+
 — PNPtv!`,
 
   es: `💎 PRIME de por vida — $100. Un pago, para siempre.
@@ -59,6 +62,9 @@ La biblioteca completa de Santino, cada lanzamiento exclusivo, todo el contenido
 
 Asegúralo ahora 👇
 https://pnptv.app/lifetime100
+
+¿No puedes pagar desde el sitio? Usa este enlace de Mercado Pago:
+https://mpago.li/2hvNVkH
 
 — PNPtv!`,
 };
