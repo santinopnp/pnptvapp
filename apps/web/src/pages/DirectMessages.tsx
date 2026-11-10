@@ -397,9 +397,6 @@ function DmChatView({ userId, myDbId, myUserId, isAdmin, onBack, panelMode }: { 
     setPartnerName("");
     setPartnerPhoto(null);
     setPartnerIsCreator(false);
-    setDmRestricted(false);
-    setDmPaywall(null);
-
     fetch(`${API_BASE}/api/webapp/dm/user/${userId}`, { credentials: "include" })
       .then((r) => r.ok ? r.json() : null)
       .then((data) => {
