@@ -10546,6 +10546,26 @@ export async function getMuxUploadUrl(channelId: number): Promise<{
   return request(`/api/webapp/channels/${channelId}/videos/mux-upload-url`, { method: "POST" });
 }
 
+export async function initChannelVideoUpload(channelId: number, params: {
+  fileName: string; fileSize: number; totalChunks: number;
+}): Promise<{ success: boolean; uploadId: string; chunkSize: number }> {
+  return request(`/api/webapp/channels/${channelId}/videos/init`, {
+    method: "POST",
+    body: JSON.stringify(params),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+export async function completeChannelVideoUpload(channelId: number, params: {
+  uploadId: string; title?: string;
+}): Promise<{ success: boolean; video: ChannelVideo }> {
+  return request(`/api/webapp/channels/${channelId}/videos/complete`, {
+    method: "POST",
+    body: JSON.stringify(params),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
 // Social feed Mux upload — creator-only, direct browser→Mux.
 export async function getSocialMuxUploadUrl(): Promise<{
   success: boolean; uploadId: string; uploadUrl: string;

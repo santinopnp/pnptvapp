@@ -1,26 +1,18 @@
 /**
- * UploadVideoModal — Studio Express (3-step Mux upload wizard)
+ * UploadVideoModal — Studio Express (3-step local chunked upload wizard)
  *
  *   Step 1 "Sube tu video"   — drag-drop + one-liner description
- *                              Upload goes direct browser→Mux via chunked PUT
- *                              (50 MB chunks, Content-Range, 5 auto-retries)
+ *                              Upload goes browser→server in 100 MB chunks
+ *                              via POST multipart (/init → /chunk × N → /complete)
  *   Step 2 "Pulido por IA"   — review/edit title, description, tags
- *                              Thumbnail picker from Mux-generated frames
  *   Step 3 "Publicar"        — toggle feed announce → publish → done
- *
- * Resumable: offset stored in localStorage. Re-selecting the same file after a
- * failure resumes from the last successful chunk boundary.
- *
- * Note: switched from tus-js-client (PATCH) to chunked PUT because Mux migrated
- * their direct-upload infrastructure to OCI, which only supports PUT/DELETE.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  getMuxUploadUrl,
+  initChannelVideoUpload,
+  completeChannelVideoUpload,
   aiAllChannelVideo,
-  getMuxThumbnails,
-  getChannelVideoMuxStatus,
   updateChannelVideo,
   publishChannelVideo,
   getChannelTagTaxonomy,
@@ -41,41 +33,16 @@ interface Props {
   onPublished?: (video: ChannelVideo) => void;
 }
 
-const RESUME_KEY = "mux_upload_resume";
-const MAX_FILE_BYTES = 50 * 1024 * 1024 * 1024;
-const TUS_CHUNK_SIZE = 50 * 1024 * 1024; // 50 MB per chunk
+// Must match backend CHUNK_SIZE constant (routes.js)
+const SERVER_CHUNK_SIZE = 100 * 1024 * 1024; // 100 MB
+const MAX_FILE_BYTES = 20 * 1024 * 1024 * 1024; // 20 GB (server limit)
+const RETRY_DELAYS = [0, 3_000, 5_000, 10_000, 20_000];
 
 function fmtBytes(b: number) {
   if (b < 1024) return `${b} B`;
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
   if (b < 1024 * 1024 * 1024) return `${(b / 1024 / 1024).toFixed(1)} MB`;
   return `${(b / 1024 / 1024 / 1024).toFixed(2)} GB`;
-}
-
-interface ResumeState {
-  uploadId: string;
-  videoId: number;
-  channelId: number;
-  fileName: string;
-  fileSize: number;
-  uploadUrl: string;
-  bytesUploaded: number;
-}
-
-function saveResume(state: ResumeState) {
-  try { localStorage.setItem(RESUME_KEY, JSON.stringify(state)); } catch { /* ignore */ }
-}
-function clearResume() {
-  try { localStorage.removeItem(RESUME_KEY); } catch { /* ignore */ }
-}
-function loadResume(channelId: number): ResumeState | null {
-  try {
-    const raw = localStorage.getItem(RESUME_KEY);
-    if (!raw) return null;
-    const parsed: ResumeState = JSON.parse(raw);
-    if (parsed.channelId === channelId && parsed.bytesUploaded > 0) return parsed;
-  } catch { /* ignore */ }
-  return null;
 }
 
 export default function UploadVideoModal({
@@ -97,20 +64,15 @@ export default function UploadVideoModal({
   // Upload state
   const [uploadPct, setUploadPct] = useState(0);
   const [uploadedBytes, setUploadedBytes] = useState(0);
-  const [uploadSpeed, setUploadSpeed] = useState(0); // bytes/sec
-  const [uploadEta, setUploadEta] = useState<number | null>(null); // seconds
+  const [uploadSpeed, setUploadSpeed] = useState(0);
+  const [uploadEta, setUploadEta] = useState<number | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
   const abortedRef = useRef(false);
   const videoIdRef = useRef<number | null>(null);
-  const uploadStartRef = useRef<number>(0);
   const lastProgressRef = useRef<{ time: number; bytes: number }>({ time: 0, bytes: 0 });
   const uploadSectionRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // iOS ghost-click shield: after the native file picker closes, iOS fires a
-  // synthetic click at the picker's dismiss-button position which lands on the
-  // modal backdrop and triggers onClose.  Set this ref true when any file
-  // input is tapped; clear it once the change event fires (or after 5 s).
   const pickerOpenRef = useRef(false);
   const pickerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -120,21 +82,10 @@ export default function UploadVideoModal({
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState<string[]>([]);
   const [taxonomy, setTaxonomy] = useState<string[]>([]);
-  const [thumbnails, setThumbnails] = useState<Array<{ label: string; url: string }>>([]);
-  const [selectedThumb, setSelectedThumb] = useState<string | null>(null);
-  const [thumbsLoading, setThumbsLoading] = useState(false);
 
   // Publish
   const [announce, setAnnounce] = useState(true);
   const [publishing, setPublishing] = useState(false);
-  const [muxReady, setMuxReady] = useState<boolean | null>(null);
-
-  // Resume
-  const [resume, setResume] = useState<ResumeState | null>(null);
-  useEffect(() => {
-    const r = loadResume(channelId);
-    setResume(r);
-  }, [channelId]);
 
   // Storage quota
   const [quota, setQuota] = useState<{ usedBytes: number; capBytes: number; remainingBytes: number; videoCount: number } | null>(null);
@@ -151,35 +102,12 @@ export default function UploadVideoModal({
     getChannelTagTaxonomy(channelId).then((r) => setTaxonomy(r.tags || [])).catch(() => {});
   }, [channelId]);
 
-  // Abort upload on unmount
+  // Abort on unmount
   useEffect(() => () => { abortedRef.current = true; xhrRef.current?.abort(); }, []);
-
-  // Poll mux-status while on the publish step until Mux finishes processing
-  useEffect(() => {
-    if (step !== "publish") return;
-    const vid = videoIdRef.current;
-    if (!vid) { setMuxReady(true); return; }
-    let timer: ReturnType<typeof setTimeout>;
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const r = await getChannelVideoMuxStatus(channelId, vid);
-        if (cancelled) return;
-        if (r.ready) { setMuxReady(true); return; }
-        setMuxReady(false);
-        timer = setTimeout(poll, 5_000);
-      } catch {
-        if (!cancelled) timer = setTimeout(poll, 8_000);
-      }
-    };
-    setMuxReady(null);
-    poll();
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [step, channelId]);
 
   const validateFile = (f: File): string | null => {
     if (f.type && !f.type.startsWith("video/")) return "Solo se permiten archivos de video.";
-    if (f.size > MAX_FILE_BYTES) return "El archivo es demasiado grande (máx 50 GB).";
+    if (f.size > MAX_FILE_BYTES) return "El archivo es demasiado grande (máx 20 GB).";
     return null;
   };
 
@@ -191,212 +119,106 @@ export default function UploadVideoModal({
     setTimeout(() => uploadSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 80);
   };
 
-  // Arm the ghost-click shield when a file input is tapped.
   const armPickerShield = () => {
     pickerOpenRef.current = true;
     if (pickerTimerRef.current) clearTimeout(pickerTimerRef.current);
-    // Safety valve: clear automatically after 5 s if no change event fires.
     pickerTimerRef.current = setTimeout(() => { pickerOpenRef.current = false; }, 5000);
   };
 
-  // Drag-drop zone tap: programmatic click on the same hidden input.
-  // pointer-events:none intentionally omitted — iOS silently blocks .click()
-  // on file inputs that carry that property.
-  const openFilePicker = () => {
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-      fileInputRef.current.click();
-    }
-  };
-
-  // Handles file selection from both the label button and drag-drop click.
   const onFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = '';
-    // Disarm ghost-click shield — shorten the window to 600 ms now that the
-    // picker has returned.  The ghost click arrives within ~300 ms on iOS.
     if (pickerTimerRef.current) clearTimeout(pickerTimerRef.current);
     pickerTimerRef.current = setTimeout(() => { pickerOpenRef.current = false; }, 600);
     if (f) handleFileSelect(f);
     else setError('No se recibió el archivo. Intenta de nuevo o abre desde otra carpeta.');
   };
 
-  const fetchThumbnails = async (videoId: number) => {
-    setThumbsLoading(true);
-    try {
-      const r = await getMuxThumbnails(channelId, videoId);
-      if (r.thumbnails && r.thumbnails.length > 0) {
-        setThumbnails(r.thumbnails);
-        setSelectedThumb(r.thumbnails[0].url);
-      }
-    } catch { /* thumbnails optional */ }
-    setThumbsLoading(false);
-  };
-
   /**
-   * Chunked PUT upload — sends file in 50 MB chunks directly to the Mux OCI
-   * upload endpoint using Content-Range headers. Mux migrated from TUS (PATCH)
-   * to PUT-based uploads; the OCI endpoint returns 405 for HEAD and blocks PATCH
-   * via CORS, so tus-js-client cannot be used.
-   *
-   * Resume: the stored byte offset from localStorage lets us skip already-sent
-   * chunks on retry without restarting from byte 0.
+   * Sends a single chunk via XHR multipart POST, with retry logic.
+   * Returns when the chunk is confirmed received by the server.
    */
-  const doPutUpload = useCallback((
+  const sendChunk = useCallback((
     fileToUpload: File,
-    uploadUrl: string,
-    videoId: number,
     uploadId: string,
-    startOffset = 0,
-  ) => {
-    uploadStartRef.current = Date.now();
-    lastProgressRef.current = { time: Date.now(), bytes: startOffset };
-    abortedRef.current = false;
-
+    chunkIndex: number,
+    totalChunks: number,
+    chunkSize: number,
+    baseBytes: number,
+  ): Promise<void> => {
     const total = fileToUpload.size;
-    let offset = startOffset;
-    let chunkAttempt = 0;
-    const RETRY_DELAYS = [0, 3_000, 5_000, 10_000, 20_000];
+    const start = chunkIndex * chunkSize;
+    const end = Math.min(start + chunkSize, total);
+    const blob = fileToUpload.slice(start, end);
 
-    const sendChunk = () => {
-      if (abortedRef.current) return;
+    const attempt = (retryAttempt: number): Promise<void> =>
+      new Promise<void>((resolve, reject) => {
+        if (abortedRef.current) { resolve(); return; }
 
-      const chunkEnd = Math.min(offset + TUS_CHUNK_SIZE, total);
-      const chunk = fileToUpload.slice(offset, chunkEnd);
-      const isLastChunk = chunkEnd >= total;
+        const fd = new FormData();
+        fd.append("uploadId", uploadId);
+        fd.append("chunkIndex", String(chunkIndex));
+        fd.append("totalChunks", String(totalChunks));
+        fd.append("chunk", blob, fileToUpload.name);
 
-      const xhr = new XMLHttpRequest();
-      xhrRef.current = xhr;
-      xhr.open("PUT", uploadUrl);
-      xhr.setRequestHeader("Content-Type", fileToUpload.type || "application/octet-stream");
-      // Always send Content-Range so the server knows where this chunk belongs.
-      xhr.setRequestHeader("Content-Range", `bytes ${offset}-${chunkEnd - 1}/${total}`);
+        const xhr = new XMLHttpRequest();
+        xhrRef.current = xhr;
 
-      xhr.upload.onprogress = (e) => {
-        if (abortedRef.current) return;
-        const uploaded = offset + e.loaded;
-        const pct = Math.round((uploaded / total) * 100);
-        setUploadPct(pct);
-        setUploadedBytes(uploaded);
+        xhr.upload.onprogress = (e) => {
+          if (abortedRef.current) return;
+          const uploaded = baseBytes + e.loaded;
+          const pct = Math.round((uploaded / total) * 100);
+          setUploadPct(pct);
+          setUploadedBytes(uploaded);
 
-        const now = Date.now();
-        const elapsed = (now - lastProgressRef.current.time) / 1000;
-        if (elapsed > 0.5) {
-          const speed = (uploaded - lastProgressRef.current.bytes) / elapsed;
-          setUploadSpeed(Math.max(0, speed));
-          setUploadEta(speed > 0 ? Math.ceil((total - uploaded) / speed) : null);
-          lastProgressRef.current = { time: now, bytes: uploaded };
-        }
-
-        saveResume({ uploadId, videoId, channelId, fileName: fileToUpload.name, fileSize: fileToUpload.size, uploadUrl, bytesUploaded: uploaded });
-      };
-
-      xhr.onload = () => {
-        if (abortedRef.current) return;
-
-        if (xhr.status >= 200 && xhr.status < 300) {
-          if (isLastChunk) {
-            // Entire file uploaded — move on
-            clearResume();
-            setUploadPct(100);
-            setUploadSpeed(0);
-            setUploadEta(null);
-            setRetryCount(0);
-            setStep("metadata");
-            setTimeout(() => fetchThumbnails(videoId), 8_000);
-          } else {
-            // Chunk accepted — advance offset and continue
-            offset = chunkEnd;
-            chunkAttempt = 0;
-            sendChunk();
+          const now = Date.now();
+          const elapsed = (now - lastProgressRef.current.time) / 1000;
+          if (elapsed > 0.5) {
+            const speed = (uploaded - lastProgressRef.current.bytes) / elapsed;
+            setUploadSpeed(Math.max(0, speed));
+            setUploadEta(speed > 0 ? Math.ceil((total - uploaded) / speed) : null);
+            lastProgressRef.current = { time: now, bytes: uploaded };
           }
-        } else if (xhr.status === 308) {
-          // GCS/OCI-style resume — use server-confirmed end byte
-          const rangeHeader = xhr.getResponseHeader("Range");
-          const match = rangeHeader?.match(/bytes=\d+-(\d+)/);
-          offset = match ? parseInt(match[1]) + 1 : chunkEnd;
-          chunkAttempt = 0;
-          sendChunk();
-        } else if (xhr.status === 429 || xhr.status >= 500) {
-          retryChunk();
-        } else {
-          setRetryCount(0);
-          setError(`La subida falló (HTTP ${xhr.status}). El archivo sigue seleccionado — intenta de nuevo.`);
-          setStep("pick");
-        }
-      };
+        };
 
-      const retryChunk = () => {
-        if (chunkAttempt < RETRY_DELAYS.length - 1) {
-          chunkAttempt++;
-          setRetryCount(chunkAttempt);
-          setTimeout(sendChunk, RETRY_DELAYS[chunkAttempt]);
-        } else {
-          setRetryCount(0);
-          setError("La subida falló tras varios intentos. Revisa tu conexión — el archivo sigue seleccionado.");
-          setStep("pick");
-        }
-      };
+        xhr.onload = () => {
+          if (abortedRef.current) { resolve(); return; }
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve();
+          } else if ((xhr.status === 429 || xhr.status >= 500) && retryAttempt < RETRY_DELAYS.length - 1) {
+            setRetryCount(retryAttempt + 1);
+            setTimeout(() => attempt(retryAttempt + 1).then(resolve).catch(reject), RETRY_DELAYS[retryAttempt + 1]);
+          } else {
+            reject(new Error(`HTTP ${xhr.status} en chunk ${chunkIndex}`));
+          }
+        };
 
-      xhr.onerror = () => { if (!abortedRef.current) retryChunk(); };
-      xhr.ontimeout = () => { if (!abortedRef.current) retryChunk(); };
-      xhr.timeout = 30 * 60 * 1000; // 30 min per chunk
+        xhr.onerror = () => {
+          if (abortedRef.current) { resolve(); return; }
+          if (retryAttempt < RETRY_DELAYS.length - 1) {
+            setRetryCount(retryAttempt + 1);
+            setTimeout(() => attempt(retryAttempt + 1).then(resolve).catch(reject), RETRY_DELAYS[retryAttempt + 1]);
+          } else {
+            reject(new Error(`Error de red en chunk ${chunkIndex}`));
+          }
+        };
 
-      xhr.send(chunk);
-    };
+        xhr.ontimeout = () => {
+          if (!abortedRef.current && retryAttempt < RETRY_DELAYS.length - 1) {
+            setRetryCount(retryAttempt + 1);
+            setTimeout(() => attempt(retryAttempt + 1).then(resolve).catch(reject), RETRY_DELAYS[retryAttempt + 1]);
+          } else {
+            reject(new Error(`Timeout en chunk ${chunkIndex}`));
+          }
+        };
 
-    // If entire file fits in one chunk, skip Content-Range so single-PUT servers
-    // (which may not implement 308) get a plain PUT body instead.
-    if (total <= TUS_CHUNK_SIZE) {
-      const xhr = new XMLHttpRequest();
-      xhrRef.current = xhr;
-      xhr.open("PUT", uploadUrl);
-      xhr.setRequestHeader("Content-Type", fileToUpload.type || "application/octet-stream");
+        xhr.timeout = 30 * 60 * 1000;
+        xhr.open("POST", `/api/webapp/channels/${channelId}/videos/chunk`);
+        xhr.withCredentials = true;
+        xhr.send(fd);
+      });
 
-      xhr.upload.onprogress = (e) => {
-        if (abortedRef.current) return;
-        const pct = Math.round((e.loaded / total) * 100);
-        setUploadPct(pct);
-        setUploadedBytes(e.loaded);
-
-        const now = Date.now();
-        const elapsed = (now - lastProgressRef.current.time) / 1000;
-        if (elapsed > 0.5) {
-          const speed = (e.loaded - lastProgressRef.current.bytes) / elapsed;
-          setUploadSpeed(Math.max(0, speed));
-          setUploadEta(speed > 0 ? Math.ceil((total - e.loaded) / speed) : null);
-          lastProgressRef.current = { time: now, bytes: e.loaded };
-        }
-      };
-
-      xhr.onload = () => {
-        if (abortedRef.current) return;
-        if (xhr.status >= 200 && xhr.status < 300) {
-          clearResume();
-          setUploadPct(100);
-          setUploadSpeed(0);
-          setUploadEta(null);
-          setRetryCount(0);
-          setStep("metadata");
-          setTimeout(() => fetchThumbnails(videoId), 8_000);
-        } else {
-          setRetryCount(0);
-          setError(`La subida falló (HTTP ${xhr.status}). El archivo sigue seleccionado — intenta de nuevo.`);
-          setStep("pick");
-        }
-      };
-
-      xhr.onerror = () => {
-        if (!abortedRef.current) {
-          setError("La subida falló. Revisa tu conexión — el archivo sigue seleccionado.");
-          setStep("pick");
-        }
-      };
-
-      xhr.send(fileToUpload);
-    } else {
-      sendChunk();
-    }
+    return attempt(0).then(() => { setRetryCount(0); });
   }, [channelId]);
 
   const startUpload = useCallback(async (fileToUpload: File, description1Line: string) => {
@@ -407,45 +229,67 @@ export default function UploadVideoModal({
     setUploadSpeed(0);
     setUploadEta(null);
     setRetryCount(0);
+    abortedRef.current = false;
 
-    // If the same file was partially uploaded before, reuse the Mux URL so TUS
-    // can resume from the stored byte offset instead of starting from scratch.
-    const sameFile = resume &&
-      resume.channelId === channelId &&
-      resume.fileName === fileToUpload.name &&
-      resume.fileSize === fileToUpload.size;
+    lastProgressRef.current = { time: Date.now(), bytes: 0 };
 
-    let videoId: number;
-    let uploadUrl: string;
+    const totalChunks = Math.ceil(fileToUpload.size / SERVER_CHUNK_SIZE);
+
+    // 1. Init upload session
     let uploadId: string;
+    let chunkSize: number;
+    try {
+      const res = await initChannelVideoUpload(channelId, {
+        fileName: fileToUpload.name,
+        fileSize: fileToUpload.size,
+        totalChunks,
+      });
+      uploadId = res.uploadId;
+      chunkSize = res.chunkSize;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(`No se pudo iniciar la subida: ${msg}`);
+      setStep("pick");
+      return;
+    }
 
-    let resumeOffset = 0;
-    if (sameFile && resume) {
-      videoId = resume.videoId;
-      uploadUrl = resume.uploadUrl;
-      uploadId = resume.uploadId;
-      // Round down to nearest chunk boundary so we don't send a partial chunk
-      resumeOffset = Math.floor(resume.bytesUploaded / TUS_CHUNK_SIZE) * TUS_CHUNK_SIZE;
-      videoIdRef.current = videoId;
-      setUploadedBytes(resumeOffset);
-      setUploadPct(Math.round((resumeOffset / fileToUpload.size) * 100));
-    } else {
+    // 2. Send chunks sequentially
+    const actualTotalChunks = Math.ceil(fileToUpload.size / chunkSize);
+    for (let i = 0; i < actualTotalChunks; i++) {
+      if (abortedRef.current) return;
       try {
-        const res = await getMuxUploadUrl(channelId);
-        videoId = res.videoId;
-        uploadUrl = res.uploadUrl;
-        uploadId = res.uploadId;
-        videoIdRef.current = videoId;
-        saveResume({ uploadId, videoId, channelId, fileName: fileToUpload.name, fileSize: fileToUpload.size, uploadUrl, bytesUploaded: 0 });
+        await sendChunk(fileToUpload, uploadId, i, actualTotalChunks, chunkSize, i * chunkSize);
       } catch (err) {
+        if (abortedRef.current) return;
         const msg = err instanceof Error ? err.message : String(err);
-        setError(`No se pudo iniciar la subida: ${msg}`);
+        setError(`La subida falló: ${msg}. Intenta de nuevo.`);
         setStep("pick");
         return;
       }
     }
 
-    // Fire AI in parallel (non-blocking)
+    if (abortedRef.current) return;
+
+    setUploadPct(100);
+    setUploadedBytes(fileToUpload.size);
+    setUploadSpeed(0);
+    setUploadEta(null);
+
+    // 3. Complete — assemble + create DB record
+    let videoId: number;
+    try {
+      const completeRes = await completeChannelVideoUpload(channelId, { uploadId });
+      videoId = completeRes.video.id;
+      videoIdRef.current = videoId;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(`Error al finalizar la subida: ${msg}`);
+      setStep("pick");
+      return;
+    }
+
+    // 4. Transition to metadata; fire AI in background
+    setStep("metadata");
     if (description1Line.trim()) {
       setAiLoading(true);
       aiAllChannelVideo(channelId, videoId, description1Line.trim())
@@ -457,9 +301,7 @@ export default function UploadVideoModal({
         .catch(() => {})
         .finally(() => setAiLoading(false));
     }
-
-    doPutUpload(fileToUpload, uploadUrl, videoId, uploadId, resumeOffset);
-  }, [channelId, resume, doPutUpload]);
+  }, [channelId, sendChunk]);
 
   const handlePublish = async () => {
     if (!videoIdRef.current) return;
@@ -490,13 +332,9 @@ export default function UploadVideoModal({
     setTitle("");
     setDescription("");
     setTags([]);
-    setThumbnails([]);
-    setSelectedThumb(null);
     videoIdRef.current = null;
-    clearResume();
   };
 
-  // ── Drag & drop ──────────────────────────────────────────────────────────────
   const onDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setDrag(false);
@@ -511,14 +349,6 @@ export default function UploadVideoModal({
     paid: { label: "PAGO", color: "#FBBF24" },
     bts: { label: "CRYSTAL", color: "#A78BFA" },
   }[accessType]!;
-
-  // Detect if the currently selected file matches the stored resume
-  const isSameFileAsResume = !!(
-    resume && file &&
-    resume.channelId === channelId &&
-    resume.fileName === file.name &&
-    resume.fileSize === file.size
-  );
 
   // ── Step renders ─────────────────────────────────────────────────────────────
 
@@ -553,51 +383,7 @@ export default function UploadVideoModal({
         );
       })()}
 
-      {/* Resume banner */}
-      {resume && (
-        <div
-          className="rounded-xl px-4 py-3 space-y-1.5"
-          style={{ background: "rgba(212,0,122,.1)", border: "1px solid rgba(212,0,122,.35)" }}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex-1 min-w-0">
-              <p className="font-semibold text-white text-sm">Subida sin terminar</p>
-              <p className="text-xs text-white/60 mt-0.5 truncate">
-                {resume.fileName} · {fmtBytes(resume.bytesUploaded)} de {fmtBytes(resume.fileSize)}
-              </p>
-              {isSameFileAsResume ? (
-                <p className="text-xs mt-1 font-medium" style={{ color: "#34D399" }}>
-                  ✓ Mismo archivo — continuará desde donde quedó
-                </p>
-              ) : (
-                <p className="text-xs mt-1 text-white/40">
-                  Selecciona el mismo archivo para retomar automáticamente
-                </p>
-              )}
-            </div>
-            <button
-              className="text-xs font-bold px-3 py-1.5 rounded-lg flex-none"
-              style={{ background: "rgba(255,255,255,0.08)", color: "#A1A1A3", border: "1px solid rgba(255,255,255,0.12)" }}
-              onClick={() => { clearResume(); setResume(null); }}
-            >
-              Limpiar
-            </button>
-          </div>
-          {/* Mini progress bar */}
-          <div className="w-full rounded-full overflow-hidden" style={{ height: 3, background: "rgba(255,255,255,0.08)" }}>
-            <div
-              style={{
-                width: `${Math.round((resume.bytesUploaded / resume.fileSize) * 100)}%`,
-                height: "100%",
-                background: "#D4007A",
-              }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Drop zone — transparent input overlay handles taps directly on iOS.
-          Drag events still work on the outer div. */}
+      {/* Drop zone */}
       <div
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
         onDragLeave={() => setDrag(false)}
@@ -634,17 +420,12 @@ export default function UploadVideoModal({
           ) : (
             <div className="text-center">
               <p className="text-sm font-semibold text-white">Arrastra tu video aquí</p>
-              <p className="text-xs text-white/40 mt-0.5">o toca para elegir · MP4, MOV, WebM · máx 50 GB</p>
+              <p className="text-xs text-white/40 mt-0.5">o toca para elegir · MP4, MOV, WebM · máx 20 GB</p>
             </div>
           )}
         </div>
       </div>
 
-      {/* Overlay pattern: transparent input sits ON TOP of the visual button.
-          iOS Safari only fires change reliably when the user taps the input
-          element directly — programmatic .click() and display:none+label both
-          suppress the event on iOS. overflow:hidden clips the input to the
-          button bounds so it can't be accidentally tapped elsewhere. */}
       <div
         className="relative w-full rounded-xl overflow-hidden"
         style={{ background: "linear-gradient(90deg,#D4007A,#7B61FF)" }}
@@ -696,15 +477,11 @@ export default function UploadVideoModal({
           className="w-full py-3.5 rounded-xl text-sm font-bold transition-opacity disabled:opacity-30 mt-3"
           style={{ background: "linear-gradient(90deg,#D4007A,#7B61FF)", color: "#fff" }}
         >
-        {overQuota
-          ? "Sin espacio · No storage"
-          : isSameFileAsResume
-          ? "Retomar subida →"
-          : "Subir a Mux →"}
-      </button>
-      <p className="text-center text-xs text-white/30 mt-2">
-        Sube directo a Mux en chunks de 50 MB — reanudable si se corta
-      </p>
+          {overQuota ? "Sin espacio · No storage" : "Subir video →"}
+        </button>
+        <p className="text-center text-xs text-white/30 mt-2">
+          Chunks de 100 MB directo al servidor — se reinicia automáticamente si se corta
+        </p>
       </div>
     </div>
   );
@@ -742,7 +519,7 @@ export default function UploadVideoModal({
           <span>
             {retryCount > 0
               ? `Reintentando chunk… (${retryCount}/5)`
-              : "Subiendo a Mux…"}
+              : uploadPct === 100 ? "Procesando…" : "Subiendo…"}
           </span>
           <span style={{ color: retryCount > 0 ? "#FFB454" : undefined }}>{uploadPct}%</span>
         </div>
@@ -765,7 +542,7 @@ export default function UploadVideoModal({
           </span>
         </div>
         <p className="text-[10px] text-white/25 mt-1">
-          Chunks de 50 MB · se reanuda automáticamente si se corta
+          Chunks de 100 MB · 5 reintentos automáticos por chunk
         </p>
       </div>
 
@@ -777,7 +554,7 @@ export default function UploadVideoModal({
       )}
 
       <button
-        onClick={() => { abortedRef.current = true; xhrRef.current?.abort(); clearResume(); setRetryCount(0); setStep("pick"); }}
+        onClick={() => { abortedRef.current = true; xhrRef.current?.abort(); setRetryCount(0); setStep("pick"); }}
         className="text-xs text-white/30 underline decoration-dotted hover:text-white/60"
       >
         Cancelar subida
@@ -854,34 +631,10 @@ export default function UploadVideoModal({
         </>
       )}
 
-      {/* Thumbnail picker */}
+      {/* Thumbnail placeholder */}
       <div>
         <label className="block text-xs font-semibold text-white/60 mb-1.5">Portada</label>
-        {thumbsLoading ? (
-          <div className="flex gap-2">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="flex-1 rounded-xl animate-pulse" style={{ height: 72, background: "#161616" }} />
-            ))}
-          </div>
-        ) : thumbnails.length > 0 ? (
-          <div className="flex gap-2">
-            {thumbnails.map((t) => (
-              <button
-                key={t.url}
-                onClick={() => setSelectedThumb(t.url)}
-                className="flex-1 rounded-xl overflow-hidden transition-all"
-                style={{
-                  border: `2px solid ${selectedThumb === t.url ? "#D4007A" : "transparent"}`,
-                  outline: selectedThumb === t.url ? "2px solid rgba(212,0,122,.3)" : "none",
-                }}
-              >
-                <img src={t.url} alt={t.label} className="w-full object-cover" style={{ height: 72 }} loading="lazy" />
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="text-xs text-white/30">La portada estará lista cuando Mux termine de procesar el video.</p>
-        )}
+        <p className="text-xs text-white/30">La portada se genera automáticamente del video.</p>
       </div>
 
       {error && <p className="text-xs font-medium" style={{ color: "#FF6B6B" }}>{error}</p>}
@@ -902,9 +655,6 @@ export default function UploadVideoModal({
 
       {/* Preview card */}
       <div className="rounded-2xl overflow-hidden" style={{ background: "#161616", border: "1px solid #2A2A2A" }}>
-        {selectedThumb && (
-          <img src={selectedThumb} alt="" className="w-full object-cover" style={{ height: 160 }} />
-        )}
         <div className="p-3 space-y-1">
           <div className="flex items-center gap-2">
             <span
@@ -960,11 +710,11 @@ export default function UploadVideoModal({
         </button>
         <button
           onClick={handlePublish}
-          disabled={publishing || !title.trim() || muxReady !== true}
+          disabled={publishing || !title.trim()}
           className="flex-[2] py-3 rounded-xl text-sm font-bold transition-opacity disabled:opacity-40"
           style={{ background: "linear-gradient(90deg,#D4007A,#7B61FF)", color: "#fff" }}
         >
-          {publishing ? "Publicando…" : muxReady === false ? "Procesando video…" : muxReady === null ? "Verificando…" : "Publicar"}
+          {publishing ? "Publicando…" : "Publicar"}
         </button>
       </div>
     </div>
@@ -980,7 +730,7 @@ export default function UploadVideoModal({
       <div>
         <p className="text-lg font-bold text-white">¡Video publicado!</p>
         <p className="text-sm text-white/50 mt-1">
-          Mux lo está transcodeando — estará en HD adaptivo en unos minutos.
+          El video está disponible en tu canal.
         </p>
       </div>
       <div className="flex gap-2 w-full">
