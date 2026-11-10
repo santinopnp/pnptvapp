@@ -850,22 +850,8 @@ export default function Subscribe() {
           const hasAddOns = plan.addOns && plan.addOns.length > 0;
           const planDays = plan.duration_days || plan.duration || 30;
 
-          // Compute per-month price for multi-month plans
-          const perMonthPrice = (planDays >= 60 && planDays < 36500)
-            ? formatPrice(plan.price / Math.max(1, Math.round(planDays / 30)), "USD")
-            : null;
-
-          // Savings tag: compare to monthly prime plan price if we can find it
-          const monthlyPrimePlan = primePlans.find((p) => {
-            const d = p.duration_days || p.duration || 0;
-            return d >= 25 && d <= 40;
-          });
-          const monthlyEquivalent = monthlyPrimePlan && planDays >= 60 && planDays < 36500
-            ? monthlyPrimePlan.price * Math.round(planDays / 30)
-            : null;
-          const savings = monthlyEquivalent && monthlyEquivalent > plan.price
-            ? formatPrice(monthlyEquivalent - plan.price, "USD")
-            : null;
+          const perMonthPrice = null;
+          const savings = null;
 
           return (
             <div

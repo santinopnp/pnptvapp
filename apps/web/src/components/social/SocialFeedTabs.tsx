@@ -219,19 +219,19 @@ export default function SocialFeedTabs({
   const [freeUserLimited, setFreeUserLimited] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [needsLocation, setNeedsLocation] = useState(false);
-  // Feed tabs. 3-tab set (2026-11-05): Santino / Followed / Most recent.
+  // Feed tabs. 3-tab set: HLT (most-hyped @SantinoFurioso + @PNPLATINOBOY) / Followed / Most recent.
   const FEED_STORAGE_KEY = "pnptv:feed:tab";
   const FEED_ORDER_STORAGE_KEY = "pnptv:feed:tabOrder";
-  type TabKey = "santino" | "following" | "latest";
-  const DEFAULT_TAB_ORDER: TabKey[] = ["santino", "following", "latest"];
+  type TabKey = "hlt" | "following" | "latest";
+  const DEFAULT_TAB_ORDER: TabKey[] = ["hlt", "following", "latest"];
   const isTabKey = (v: unknown): v is TabKey =>
-    v === "santino" || v === "following" || v === "latest";
+    v === "hlt" || v === "following" || v === "latest";
   const [feedMode, setFeedMode] = useState<TabKey>(() => {
     try {
       const saved = localStorage.getItem(FEED_STORAGE_KEY);
       if (isTabKey(saved)) return saved;
     } catch { /* ignore */ }
-    return "santino";
+    return "hlt";
   });
   const [tabOrder, setTabOrder] = useState<TabKey[]>(() => {
     try {
@@ -695,7 +695,7 @@ export default function SocialFeedTabs({
           >
             {tabOrder.map((key) => {
               const label =
-                key === "santino"    ? "Santino"        :
+                key === "hlt"        ? "🔥 HLT"         :
                 key === "following"  ? t.tabFollowing   :
                 key === "latest"     ? t.tabLatest      :
                                        key;

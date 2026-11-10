@@ -6,10 +6,8 @@ const logger = require('../utils/logger');
 const USDC_BASE   = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const USDC_DECIMALS = 6;
 const SLIPPAGE_TOLERANCE = 0.05; // 5% — on-ramp fees eat 2-4%
-const PENDING_TIMEOUT_MS = 30 * 60 * 1000; // 30 min → mark failed. Legit
-// on-ramps settle in 5–10 min; a longer wait only delays the retry email
-// without recovering more real payments.
-const MATCH_WINDOW_MS = 2 * 60 * 60 * 1000; // match inflows within 2h of record
+const PENDING_TIMEOUT_MS = 24 * 60 * 60 * 1000; // 24h — ACH/bank on-ramps can take hours
+const MATCH_WINDOW_MS    = 24 * 60 * 60 * 1000; // match inflows within 24h of record
 
 // Alerting state for the retry pass. We only want a loud log when the retry
 // query starts failing REPEATEDLY — typically a schema drift (bit us 2026-11-02
@@ -256,7 +254,7 @@ async function _markTimedOut(payment) {
         SET status = 'failed_unconfirmed',
             failure_reason = COALESCE(failure_reason, $2)
       WHERE id = $1 AND status = 'pending'`,
-    [payment.id, 'on-chain USDC never arrived within reconcile window (2h)']
+    [payment.id, 'on-chain USDC never arrived within reconcile window (24h)']
   );
   logger.warn('[privyCheckoutReconcile] pending → failed_unconfirmed (timeout)', {
     paymentId: payment.id, buyerEmail: payment.buyer_email, amountUsd: payment.amount_usd,
@@ -271,7 +269,7 @@ async function _markTimedOut(payment) {
           amount: payment.amount_usd,
           currency: 'USD',
           plan: payment.plan_id,
-          reason: 'on-chain USDC never arrived (2h timeout)',
+          reason: 'on-chain USDC never arrived (24h timeout)',
         });
       }
     } catch (err) {
@@ -455,7 +453,7 @@ async function reconcilePendingPayments() {
             amount_usd, recipient_address, buyer_email, created_at, metadata
        FROM checkout_payments
       WHERE status = 'pending'
-        AND created_at > NOW() - INTERVAL '4 hours'
+        AND created_at > NOW() - INTERVAL '30 hours'
       ORDER BY created_at ASC`
   );
 
@@ -576,8 +574,7 @@ async function reconcilePendingPayments() {
 
   // ── Timeout pass ───────────────────────────────────────────────────────────
   // Applies to ALL remaining unhandled pending payments (both Carlos-address and
-  // embedded-wallet). The 30-min window is intentionally short — legitimate
-  // on-ramps settle in 5–10 min.
+  // embedded-wallet). Extended to 24h to handle slow ACH/bank on-ramp settlements.
   let failed = 0;
   for (const payment of pending) {
     if (handled.has(payment.id)) continue;

@@ -31,12 +31,12 @@ import { CryptoInfoModal } from "@/components/payments/CryptoInfoModal";
 // hard-coded fallback: a stale address would send real money to a wallet the
 // reconciler does not watch, so Pay stays disabled until the config loads.
 
-// Only these three plans show on /subscribe. All others (lifetime, promo,
-// custom) remain purchasable via direct deep-link (?plan=<id>).
 const VISIBLE_PLAN_IDS = new Set([
   "member_monthly",
+  "prime-week-pass-7d",
   "monthly-pass",
   "prime-diamond-pass-365d",
+  "prime-lifetime-249",
 ]);
 const MEMBER_PLAN_IDS = new Set(["member_monthly"]);
 
@@ -399,8 +399,7 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
         const isRecommended = plan.id === recommendedId;
         const days = plan.duration_days || plan.duration || 30;
         const features = plan.features || [];
-        const isYearly = days >= 365 && days < 36500;
-        const monthlyEquiv = isYearly ? plan.price / 12 : null;
+        const monthlyEquiv = null;
 
         return (
           <div
@@ -471,15 +470,9 @@ function PlanStep({ initialPlanId, onSelect }: PlanStepProps) {
                   >
                     {fmt(plan.price)}
                   </div>
-                  {monthlyEquiv ? (
-                    <p className="text-[10px] mt-0.5 font-semibold" style={{ color: "#E69138" }}>
-                      ~{fmt(monthlyEquiv)}/mo
-                    </p>
-                  ) : (
-                    <p className="text-[10px] mt-0.5" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
-                      / month
-                    </p>
-                  )}
+                  <p className="text-[10px] mt-0.5" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
+                    {durationLabel(days)}
+                  </p>
                 </div>
               </div>
 

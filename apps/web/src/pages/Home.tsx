@@ -71,15 +71,13 @@ export default function Home() {
     try { sessionStorage.setItem("pnp_crypto_banner_dismissed", "1"); } catch {}
   };
 
-  // Yearly50 promo banner — PRIME 1 year for $50. Hidden for users who
-  // already hold PRIME. Dismissed via sessionStorage (fresh per tab).
-  const [showYearly50Banner, setShowYearly50Banner] = useState(() => {
+  const [showPrimeBanner, setShowPrimeBanner] = useState(() => {
     if (typeof sessionStorage === "undefined") return false;
-    return sessionStorage.getItem("pnp_yearly50_banner_dismissed") !== "1";
+    return sessionStorage.getItem("pnp_prime1499_banner_dismissed") !== "1";
   });
-  const dismissYearly50Banner = () => {
-    setShowYearly50Banner(false);
-    try { sessionStorage.setItem("pnp_yearly50_banner_dismissed", "1"); } catch { /* ignore */ }
+  const dismissPrimeBanner = () => {
+    setShowPrimeBanner(false);
+    try { sessionStorage.setItem("pnp_prime1499_banner_dismissed", "1"); } catch { /* ignore */ }
   };
 
   const username = user?.username || user?.displayName || "user";
@@ -241,35 +239,35 @@ export default function Home() {
       </Helmet>
       {showTutorial && viewMode === "feed" && <TutorialOverlay section="home" onDismiss={dismissTutorial} onDismissForever={dismissForever} />}
 
-      {/* Yearly50 PRIME promo — only for non-PRIME users, dismissible per session */}
-      {isAuthenticated && showYearly50Banner && !isPrime && viewMode === "home" && (
+      {/* PRIME upsell — shown to non-PRIME users across all views, dismissible per session */}
+      {isAuthenticated && showPrimeBanner && !isPrime && (
         <div
           className="mb-4 rounded-xl p-4 flex items-center gap-3"
           style={{
-            background: "linear-gradient(90deg, rgba(212,0,122,0.15), rgba(245,158,11,0.12))",
-            border: "1px solid rgba(245,158,11,0.45)",
+            background: "linear-gradient(90deg, rgba(212,0,122,0.18), rgba(230,145,56,0.12))",
+            border: "1px solid rgba(212,0,122,0.45)",
           }}
         >
-          <div style={{ fontSize: 24 }}>🔥</div>
+          <div style={{ fontSize: 22 }}>⭐</div>
           <div className="flex-1 min-w-0">
             <p className="m-0 text-sm font-bold text-white">
-              {es ? "PRIME ANUAL — $50" : "PRIME ANNUAL — $50"}
+              {es ? "PRIME desde $14.99" : "PRIME starting at $14.99"}
             </p>
-            <p className="m-0 text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.8)" }}>
-              {es ? "1 año completo. Acceso total. Asegúralo ya." : "1 full year. Full access. Lock it in."}
+            <p className="m-0 text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.75)" }}>
+              {es ? "Contenido exclusivo, llamadas privadas y más." : "Exclusive content, private calls & more."}
             </p>
           </div>
           <button
             type="button"
-            onClick={() => navigate("/yearly50")}
+            onClick={() => navigate("/subscribe")}
             className="px-3.5 py-2 rounded-lg text-xs font-bold text-white flex-shrink-0"
-            style={{ background: "linear-gradient(135deg, #D4007A, #F59E0B)" }}
+            style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}
           >
-            {es ? "Reclamar →" : "Claim →"}
+            {es ? "Ver planes →" : "Get PRIME →"}
           </button>
           <button
             type="button"
-            onClick={dismissYearly50Banner}
+            onClick={dismissPrimeBanner}
             aria-label={es ? "Cerrar" : "Dismiss"}
             className="text-white/50 hover:text-white/90 text-lg leading-none flex-shrink-0"
             style={{ padding: "4px 6px" }}

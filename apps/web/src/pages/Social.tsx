@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { Helmet } from "react-helmet-async";
 import { useAuth } from "@/hooks/useAuth";
+import { useTier } from "@/hooks/useTier";
 import { useTutorial } from "@/hooks/useTutorial";
 import { TutorialOverlay } from "@/components/tutorial/TutorialOverlay";
 import { useNavigate } from "react-router-dom";
@@ -16,10 +17,21 @@ import { AppShell } from "@/components/Layout";
 
 export default function Social() {
   const { user, isAuthenticated, isAdmin } = useAuth();
+  const { isPrime } = useTier();
   const navigate = useNavigate();
   const currentUserId = String(user?.dbId || "");
   const { showTutorial, dismissTutorial, dismissForever } = useTutorial("social");
-  const { feed: t } = useI18n();
+  const { feed: t, lang } = useI18n();
+  const es = lang === "es";
+
+  const [showPrimeBanner, setShowPrimeBanner] = useState(() => {
+    if (typeof sessionStorage === "undefined") return false;
+    return sessionStorage.getItem("pnp_prime1499_banner_dismissed") !== "1";
+  });
+  const dismissPrimeBanner = () => {
+    setShowPrimeBanner(false);
+    try { sessionStorage.setItem("pnp_prime1499_banner_dismissed", "1"); } catch { /* ignore */ }
+  };
 
   // Featured performers — only those actually live-streaming right now.
   // The backend populates isLive by matching each performer's live_channel
@@ -103,12 +115,50 @@ export default function Social() {
         {showTutorial && <TutorialOverlay section="social" onDismiss={dismissTutorial} onDismissForever={dismissForever} />}
 
         {/* Header */}
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between mb-4">
           <div>
             <h1 className="text-2xl font-bold text-pnp-textPrimary">{t.socialFeedTitle}</h1>
             <p className="text-sm mt-1 text-pnp-textSecondary">{t.socialFeedSubtitle}</p>
           </div>
         </div>
+
+        {/* PRIME upsell banner — non-prime users, dismissible per session */}
+        {isAuthenticated && showPrimeBanner && !isPrime && (
+          <div
+            className="mb-5 rounded-xl p-4 flex items-center gap-3"
+            style={{
+              background: "linear-gradient(90deg, rgba(212,0,122,0.18), rgba(230,145,56,0.12))",
+              border: "1px solid rgba(212,0,122,0.45)",
+            }}
+          >
+            <div style={{ fontSize: 22 }}>⭐</div>
+            <div className="flex-1 min-w-0">
+              <p className="m-0 text-sm font-bold text-white">
+                {es ? "PRIME desde $14.99" : "PRIME starting at $14.99"}
+              </p>
+              <p className="m-0 text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.75)" }}>
+                {es ? "Contenido exclusivo, llamadas privadas y más." : "Exclusive content, private calls & more."}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate("/subscribe")}
+              className="px-3.5 py-2 rounded-lg text-xs font-bold text-white flex-shrink-0"
+              style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}
+            >
+              {es ? "Ver planes →" : "Get PRIME →"}
+            </button>
+            <button
+              type="button"
+              onClick={dismissPrimeBanner}
+              aria-label={es ? "Cerrar" : "Dismiss"}
+              className="text-white/50 hover:text-white/90 text-lg leading-none flex-shrink-0"
+              style={{ padding: "4px 6px" }}
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {/* Featured Performers — mobile only (desktop shows them in the right rail).
             On mobile we keep the horizontal scroll strip; on desktop it lives in
