@@ -61,7 +61,7 @@ async function main() {
         // Dedup check
         const { rows: existing } = await q(`
           SELECT id FROM direct_messages
-          WHERE receiver_id = $1
+          WHERE recipient_id = $1
             AND sender_id = $2
             AND meta->>'broadcastId' = $3
           LIMIT 1
@@ -72,19 +72,23 @@ async function main() {
         const { content } = copy[lang];
 
         const { rows: [dm] } = await q(`
-          INSERT INTO direct_messages (sender_id, receiver_id, content, meta)
+          INSERT INTO direct_messages (sender_id, recipient_id, content, meta)
           VALUES ($1, $2, $3, $4)
           RETURNING id
         `, [SENDER_ID, user.id, content, JSON.stringify({ broadcastId: BROADCAST_ID, type: 'flash_sale' })]);
 
-        // Upsert dm_thread
+        // Upsert dm_thread — user_a < user_b enforced by CHECK constraint
+        const userA = SENDER_ID < user.id ? SENDER_ID : user.id;
+        const userB = SENDER_ID < user.id ? user.id : SENDER_ID;
+        const isRecipientB = userB === user.id;
         await q(`
-          INSERT INTO dm_threads (user1_id, user2_id, last_message_id, last_message_at, unread_count_user2)
-          VALUES ($1, $2, $3, NOW(), 1)
-          ON CONFLICT (user1_id, user2_id) DO UPDATE
+          INSERT INTO dm_threads (user_a, user_b, last_message_id, last_message_at, unread_for_a, unread_for_b)
+          VALUES ($1, $2, $3, NOW(), $4, $5)
+          ON CONFLICT (user_a, user_b) DO UPDATE
             SET last_message_id = $3, last_message_at = NOW(),
-                unread_count_user2 = dm_threads.unread_count_user2 + 1
-        `, [SENDER_ID, user.id, dm.id]);
+                unread_for_a = dm_threads.unread_for_a + $4,
+                unread_for_b = dm_threads.unread_for_b + $5
+        `, [userA, userB, dm.id, isRecipientB ? 0 : 1, isRecipientB ? 1 : 0]);
 
         sent++;
       } catch (err) {
