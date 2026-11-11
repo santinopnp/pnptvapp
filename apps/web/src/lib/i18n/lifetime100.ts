@@ -9,8 +9,8 @@ export const strings = {
 
     // ── Pricing card ──────────────────────────────────────────────────────────
     oldPrice: "$100",
-    newPrice: "$50 ⚡",
-    limitedBadge: "⚡ FLASH SALE · 24 HOURS ONLY",
+    newPrice: "$100",
+    limitedBadge: "💎 LIFETIME · FOUNDERS PRICE",
     chargeCurrencyNote: "Pay with USDC · USDT · ETH · BTC — no card needed",
 
     // ── Crypto payment modal ──────────────────────────────────────────────────
@@ -55,30 +55,30 @@ export const strings = {
     // ── "Before you pay" notice ────────────────────────────────────────────────
     noticeTitle: "Good to know",
     noticeFundraising:
-      "⚡ FLASH — 2 hours only. Your $50 locks in lifetime access to Santino & Lex's full library forever. Price returns to $100 when the timer ends.",
+      "Your $100 goes directly to keeping PNPtv alive. One payment — lifetime access to Santino & Lex's full library, forever.",
     noticeEarlyAccess:
       "You lock in lifetime access to every feature we ever ship.",
     noticeInProgress:
       "Some screens still in progress — we're moving fast.",
 
     // ── Sticky CTA ─────────────────────────────────────────────────────────────
-    ctaGetAccess: "⚡ CLAIM YOUR SPOT — $50",
-    ctaPayWithCrypto: "₿ Apps & wallets — $50 ⚡",
-    ctaPayWithCard: "💳 PAY WITH CARD — $50 ⚡",
-    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $50 ⚡",
+    ctaGetAccess: "💎 GET LIFETIME PRIME — $100",
+    ctaPayWithCrypto: "₿ Apps & wallets — $100",
+    ctaPayWithCard: "💳 PAY WITH CARD — $100",
+    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $100",
     ctaLoading: "Checking availability...",
     ctaSoldOut: "Sold Out",
 
     // ── Card (MercadoPago) modal ───────────────────────────────────────────────
     cardModalTitle: "Pay via Local Payment",
-    cardModalBody: "A payment link will open in your browser to complete your $50 flash sale payment. After paying, come back to complete your activation — usually within a few hours.",
+    cardModalBody: "A payment link will open in your browser to complete your $100 payment. After paying, come back to complete your activation — usually within a few hours.",
     cardModalOpenButton: "Open Payment Link →",
 
     // ── Wallet (USDC on Base via Privy) modal ─────────────────────────────────
     walletModalTitle: "Pay with Card — USDC on Base",
     walletModalSubtitle: "Pay with your credit/debit card, Apple Pay, Google Pay, or connect Trust / MetaMask. Settles instantly as USDC on Base — PRIME activates the moment the payment confirms.",
-    walletPayLabel: "Pay $50 · Flash 2h",
-    signupCheckoutNote: "After signup you'll go directly to checkout — $50. ⚡ Flash price.",
+    walletPayLabel: "Pay $100 · Lifetime PRIME",
+    signupCheckoutNote: "After signup you'll go directly to checkout — $100.",
     upsellAnnualLink: "Not ready? 1 Year of PRIME for $100 →",
 
     // ── Email capture modal ────────────────────────────────────────────────────
@@ -183,8 +183,8 @@ export const strings = {
 
     // ── Pricing card ──────────────────────────────────────────────────────────
     oldPrice: "$100",
-    newPrice: "$50 ⚡",
-    limitedBadge: "⚡ OFERTA FLASH · SOLO 24 HORAS",
+    newPrice: "$100",
+    limitedBadge: "💎 LIFETIME · PRECIO FUNDADORES",
     chargeCurrencyNote: "Paga con USDC · USDT · ETH · BTC — sin tarjeta",
 
     // ── Crypto payment modal ──────────────────────────────────────────────────
@@ -229,30 +229,30 @@ export const strings = {
     // ── "Before you pay" notice ────────────────────────────────────────────────
     noticeTitle: "Bueno saber",
     noticeFundraising:
-      "⚡ FLASH — 2 horas. Tu $50 asegura acceso de por vida a la biblioteca completa de Santino y Lex. El precio vuelve a $100 cuando termine el contador.",
+      "Tus $100 van directamente a mantener PNPtv vivo. Un pago — acceso de por vida a la biblioteca completa de Santino y Lex, para siempre.",
     noticeEarlyAccess:
       "Aseguras acceso de por vida a cada función que lancemos.",
     noticeInProgress:
       "Algunas pantallas aún en progreso — avanzando rápido.",
 
     // ── Sticky CTA ─────────────────────────────────────────────────────────────
-    ctaGetAccess: "⚡ RECLAMA TU LUGAR — $50",
-    ctaPayWithCrypto: "₿ Apps y wallets — $50 ⚡",
-    ctaPayWithCard: "💳 PAGAR CON TARJETA — $50 ⚡",
-    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $50 ⚡",
+    ctaGetAccess: "💎 LIFETIME PRIME — $100",
+    ctaPayWithCrypto: "₿ Apps y wallets — $100",
+    ctaPayWithCard: "💳 PAGAR CON TARJETA — $100",
+    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $100",
     ctaLoading: "Verificando disponibilidad...",
     ctaSoldOut: "Agotado",
 
     // ── Card (MercadoPago) modal ───────────────────────────────────────────────
     cardModalTitle: "Pago Local",
-    cardModalBody: "Se abrirá un enlace de pago en tu navegador para completar tu pago de $50. Después de pagar, vuelve para completar tu activación — normalmente en pocas horas.",
+    cardModalBody: "Se abrirá un enlace de pago en tu navegador para completar tu pago de $100. Después de pagar, vuelve para completar tu activación — normalmente en pocas horas.",
     cardModalOpenButton: "Abrir Enlace de Pago →",
 
     // ── Wallet (USDC on Base via Privy) modal ─────────────────────────────────
     walletModalTitle: "Pagar con Tarjeta — USDC en Base",
     walletModalSubtitle: "Paga con tu tarjeta de crédito/débito, Apple Pay, Google Pay, o conecta Trust / MetaMask. Se acredita al instante como USDC en Base — PRIME se activa apenas confirme el pago.",
-    walletPayLabel: "Pagar $50 · Flash 2h",
-    signupCheckoutNote: "Después de registrarte irás directo al checkout — $50. ⚡ Precio flash.",
+    walletPayLabel: "Pagar $100 · Lifetime PRIME",
+    signupCheckoutNote: "Después de registrarte irás directo al checkout — $100.",
     upsellAnnualLink: "¿No estás listo? 1 Año de PRIME por $100 →",
 
     // ── Email capture modal ────────────────────────────────────────────────────
