@@ -34,6 +34,33 @@ const grokService = require('./grokService');
 const logger = require('../utils/logger');
 const EntitlementAccessService = require('./entitlementAccessService');
 
+// Local storage for channel videos — avoids Directus dependency
+const CHANNEL_VIDEOS_DIR = path.join(__dirname, '../../../public/uploads/channels');
+const PNPTV_BASE_URL = (process.env.VITE_API_URL || 'https://pnptv.app').replace(/\/$/, '');
+
+function _channelVideoUrl(filename) {
+  return `${PNPTV_BASE_URL}/uploads/channels/${filename}`;
+}
+
+async function _getVideoDurationSec(filePath) {
+  return new Promise((resolve) => {
+    const ff = spawn('ffprobe', [
+      '-v', 'quiet', '-print_format', 'json', '-show_streams', filePath,
+    ], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    ff.stdout.on('data', (d) => { out += d; });
+    ff.on('close', () => {
+      try {
+        const j = JSON.parse(out);
+        const stream = j.streams?.find((s) => s.codec_type === 'video');
+        const dur = stream?.duration ? Math.round(parseFloat(stream.duration)) : null;
+        resolve(dur);
+      } catch { resolve(null); }
+    });
+    ff.on('error', () => resolve(null));
+  });
+}
+
 // ── Directus helpers ─────────────────────────────────────────────────────────
 
 function directusBaseUrl() {
@@ -216,92 +243,76 @@ async function loadOwnedVideo(videoId, userId, isAdmin = false) {
 // ── Upload ──────────────────────────────────────────────────────────────────
 
 /**
- * Push the multer file to Directus then create a channel_videos row in
- * status='processing'. Caller (route handler) is responsible for size/MIME
- * gating before this function — we trust the input here.
+ * Store the video locally (public/uploads/channels/) then create a channel_videos
+ * row in status='processing'. No longer depends on Directus — Directus was an
+ * unreliable middleman (memory-leak crashes) that blocked every upload when down.
  */
 async function uploadVideo({ channelId, uploaderId, isAdmin, file, title }) {
   const channel = await loadOwnedChannel(channelId, uploaderId, isAdmin);
 
-  // Step 1 — push file to Directus into the creator's private folder
-  let fileId;
+  // Step 1 — copy assembled file to local uploads dir
+  await fs.mkdir(CHANNEL_VIDEOS_DIR, { recursive: true });
+  const ext = path.extname(file.originalname || 'video.mp4').toLowerCase() || '.mp4';
+  const slug = crypto.randomBytes(6).toString('hex');
+  const filename = `ch-vid-${channelId}-${Date.now()}-${slug}${ext}`;
+  const destPath = path.join(CHANNEL_VIDEOS_DIR, filename);
   try {
-    const folderId = await _getOrCreateCreatorFolder(uploaderId).catch(() => null);
-    const fd = new FormData();
-    fd.append('title', (title || file.originalname || 'Untitled').slice(0, 255));
-    if (folderId) fd.append('folder', folderId);
-    const filePayload = file.path
-      ? require('fs').createReadStream(file.path)
-      : file.buffer;
-    const payloadOpts = { filename: file.originalname || 'video.mp4', contentType: file.mimetype || 'video/mp4' };
-    if (file.path && file.size) payloadOpts.knownLength = file.size;
-    fd.append('file', filePayload, payloadOpts);
-    const { data } = await axios.post(`${directusBaseUrl()}/files`, fd, {
-      headers: { ...fd.getHeaders(), ...directusHeaders() },
-      maxContentLength: Infinity,
-      maxBodyLength: Infinity,
-      timeout: 600_000,
-    });
-    fileId = data?.data?.id;
+    if (file.path) {
+      await require('fs').promises.rename(file.path, destPath).catch(async () => {
+        // rename fails across devices (e.g. /tmp → /opt) — fall back to copy+unlink
+        await require('fs').promises.copyFile(file.path, destPath);
+        await require('fs').promises.unlink(file.path).catch(() => {});
+      });
+    } else if (file.buffer) {
+      await fs.writeFile(destPath, file.buffer);
+    } else {
+      const e = new Error('No file data provided');
+      e.code = 'FILE_STORAGE_FAILED';
+      e.status = 400;
+      throw e;
+    }
   } catch (err) {
-    logger.error('channel_videos: directus file upload failed', { channelId, error: err.message });
-    if (file.path) await require('fs').promises.unlink(file.path).catch(() => {});
+    logger.error('channel_videos: local file storage failed', { channelId, error: err.message });
     const e = new Error(`File storage failed: ${err.message}`);
     e.code = 'FILE_STORAGE_FAILED';
     e.status = 502;
     throw e;
   }
-  if (!fileId) {
-    const e = new Error('File storage returned no id');
-    e.code = 'FILE_STORAGE_FAILED';
-    e.status = 502;
-    throw e;
-  }
+  const videoUrl = _channelVideoUrl(filename);
 
-  // Step 2 — fetch Directus metadata for duration / size (non-fatal on failure)
-  let durationSec = null;
-  let filesizeBytes = file.size || null;
-  try {
-    const { data } = await axios.get(
-      `${directusBaseUrl()}/files/${fileId}?fields=id,duration,filesize`,
-      { headers: directusHeaders(), timeout: 5000 }
-    );
-    if (data?.data?.duration) durationSec = Math.round(data.data.duration / 1000);
-    if (data?.data?.filesize) filesizeBytes = Number(data.data.filesize) || filesizeBytes;
-  } catch (_) {
-    /* non-fatal */
-  }
+  // Step 2 — extract duration and confirm filesize from disk
+  const [durationSec, stat] = await Promise.all([
+    _getVideoDurationSec(destPath),
+    fs.stat(destPath).catch(() => null),
+  ]);
+  const filesizeBytes = stat?.size || file.size || null;
 
-  // Step 3 — generate thumbnail immediately from the temp file (before cleanup)
-  // so the creator sees a cover image right away, without waiting for the
-  // async video-thumb cron to process the Directus-stored file.
-  const thumbsDir = '/opt/pnptvapp/infrastructure/data/directus/uploads/_thumbs';
-  const thumbPath = path.join(thumbsDir, `${fileId}.jpg`);
-  if (file.path) {
-    await new Promise((resolve) => {
-      const ff = spawn('nice', ['-n', '19', 'ffmpeg', '-loglevel', 'error', '-y',
-        '-ss', '3', '-i', file.path, '-frames:v', '1',
-        '-vf', 'scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2',
-        thumbPath,
-      ], { stdio: ['ignore', 'ignore', 'pipe'] });
-      ff.on('error', resolve);
-      ff.on('close', resolve);
-    }).catch(() => {});
-  }
+  // Step 3 — generate thumbnail from the stored file
+  const thumbFilename = `${filename}_thumb.jpg`;
+  const thumbPath = path.join(CHANNEL_VIDEOS_DIR, thumbFilename);
+  let thumbnailUrl = null;
+  await new Promise((resolve) => {
+    const ff = spawn('nice', ['-n', '19', 'ffmpeg', '-loglevel', 'error', '-y',
+      '-ss', '3', '-i', destPath, '-frames:v', '1',
+      '-vf', 'scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2',
+      thumbPath,
+    ], { stdio: ['ignore', 'ignore', 'pipe'] });
+    ff.on('error', resolve);
+    ff.on('close', resolve);
+  }).catch(() => {});
+  const thumbExists = await fs.stat(thumbPath).then(() => true).catch(() => false);
+  if (thumbExists) thumbnailUrl = _channelVideoUrl(thumbFilename);
 
-  // Step 4 — insert row
+  // Step 4 — insert row (directus_file_id stays null for locally-stored videos)
   const fallbackTitle = (title || file.originalname || 'Untitled').slice(0, 255);
   const inserted = await query(
     `INSERT INTO channel_videos
-        (channel_id, uploader_id, directus_file_id, title, duration_sec,
-         filesize_bytes, thumbnail_url, status)
+        (channel_id, uploader_id, title, duration_sec,
+         filesize_bytes, thumbnail_url, video_url, status)
      VALUES ($1, $2, $3, $4, $5, $6, $7, 'processing')
      RETURNING *`,
-    [channel.id, uploaderId, fileId, fallbackTitle, durationSec, filesizeBytes, directusThumbUrl(fileId)]
+    [channel.id, uploaderId, fallbackTitle, durationSec, filesizeBytes, thumbnailUrl, videoUrl]
   );
-
-  // Clean up disk-based temp file now that Directus has stored it
-  if (file.path) await require('fs').promises.unlink(file.path).catch(() => {});
 
   return shapeForApi(inserted.rows[0], channel);
 }
@@ -1368,7 +1379,7 @@ function shapeForApi(row, channel, extra = {}) {
     gif_url: row.gif_url,
     video_url: row.mux_playback_id
       ? `https://stream.mux.com/${row.mux_playback_id}.m3u8`
-      : directusFileUrl(row.directus_file_id),
+      : (row.video_url || directusFileUrl(row.directus_file_id)),
     mux_playback_id: row.mux_playback_id || null,
     mux_status: row.mux_status || null,
     status: row.status,
