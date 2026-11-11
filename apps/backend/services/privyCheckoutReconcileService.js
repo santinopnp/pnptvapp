@@ -276,6 +276,67 @@ async function _markTimedOut(payment) {
       logger.warn('[privyCheckoutReconcile] slack timeout notify failed', { err: err.message });
     }
   });
+
+  // Recovery DM: tell the user checkout didn't complete so they can retry
+  // immediately instead of waiting and wondering.
+  if (payment.pnptv_user_id) {
+    setImmediate(async () => {
+      try {
+        const { rows: userRows } = await query(
+          `SELECT COALESCE(language, 'en') AS language FROM users WHERE id::text = $1 LIMIT 1`,
+          [payment.pnptv_user_id]
+        );
+        const lang = String(userRows[0]?.language || 'en').toLowerCase().startsWith('es') ? 'es' : 'en';
+        const content = lang === 'es'
+          ? `Hey — parece que tu pago no se completó. 💙\n\nSi querías unirte a PRIME, puedes intentarlo de nuevo aquí:\n\n👉 https://pnptv.app/checkout\n\nSi tienes alguna duda, solo responde este mensaje. — Lex`
+          : `Hey — it looks like your checkout didn't complete. 💙\n\nIf you were trying to join PRIME, you can try again here:\n\n👉 https://pnptv.app/checkout\n\nAny questions, just reply. — Lex`;
+
+        const SENDER_ID = '8f5f4dd1-7bdb-4571-b026-e09d91113c91'; // @PNPLATINOBOY
+
+        // Dedup: only one recovery DM per checkout_payment
+        const { rows: existing } = await query(
+          `SELECT 1 FROM direct_messages
+            WHERE sender_id = $1 AND recipient_id = $2
+              AND meta->>'checkoutPaymentId' = $3 LIMIT 1`,
+          [SENDER_ID, payment.pnptv_user_id, String(payment.id)]
+        );
+        if (existing.length > 0) return;
+
+        const meta = JSON.stringify({ checkoutPaymentId: String(payment.id), type: 'checkout_timeout_recovery' });
+        const { rows: [dmRow] } = await query(
+          `INSERT INTO direct_messages (sender_id, recipient_id, content, meta)
+           VALUES ($1, $2, $3, $4::jsonb) RETURNING id`,
+          [SENDER_ID, payment.pnptv_user_id, content, meta]
+        );
+
+        await query(`
+          INSERT INTO dm_threads (user_a, user_b, last_message, last_message_at,
+                                   unread_for_a, unread_for_b, last_message_id)
+          VALUES (
+            LEAST($1, $2), GREATEST($1, $2),
+            LEFT($3, 100), NOW(),
+            CASE WHEN LEAST($1, $2) = $1 THEN 0 ELSE 1 END,
+            CASE WHEN LEAST($1, $2) = $1 THEN 1 ELSE 0 END,
+            $4
+          )
+          ON CONFLICT (user_a, user_b) DO UPDATE SET
+            last_message    = EXCLUDED.last_message,
+            last_message_at = NOW(),
+            last_message_id = EXCLUDED.last_message_id,
+            unread_for_a    = dm_threads.unread_for_a
+                              + CASE WHEN dm_threads.user_a = $1 THEN 0 ELSE 1 END,
+            unread_for_b    = dm_threads.unread_for_b
+                              + CASE WHEN dm_threads.user_a = $1 THEN 1 ELSE 0 END
+        `, [SENDER_ID, payment.pnptv_user_id, content, dmRow.id]);
+
+        logger.info('[privyCheckoutReconcile] sent checkout timeout recovery DM', {
+          paymentId: payment.id, pnptvUserId: payment.pnptv_user_id,
+        });
+      } catch (err) {
+        logger.warn('[privyCheckoutReconcile] timeout recovery DM failed', { err: err.message });
+      }
+    });
+  }
 }
 
 /**
