@@ -9,7 +9,7 @@ export const strings = {
 
     // ── Pricing card ──────────────────────────────────────────────────────────
     oldPrice: "$100",
-    newPrice: "$100",
+    newPrice: "$50 ⚡",
     limitedBadge: "⚡ FLASH SALE · 24 HOURS ONLY",
     chargeCurrencyNote: "Pay with USDC · USDT · ETH · BTC — no card needed",
 
@@ -55,31 +55,31 @@ export const strings = {
     // ── "Before you pay" notice ────────────────────────────────────────────────
     noticeTitle: "Good to know",
     noticeFundraising:
-      "Your $100 goes directly to building PNPtv — flash sale price, limited time only.",
+      "⚡ FLASH — 2 hours only. Your $50 locks in lifetime access to Santino & Lex's full library forever. Price returns to $100 when the timer ends.",
     noticeEarlyAccess:
       "You lock in lifetime access to every feature we ever ship.",
     noticeInProgress:
       "Some screens still in progress — we're moving fast.",
 
     // ── Sticky CTA ─────────────────────────────────────────────────────────────
-    ctaGetAccess: "CLAIM YOUR SPOT — $100",
-    ctaPayWithCrypto: "₿ Apps & wallets — $100",
-    ctaPayWithCard: "💳 PAY WITH CARD — $100",
-    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $100",
+    ctaGetAccess: "⚡ CLAIM YOUR SPOT — $50",
+    ctaPayWithCrypto: "₿ Apps & wallets — $50 ⚡",
+    ctaPayWithCard: "💳 PAY WITH CARD — $50 ⚡",
+    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $50 ⚡",
     ctaLoading: "Checking availability...",
     ctaSoldOut: "Sold Out",
 
     // ── Card (MercadoPago) modal ───────────────────────────────────────────────
     cardModalTitle: "Pay via Local Payment",
-    cardModalBody: "A payment link will open in your browser to complete your $100 flash sale payment. After paying, come back to complete your activation — usually within a few hours.",
+    cardModalBody: "A payment link will open in your browser to complete your $50 flash sale payment. After paying, come back to complete your activation — usually within a few hours.",
     cardModalOpenButton: "Open Payment Link →",
 
     // ── Wallet (USDC on Base via Privy) modal ─────────────────────────────────
     walletModalTitle: "Pay with Card — USDC on Base",
     walletModalSubtitle: "Pay with your credit/debit card, Apple Pay, Google Pay, or connect Trust / MetaMask. Settles instantly as USDC on Base — PRIME activates the moment the payment confirms.",
-    walletPayLabel: "Pay $50 · PNPtv Founders Flash",
-    signupCheckoutNote: "After signup you'll go directly to checkout — $50.",
-    upsellAnnualLink: "Not ready? 1 Year of PRIME for $50 →",
+    walletPayLabel: "Pay $50 · Flash 2h",
+    signupCheckoutNote: "After signup you'll go directly to checkout — $50. ⚡ Flash price.",
+    upsellAnnualLink: "Not ready? 1 Year of PRIME for $100 →",
 
     // ── Email capture modal ────────────────────────────────────────────────────
     modalTitle: "Get Your Payment Link",
@@ -183,7 +183,7 @@ export const strings = {
 
     // ── Pricing card ──────────────────────────────────────────────────────────
     oldPrice: "$100",
-    newPrice: "$100",
+    newPrice: "$50 ⚡",
     limitedBadge: "⚡ OFERTA FLASH · SOLO 24 HORAS",
     chargeCurrencyNote: "Paga con USDC · USDT · ETH · BTC — sin tarjeta",
 
@@ -229,31 +229,31 @@ export const strings = {
     // ── "Before you pay" notice ────────────────────────────────────────────────
     noticeTitle: "Bueno saber",
     noticeFundraising:
-      "Tu $100 va directamente a construir PNPtv — oferta flash por tiempo limitado.",
+      "⚡ FLASH — 2 horas. Tu $50 asegura acceso de por vida a la biblioteca completa de Santino y Lex. El precio vuelve a $100 cuando termine el contador.",
     noticeEarlyAccess:
       "Aseguras acceso de por vida a cada función que lancemos.",
     noticeInProgress:
       "Algunas pantallas aún en progreso — avanzando rápido.",
 
     // ── Sticky CTA ─────────────────────────────────────────────────────────────
-    ctaGetAccess: "RECLAMA TU LUGAR — $100",
-    ctaPayWithCrypto: "₿ Apps y wallets — $100",
-    ctaPayWithCard: "💳 PAGAR CON TARJETA — $100",
-    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $100",
+    ctaGetAccess: "⚡ RECLAMA TU LUGAR — $50",
+    ctaPayWithCrypto: "₿ Apps y wallets — $50 ⚡",
+    ctaPayWithCard: "💳 PAGAR CON TARJETA — $50 ⚡",
+    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $50 ⚡",
     ctaLoading: "Verificando disponibilidad...",
     ctaSoldOut: "Agotado",
 
     // ── Card (MercadoPago) modal ───────────────────────────────────────────────
     cardModalTitle: "Pago Local",
-    cardModalBody: "Se abrirá un enlace de pago en tu navegador para completar tu pago de $100. Después de pagar, vuelve para completar tu activación — normalmente en pocas horas.",
+    cardModalBody: "Se abrirá un enlace de pago en tu navegador para completar tu pago de $50. Después de pagar, vuelve para completar tu activación — normalmente en pocas horas.",
     cardModalOpenButton: "Abrir Enlace de Pago →",
 
     // ── Wallet (USDC on Base via Privy) modal ─────────────────────────────────
     walletModalTitle: "Pagar con Tarjeta — USDC en Base",
     walletModalSubtitle: "Paga con tu tarjeta de crédito/débito, Apple Pay, Google Pay, o conecta Trust / MetaMask. Se acredita al instante como USDC en Base — PRIME se activa apenas confirme el pago.",
-    walletPayLabel: "Pagar $50 · PNPtv Founders Flash",
-    signupCheckoutNote: "Después de registrarte irás directo al checkout — $50.",
-    upsellAnnualLink: "¿No estás listo? 1 Año de PRIME por $50 →",
+    walletPayLabel: "Pagar $50 · Flash 2h",
+    signupCheckoutNote: "Después de registrarte irás directo al checkout — $50. ⚡ Precio flash.",
+    upsellAnnualLink: "¿No estás listo? 1 Año de PRIME por $100 →",
 
     // ── Email capture modal ────────────────────────────────────────────────────
     modalTitle: "Obtén Tu Link de Pago",
@@ -355,9 +355,9 @@ const yearly50Overrides = {
   en: {
     pageTitle: "Annual PRIME — PNPtv!",
     heroTitle: "PRIME Annual",
-    heroSubtitle: "Full access for a year — just $50.",
+    heroSubtitle: "Full access for a year — just $100.",
     oldPrice: "",
-    newPrice: "$50",
+    newPrice: "$100",
     limitedBadge: "PRIME ANNUAL · LIMITED SPOTS",
     cryptoModalTitle: "Pay Annual PRIME with crypto",
     cryptoModalSubtitle:
@@ -369,14 +369,14 @@ const yearly50Overrides = {
       "Priority support, always.",
       "Renew next year at the same price.",
     ],
-    noticeFundraising: "Your $50 goes directly to building PNPtv — annual price while we grow.",
-    noticeEarlyAccess: "Lock in a full year of PRIME access for just $50.",
-    ctaGetAccess: "CLAIM YOUR SPOT — $50",
-    ctaPayWithCrypto: "₿ Apps & wallets — $50",
-    ctaPayWithCard: "💳 PAY WITH CARD — $50",
-    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $50",
-    walletPayLabel: "Pay $50 · PRIME Annual",
-    signupCheckoutNote: "After signup you'll go directly to checkout — $50.",
+    noticeFundraising: "Your $100 goes directly to building PNPtv — annual price while we grow.",
+    noticeEarlyAccess: "Lock in a full year of PRIME access for just $100.",
+    ctaGetAccess: "CLAIM YOUR SPOT — $100",
+    ctaPayWithCrypto: "₿ Apps & wallets — $100",
+    ctaPayWithCard: "💳 PAY WITH CARD — $100",
+    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $100",
+    walletPayLabel: "Pay $100 · PRIME Annual",
+    signupCheckoutNote: "After signup you'll go directly to checkout — $100.",
     activateSuccessBody: "Your annual PRIME membership is now active. Redirecting you to the app...",
     errorCodeExpired: "This code has expired. Please request a new payment link at /yearly50.",
     errorPoolEmpty: "All spots have been claimed. Join our waitlist to be notified if a spot opens up.",
@@ -384,9 +384,9 @@ const yearly50Overrides = {
   es: {
     pageTitle: "PRIME Anual — PNPtv!",
     heroTitle: "PRIME Anual",
-    heroSubtitle: "Acceso total por un año — solo $50.",
+    heroSubtitle: "Acceso total por un año — solo $100.",
     oldPrice: "",
-    newPrice: "$50",
+    newPrice: "$100",
     limitedBadge: "PRIME ANUAL · CUPOS LIMITADOS",
     cryptoModalTitle: "Paga PRIME Anual con cripto",
     cryptoModalSubtitle:
@@ -398,14 +398,14 @@ const yearly50Overrides = {
       "Soporte prioritario, siempre.",
       "Renueva el próximo año al mismo precio.",
     ],
-    noticeFundraising: "Tus $50 van directamente a construir PNPtv — precio anual mientras crecemos.",
-    noticeEarlyAccess: "Asegura un año completo de PRIME por solo $50.",
-    ctaGetAccess: "RECLAMA TU LUGAR — $50",
-    ctaPayWithCrypto: "₿ Apps y wallets — $50",
-    ctaPayWithCard: "💳 PAGAR CON TARJETA — $50",
-    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $50",
-    walletPayLabel: "Pagar $50 · PRIME Anual",
-    signupCheckoutNote: "Después de registrarte irás directo al checkout — $50.",
+    noticeFundraising: "Tus $100 van directamente a construir PNPtv — precio anual mientras crecemos.",
+    noticeEarlyAccess: "Asegura un año completo de PRIME por solo $100.",
+    ctaGetAccess: "RECLAMA TU LUGAR — $100",
+    ctaPayWithCrypto: "₿ Apps y wallets — $100",
+    ctaPayWithCard: "💳 PAGAR CON TARJETA — $100",
+    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $100",
+    walletPayLabel: "Pagar $100 · PRIME Anual",
+    signupCheckoutNote: "Después de registrarte irás directo al checkout — $100.",
     activateSuccessBody: "Tu membresía PRIME anual está activa. Redirigiendo a la app...",
     errorCodeExpired: "Este código ha expirado. Solicita un nuevo enlace de pago en /yearly50.",
     errorPoolEmpty: "Todos los lugares han sido reclamados. Únete a la lista de espera para ser notificado si hay disponibilidad.",
@@ -414,36 +414,36 @@ const yearly50Overrides = {
 
 const lifetime50Overrides = {
   en: {
-    pageTitle: "Lifetime PRIME — $50 Flash — PNPtv!",
+    pageTitle: "Lifetime PRIME — $100 Flash — PNPtv!",
     heroTitle: "LIFETIME PRIME",
-    heroSubtitle: "Santino's full library — forever — for just $50. Flash price.",
-    oldPrice: "$50",
-    newPrice: "$50",
+    heroSubtitle: "Santino's full library — forever — for just $100. Flash price.",
+    oldPrice: "$100",
+    newPrice: "$100",
     limitedBadge: "⚡ FLASH SALE · LIMITED TIME",
-    noticeFundraising: "Your $50 goes directly to keeping PNPtv alive — forever access at half price.",
-    noticeEarlyAccess: "Lock in lifetime PRIME access for just $50 while this flash sale lasts.",
-    ctaGetAccess: "CLAIM YOUR SPOT — $50",
-    ctaPayWithCrypto: "₿ Apps & wallets — $50",
-    ctaPayWithCard: "💳 PAY WITH CARD — $50",
-    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $50",
-    walletPayLabel: "Pay $50 · PNPtv Founders Flash",
-    signupCheckoutNote: "After signup you'll go directly to checkout — $50.",
+    noticeFundraising: "Your $100 goes directly to keeping PNPtv alive — forever access at half price.",
+    noticeEarlyAccess: "Lock in lifetime PRIME access for just $100 while this flash sale lasts.",
+    ctaGetAccess: "CLAIM YOUR SPOT — $100",
+    ctaPayWithCrypto: "₿ Apps & wallets — $100",
+    ctaPayWithCard: "💳 PAY WITH CARD — $100",
+    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $100",
+    walletPayLabel: "Pay $100 · PNPtv Founders Flash",
+    signupCheckoutNote: "After signup you'll go directly to checkout — $100.",
   },
   es: {
-    pageTitle: "PRIME de por vida — $50 Flash — PNPtv!",
+    pageTitle: "PRIME de por vida — $100 Flash — PNPtv!",
     heroTitle: "PRIME DE POR VIDA",
-    heroSubtitle: "La biblioteca completa de Santino — para siempre — por solo $50. Precio flash.",
-    oldPrice: "$50",
-    newPrice: "$50",
+    heroSubtitle: "La biblioteca completa de Santino — para siempre — por solo $100. Precio flash.",
+    oldPrice: "$100",
+    newPrice: "$100",
     limitedBadge: "⚡ OFERTA FLASH · TIEMPO LIMITADO",
-    noticeFundraising: "Tus $50 van directamente a mantener PNPtv vivo — acceso de por vida a mitad de precio.",
-    noticeEarlyAccess: "Asegura acceso PRIME de por vida por solo $50 mientras dure esta oferta flash.",
-    ctaGetAccess: "RECLAMA TU LUGAR — $50",
-    ctaPayWithCrypto: "₿ Apps y wallets — $50",
-    ctaPayWithCard: "💳 PAGAR CON TARJETA — $50",
-    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $50",
-    walletPayLabel: "Pagar $50 · PNPtv Founders Flash",
-    signupCheckoutNote: "Después de registrarte irás directo al checkout — $50.",
+    noticeFundraising: "Tus $100 van directamente a mantener PNPtv vivo — acceso de por vida a mitad de precio.",
+    noticeEarlyAccess: "Asegura acceso PRIME de por vida por solo $100 mientras dure esta oferta flash.",
+    ctaGetAccess: "RECLAMA TU LUGAR — $100",
+    ctaPayWithCrypto: "₿ Apps y wallets — $100",
+    ctaPayWithCard: "💳 PAGAR CON TARJETA — $100",
+    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $100",
+    walletPayLabel: "Pagar $100 · PNPtv Founders Flash",
+    signupCheckoutNote: "Después de registrarte irás directo al checkout — $100.",
   },
 };
 
