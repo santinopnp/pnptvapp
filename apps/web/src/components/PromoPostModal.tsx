@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 
 const API_BASE = import.meta.env.VITE_API_URL || "https://pnptv.app";
@@ -82,25 +82,25 @@ export function PromoPostModal() {
           </p>
           <p className="text-zinc-300 text-sm leading-relaxed mb-5">
             We need to raise $800 before Monday to keep the site up. We've enabled
-            Lifetime membership for <span className="text-amber-400 font-semibold">$50</span> and
+            Lifetime membership for <span className="text-amber-400 font-semibold">$100</span> and
             a donate page. Thank you all for your support.
           </p>
 
           <div className="flex flex-col sm:flex-row gap-3">
-            <Link
-              to="/lifetime100"
+            <a
+              href="/lifetime100"
               onClick={dismiss}
               className="flex-1 text-center bg-amber-500 hover:bg-amber-400 text-black font-bold py-3 px-4 rounded-xl transition-colors text-sm"
             >
-              💎 LIFETIME PRIME — $50
-            </Link>
-            <Link
-              to="/donate"
+              💎 LIFETIME PRIME — $100
+            </a>
+            <a
+              href="/donate"
               onClick={dismiss}
               className="flex-1 text-center bg-white/10 hover:bg-white/20 text-white font-semibold py-3 px-4 rounded-xl transition-colors text-sm border border-white/20"
             >
               🫶 Donate
-            </Link>
+            </a>
           </div>
         </div>
       </div>
