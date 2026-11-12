@@ -997,21 +997,27 @@ export default function Subscribe() {
             <p className="mt-2 text-center text-xs text-pnp-textTertiary">
               {s.renewsMonthly}
             </p>
-            <button
-              type="button"
-              onClick={() => setShowManualWallet(true)}
-              className="mt-3 w-full h-10 rounded-xl border border-white/10 bg-white/5 hover:bg-white/8 transition-all duration-150 text-xs font-semibold text-pnp-textSecondary focus-visible:outline-none"
-            >
-              {t.lang === "es"
-                ? "¿Ya tienes USDC? Paga desde tu wallet →"
-                : "Already have USDC? Pay from your wallet →"}
-            </button>
           </div>
         );
       })()}
 
-      {showManualWallet && selectedPlan && (() => {
-        const plan = plans.find((p) => p.id === selectedPlan);
+      {/* ── Widget-free USDC-on-Base fallback — always visible, defaults to
+             lifetime100 if no plan selected (escape hatch for X/IG in-app
+             browsers that block the Privy widget) ───────────────────────── */}
+      <button
+        type="button"
+        onClick={() => setShowManualWallet(true)}
+        className="mb-6 w-full h-11 rounded-xl border border-white/10 bg-white/5 hover:bg-white/8 transition-all duration-150 text-xs font-semibold text-pnp-textSecondary focus-visible:outline-none"
+      >
+        {t.lang === "es"
+          ? "¿Ya tienes USDC? Paga desde tu wallet →"
+          : "Already have USDC? Pay from your wallet →"}
+      </button>
+
+      {showManualWallet && (() => {
+        const plan = plans.find((p) => p.id === (selectedPlan || "lifetime100"))
+                  || plans.find((p) => p.id === "lifetime100")
+                  || plans[0];
         if (!plan) return null;
         const es = t.lang === "es";
         return (
