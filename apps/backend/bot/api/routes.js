@@ -12721,6 +12721,12 @@ app.get('/api/webapp/channels/:channelId/videos/:videoId/stream', softAuth, asyn
       // already publicly reachable (no additional exposure).
       const directusPublic = (process.env.DIRECTUS_PUBLIC_URL || 'https://cms.pnptv.app').replace(/\/$/, '');
       return res.redirect(302, `${directusPublic}/assets/${video.directus_file_id}`);
+    } else if (video.video_url && /^https:\/\/pnptv\.app\/uploads\//i.test(video.video_url)) {
+      // Legacy rows that stored the full public URL instead of the /uploads/
+      // prefix. Nginx already serves these at the public path with range
+      // support; the access check above has run, so a simple 302 is safe and
+      // avoids a redundant file-system lookup in the backend.
+      return res.redirect(302, video.video_url);
     } else if (video.video_url && video.video_url.startsWith('/uploads/')) {
       const localPath = path.join(__dirname, '../../../../public', video.video_url);
       if (!fs.existsSync(localPath)) {
@@ -16444,17 +16450,16 @@ app.post('/api/wallet/checkout/initiate', walletSpendLimiter, requireSessionAuth
   let effectiveMetadata = metadata;
   if (surface === 'rush' && rail === 'usdc' && resolvedSpec?.tokens) {
     try {
-      const { redis: _offerRedis } = require('../../config/redis');
-      const _offerRaw = await _offerRedis.get(`wallet-offer:${userId}`);
-      if (_offerRaw) {
-        const _offer = JSON.parse(_offerRaw);
-        if (_offer.tier === 'silver') {
-          resolvedSpec = { ...resolvedSpec, tokens: resolvedSpec.tokens * 2 };
-          effectiveMetadata = { ...(metadata || {}), offer: 'wallet-rush-2x' };
-          logger.info('[wallet/checkout] Wallet Awakening 2× Rush applied', { userId, tokens: resolvedSpec.tokens });
-        }
+      const { cache } = require('../../config/redis');
+      const offer = await cache.get(`wallet-offer:${userId}`);
+      if (offer && offer.tier === 'silver') {
+        resolvedSpec = { ...resolvedSpec, tokens: resolvedSpec.tokens * 2 };
+        effectiveMetadata = { ...(metadata || {}), offer: 'wallet-rush-2x' };
+        logger.info('[wallet/checkout] Wallet Awakening 2× Rush applied', { userId, tokens: resolvedSpec.tokens });
       }
-    } catch (_) { /* non-fatal — proceed at standard rate */ }
+    } catch (err) {
+      logger.warn('[wallet/checkout] Wallet Awakening offer lookup failed', { userId, err: err.message });
+    }
   }
 
   // Ru$h rail: allowGifted decided server-side, only for santinofurioso first sub.

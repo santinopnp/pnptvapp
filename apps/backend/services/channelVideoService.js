@@ -36,10 +36,13 @@ const EntitlementAccessService = require('./entitlementAccessService');
 
 // Local storage for channel videos — avoids Directus dependency
 const CHANNEL_VIDEOS_DIR = path.join(__dirname, '../../../public/uploads/channels');
-const PNPTV_BASE_URL = (process.env.VITE_API_URL || 'https://pnptv.app').replace(/\/$/, '');
 
+// Store the relative path (not the absolute URL) so the stream route's
+// `startsWith('/uploads/')` branch handles it uniformly. The route-side
+// fallback at routes.js still accepts legacy absolute `https://pnptv.app/uploads/`
+// values for rows written before 2026-11-12.
 function _channelVideoUrl(filename) {
-  return `${PNPTV_BASE_URL}/uploads/channels/${filename}`;
+  return `/uploads/channels/${filename}`;
 }
 
 async function _getVideoDurationSec(filePath) {
