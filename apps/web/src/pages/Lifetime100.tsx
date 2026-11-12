@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useSearchParams, useLocation, useNavigate, Link } from "react-router-dom";
 import { useLifetime100Strings, type Lifetime100Strings } from "@/lib/i18n/lifetime100";
 import { sheets } from "@/pages/LandingPage";
+import { ManualWalletModal, isInAppBrowser } from "@/components/payments/ManualWalletModal";
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -466,6 +467,7 @@ interface HeroViewProps {
 
 function HeroView({ s, available, availabilityLoading, lang, onLangChange, onOpenSheet }: HeroViewProps) {
   const cfg = usePlanConfig();
+  const [showManualWallet, setShowManualWallet] = useState(false);
 
   const isSoldOut = available === 0;
   const isClosed = !availabilityLoading && isSoldOut;
@@ -658,6 +660,45 @@ function HeroView({ s, available, availabilityLoading, lang, onLangChange, onOpe
             ))}
           </ul>
         </div>
+
+        {/* In-app browser warning — shown only for X/Instagram/Facebook embedded browsers */}
+        {isInAppBrowser() && (
+          <div
+            role="alert"
+            style={{
+              margin: "0 0 16px",
+              padding: "18px 20px",
+              borderRadius: 24,
+              border: "1px solid rgba(239,68,68,0.6)",
+              background:
+                "linear-gradient(135deg, rgba(239,68,68,0.18), rgba(239,68,68,0.08))",
+              backdropFilter: "blur(10px)",
+              WebkitBackdropFilter: "blur(10px)",
+            }}
+          >
+            <p
+              style={{
+                margin: "0 0 10px",
+                fontSize: 13,
+                fontWeight: 800,
+                letterSpacing: "0.04em",
+                color: "#fecaca",
+              }}
+            >
+              ⚠️ {s.inAppBrowserTitle}
+            </p>
+            <p
+              style={{
+                margin: 0,
+                fontSize: 13,
+                lineHeight: 1.55,
+                color: "#fecaca",
+              }}
+            >
+              {s.inAppBrowserBody}
+            </p>
+          </div>
+        )}
 
         {/* Notice card — "Before you pay" */}
         <div
@@ -859,7 +900,53 @@ function HeroView({ s, available, availabilityLoading, lang, onLangChange, onOpe
             </button>
           )}
 
+          {/* Widget-free USDC-on-Base fallback — for users who own crypto or
+              are trapped in in-app browsers where the Privy widget fails */}
+          {!isClosed && (
+            <button
+              onClick={() => setShowManualWallet(true)}
+              style={{
+                width: "100%", padding: "12px 18px", borderRadius: 12,
+                border: "1px solid rgba(255,255,255,0.15)",
+                background: "rgba(255,255,255,0.04)",
+                color: "#d6d6dc", fontSize: 13, fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              {s.manualWalletCta}
+            </button>
+          )}
+
         </div>
+
+        {showManualWallet && (
+          <ManualWalletModal
+            mode={{ kind: "plan", planId: cfg.planId, priceUsd: cfg.priceUsd }}
+            onClose={() => setShowManualWallet(false)}
+            s={{
+              modalTitle: s.manualWalletModalTitle,
+              modalSubtitle: s.manualWalletModalSubtitle,
+              emailLabel: s.manualWalletEmailLabel,
+              emailHint: s.manualWalletEmailHint,
+              emailPlaceholder: s.emailPlaceholder,
+              invalidEmail: s.invalidEmail,
+              errorGeneric: s.errorGeneric,
+              continueLabel: s.manualWalletContinue,
+              continuingLabel: s.manualWalletContinuing,
+              instructionsTitle: s.manualWalletInstructionsTitle,
+              instructionsNetwork: s.manualWalletInstructionsNetwork,
+              instructionsAddress: s.manualWalletInstructionsAddress,
+              copy: s.manualWalletCopy,
+              copied: s.manualWalletCopied,
+              warning: s.manualWalletWarning,
+              confirming: s.manualWalletConfirming,
+              confirmed: s.manualWalletConfirmed,
+              eta: s.manualWalletEta,
+              qrHint: s.manualWalletQrHint,
+              goHome: s.activateGoHome,
+            }}
+          />
+        )}
 
         {/* Secondary option — annual plan upsell, only shown on the lifetime page */}
         {cfg.planId !== "yearly50" && (

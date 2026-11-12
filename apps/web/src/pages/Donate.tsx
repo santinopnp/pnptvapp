@@ -10,6 +10,7 @@ import { AlertTriangle, CheckCircle, ArrowLeft, Shield, Lock } from "lucide-reac
 import { shouldUseMeld, markStripeRateLimited } from "@/lib/browserEnv";
 import { grossUpForOnramp } from "@/components/payments/PayInWalletChips";
 import { CryptoInfoModal, hasSeenCryptoModal, markCryptoModalSeen } from "@/components/payments/CryptoInfoModal";
+import { ManualWalletModal } from "@/components/payments/ManualWalletModal";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -66,6 +67,7 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [showCryptoModal, setShowCryptoModal] = useState(false);
+  const [showManualWallet, setShowManualWallet] = useState(false);
 
   // Derived: which amount is actually selected
   const resolvedAmount = customAmount.trim()
@@ -410,6 +412,16 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
 
           <button
             type="button"
+            onClick={() => setShowManualWallet(true)}
+            disabled={paying}
+            className="w-full h-10 rounded-xl border border-white/10 bg-white/5 hover:bg-white/8 active:scale-[0.98] transition-all duration-150 text-xs font-semibold text-pnp-textSecondary disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none"
+            aria-label="Pay with your own crypto wallet"
+          >
+            Already have USDC? Pay from your wallet →
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setPayError(null);
               setStep("amount");
@@ -422,6 +434,35 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
             Go back
           </button>
         </div>
+
+        {showManualWallet && (
+          <ManualWalletModal
+            mode={{ kind: "donation", amountUsd: donatedAmount }}
+            onClose={() => setShowManualWallet(false)}
+            s={{
+              modalTitle: "Donate with your wallet",
+              modalSubtitle: "Already own crypto? Send USDC on Base directly from your wallet. No widget, no card — works even from X's in-app browser.",
+              emailLabel: "Your email",
+              emailHint: "We'll attach your badge and shout-out to this email.",
+              emailPlaceholder: "you@example.com",
+              invalidEmail: "Please enter a valid email address.",
+              errorGeneric: "Something went wrong. Please try again.",
+              continueLabel: "Get payment address",
+              continuingLabel: "Preparing…",
+              instructionsTitle: "Send exactly",
+              instructionsNetwork: "USDC · Base network",
+              instructionsAddress: "To this address",
+              copy: "Copy address",
+              copied: "Copied ✓",
+              warning: "⚠️ Only USDC on Base. Any other token or network = funds lost.",
+              confirming: "Waiting for your donation…",
+              confirmed: "✅ Donation received! Thank you 💙",
+              eta: "Auto-confirms within ~2 minutes of settlement.",
+              qrHint: "Scan with your wallet app",
+              goHome: "Go to PNPtv!",
+            }}
+          />
+        )}
 
         <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-pnp-textSecondary/50 leading-relaxed">
           <Lock className="w-3 h-3 flex-shrink-0" aria-hidden="true" />

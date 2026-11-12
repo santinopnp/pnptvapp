@@ -966,6 +966,32 @@ async function _fulfillCall(row) {
   });
 }
 
+async function _fulfillDonation(row) {
+  const amount = Number(row.amount_usd);
+  const { rows: donRows } = await query(
+    `INSERT INTO donations (user_id, amount_usd, tx_hash, privy_user_id, status, created_at)
+     VALUES ($1, $2, $3, $4, 'confirmed', NOW())
+     ON CONFLICT (tx_hash) DO UPDATE SET status = 'confirmed'
+     RETURNING id`,
+    [row.pnptv_user_id, amount, row.tx_hash, row.privy_user_id || null]
+  );
+  const donationId = donRows[0]?.id || null;
+
+  setImmediate(async () => {
+    try {
+      const donationService = require('./donationService');
+      if (row.pnptv_user_id) {
+        await donationService.awardDonorBadge(row.pnptv_user_id).catch(() => {});
+        await donationService.postShoutout(row.pnptv_user_id, amount).catch(() => {});
+      }
+    } catch (err) {
+      logger.warn('[privyCheckout] donation side-effects failed', { err: err.message });
+    }
+  });
+
+  return { donationId, amountUsd: amount };
+}
+
 /**
  * Deliver what a CONFIRMED checkout payment bought. Idempotent: the row is
  * claimed via `fulfilled_at` before any side-effect, so concurrent callers
@@ -997,6 +1023,7 @@ async function fulfillCheckoutPayment(checkoutPaymentId, { sendReceipt = true } 
     if (kind === 'tokens') result = await _fulfillTokens(row);
     else if (kind === 'call') result = await _fulfillCall(row);
     else if (kind === 'creator_sub') result = await _fulfillCreatorSub(row);
+    else if (kind === 'donation') result = await _fulfillDonation(row);
     else result = await _fulfillPlan(row, { sendReceipt });
 
     if (kind !== 'plan') {

@@ -52,10 +52,36 @@ export const strings = {
       "Priority support, always.",
     ],
 
+    // ── In-app browser warning (X, Instagram, Facebook embedded browsers) ────
+    inAppBrowserTitle: "Open in your real browser",
+    inAppBrowserBody:
+      "You're in the X/Instagram/Facebook in-app browser, which blocks card payments. Tap the ⋯ menu (top-right) and choose \"Open in Safari\" or \"Open in Chrome\" to complete your payment.",
+
+    // ── Widget-free USDC-on-Base manual wallet flow ────────────────────────
+    manualWalletCta: "Already have USDC? Pay from your wallet →",
+    manualWalletModalTitle: "Pay with your own wallet",
+    manualWalletModalSubtitle:
+      "Already own crypto? Send USDC on Base directly from your wallet. No widget, no card — works even from X's in-app browser.",
+    manualWalletEmailLabel: "Your email",
+    manualWalletEmailHint: "We'll attach your access here — sign in anytime after payment.",
+    manualWalletContinue: "Get payment address",
+    manualWalletContinuing: "Preparing…",
+    manualWalletInstructionsTitle: "Send exactly",
+    manualWalletInstructionsNetwork: "USDC · Base network",
+    manualWalletInstructionsAddress: "To this address",
+    manualWalletCopy: "Copy address",
+    manualWalletCopied: "Copied ✓",
+    manualWalletWarning:
+      "⚠️ Only USDC on Base. Any other token or network = funds lost.",
+    manualWalletConfirming: "Waiting for your payment…",
+    manualWalletConfirmed: "✅ Payment received! PRIME is active.",
+    manualWalletEta: "Auto-confirms within ~2 minutes of settlement.",
+    manualWalletQrHint: "Scan with your wallet app",
+
     // ── "Before you pay" notice ────────────────────────────────────────────────
     noticeTitle: "Good to know",
     noticeFundraising:
-      "Your $100 goes directly to keeping PNPtv alive. One payment — lifetime access to Santino & Lex's full library, forever.",
+      "We hit our founding goal. This price is locked for life — one payment, no renewals, no price increases ever.",
     noticeEarlyAccess:
       "You lock in lifetime access to every feature we ever ship.",
     noticeInProgress:
@@ -226,10 +252,36 @@ export const strings = {
       "Soporte prioritario, siempre.",
     ],
 
+    // ── In-app browser warning (X, Instagram, Facebook embedded browsers) ────
+    inAppBrowserTitle: "Abre en tu navegador real",
+    inAppBrowserBody:
+      "Estás en el navegador interno de X/Instagram/Facebook, que bloquea pagos con tarjeta. Toca el menú ⋯ (arriba a la derecha) y elige \"Abrir en Safari\" o \"Abrir en Chrome\" para completar tu pago.",
+
+    // ── Widget-free USDC-on-Base manual wallet flow ────────────────────────
+    manualWalletCta: "¿Ya tienes USDC? Paga desde tu wallet →",
+    manualWalletModalTitle: "Paga con tu propia wallet",
+    manualWalletModalSubtitle:
+      "¿Ya tienes cripto? Envía USDC en Base directamente desde tu wallet. Sin widget, sin tarjeta — funciona incluso desde el navegador interno de X.",
+    manualWalletEmailLabel: "Tu correo",
+    manualWalletEmailHint: "Adjuntaremos tu acceso aquí — inicia sesión cuando quieras tras pagar.",
+    manualWalletContinue: "Obtener dirección",
+    manualWalletContinuing: "Preparando…",
+    manualWalletInstructionsTitle: "Envía exactamente",
+    manualWalletInstructionsNetwork: "USDC · red Base",
+    manualWalletInstructionsAddress: "A esta dirección",
+    manualWalletCopy: "Copiar dirección",
+    manualWalletCopied: "Copiado ✓",
+    manualWalletWarning:
+      "⚠️ Solo USDC en Base. Cualquier otro token o red = fondos perdidos.",
+    manualWalletConfirming: "Esperando tu pago…",
+    manualWalletConfirmed: "✅ ¡Pago recibido! PRIME activo.",
+    manualWalletEta: "Auto-confirma en ~2 minutos tras la transacción.",
+    manualWalletQrHint: "Escanea con tu wallet",
+
     // ── "Before you pay" notice ────────────────────────────────────────────────
     noticeTitle: "Bueno saber",
     noticeFundraising:
-      "Tus $100 van directamente a mantener PNPtv vivo. Un pago — acceso de por vida a la biblioteca completa de Santino y Lex, para siempre.",
+      "Alcanzamos nuestra meta fundacional. Este precio está fijo de por vida — un pago, sin renovaciones, sin aumentos.",
     noticeEarlyAccess:
       "Aseguras acceso de por vida a cada función que lancemos.",
     noticeInProgress:

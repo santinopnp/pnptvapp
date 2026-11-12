@@ -18,6 +18,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { useTutorial } from "@/hooks/useTutorial";
 import { TutorialOverlay } from "@/components/tutorial/TutorialOverlay";
+import { ManualWalletModal } from "@/components/payments/ManualWalletModal";
 import { useI18n } from "@/lib/i18n";
 import { connectSocket } from "@/lib/socket";
 
@@ -85,6 +86,7 @@ export default function Subscribe() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
+  const [showManualWallet, setShowManualWallet] = useState(false);
   // Meru state removed 2026-08-08 with the Card button.
   // Per-plan benefits expand state — plans start collapsed (N-06)
   const [expandedPlans, setExpandedPlans] = useState<Set<string>>(new Set());
@@ -995,7 +997,56 @@ export default function Subscribe() {
             <p className="mt-2 text-center text-xs text-pnp-textTertiary">
               {s.renewsMonthly}
             </p>
+            <button
+              type="button"
+              onClick={() => setShowManualWallet(true)}
+              className="mt-3 w-full h-10 rounded-xl border border-white/10 bg-white/5 hover:bg-white/8 transition-all duration-150 text-xs font-semibold text-pnp-textSecondary focus-visible:outline-none"
+            >
+              {t.lang === "es"
+                ? "¿Ya tienes USDC? Paga desde tu wallet →"
+                : "Already have USDC? Pay from your wallet →"}
+            </button>
           </div>
+        );
+      })()}
+
+      {showManualWallet && selectedPlan && (() => {
+        const plan = plans.find((p) => p.id === selectedPlan);
+        if (!plan) return null;
+        const es = t.lang === "es";
+        return (
+          <ManualWalletModal
+            mode={{ kind: "plan", planId: plan.id, priceUsd: Number(plan.price) }}
+            onClose={() => setShowManualWallet(false)}
+            s={{
+              modalTitle: es ? "Paga con tu propia wallet" : "Pay with your own wallet",
+              modalSubtitle: es
+                ? "¿Ya tienes cripto? Envía USDC en Base directamente desde tu wallet. Sin widget, sin tarjeta — funciona incluso desde el navegador interno de X."
+                : "Already own crypto? Send USDC on Base directly from your wallet. No widget, no card — works even from X's in-app browser.",
+              emailLabel: es ? "Tu correo" : "Your email",
+              emailHint: es
+                ? "Adjuntaremos tu acceso aquí — inicia sesión cuando quieras tras pagar."
+                : "We'll attach your access here — sign in anytime after payment.",
+              emailPlaceholder: "you@example.com",
+              invalidEmail: es ? "Por favor ingresa un correo válido." : "Please enter a valid email address.",
+              errorGeneric: es ? "Algo salió mal. Intenta de nuevo." : "Something went wrong. Please try again.",
+              continueLabel: es ? "Obtener dirección" : "Get payment address",
+              continuingLabel: es ? "Preparando…" : "Preparing…",
+              instructionsTitle: es ? "Envía exactamente" : "Send exactly",
+              instructionsNetwork: es ? "USDC · red Base" : "USDC · Base network",
+              instructionsAddress: es ? "A esta dirección" : "To this address",
+              copy: es ? "Copiar dirección" : "Copy address",
+              copied: es ? "Copiado ✓" : "Copied ✓",
+              warning: es
+                ? "⚠️ Solo USDC en Base. Cualquier otro token o red = fondos perdidos."
+                : "⚠️ Only USDC on Base. Any other token or network = funds lost.",
+              confirming: es ? "Esperando tu pago…" : "Waiting for your payment…",
+              confirmed: es ? "✅ ¡Pago recibido!" : "✅ Payment received!",
+              eta: es ? "Auto-confirma en ~2 minutos tras la transacción." : "Auto-confirms within ~2 minutes of settlement.",
+              qrHint: es ? "Escanea con tu wallet" : "Scan with your wallet app",
+              goHome: es ? "Ir a PNPtv!" : "Go to PNPtv!",
+            }}
+          />
         );
       })()}
 

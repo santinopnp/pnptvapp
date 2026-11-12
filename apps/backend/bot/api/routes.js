@@ -6622,6 +6622,233 @@ app.post('/api/public/nequinegocios/register', nequiRegisterLimiter, asyncHandle
   return res.json({ success: true, message: 'Registered. You will receive your activation details shortly.' });
 }));
 
+// ──────────────────────────────────────────────────────────────────────────
+// Widget-free USDC-on-Base fallback — escape hatch for users trapped in X/
+// Instagram/Facebook in-app browsers where the Privy checkout widget breaks.
+//
+// Flow:
+//   buyer enters email + planId → POST /api/public/wallet-checkout/initiate
+//   → backend creates pending checkout_payments row (mode: wallet_manual)
+//   → frontend shows address + QR + exact amount
+//   → user sends USDC on Base from their own wallet
+//   → privyCheckoutReconcileService matches inflow to pending row (by amount
+//     + time) and auto-grants entitlement
+//   → buyer signs in later via Privy email auth; entitlement is already
+//     attached to the pnptv_user_id created here (looked up by lowercased email)
+// ──────────────────────────────────────────────────────────────────────────
+
+const walletManualInitiateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  message: { ok: false, error: 'Too many attempts. Try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.ip,
+});
+
+app.post('/api/public/wallet-checkout/initiate', walletManualInitiateLimiter, asyncHandler(async (req, res) => {
+  const { planId: rawPlanId, email: rawEmail } = req.body || {};
+  const planId = typeof rawPlanId === 'string' ? rawPlanId.trim() : '';
+  const email = String(rawEmail || '').trim().toLowerCase();
+
+  if (!planId) return res.status(400).json({ ok: false, error: 'plan_id_required' });
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return res.status(400).json({ ok: false, error: 'valid_email_required' });
+  }
+
+  const PlanModel = require('../../models/planModel');
+  const plan = await PlanModel.getById(planId);
+  const rawPrice = plan ? Number(plan.price) : NaN;
+  if (!plan || !Number.isFinite(rawPrice) || rawPrice <= 0) {
+    return res.status(404).json({ ok: false, error: 'plan_not_found' });
+  }
+  if ((plan.currency || 'USD').toUpperCase() !== 'USD') {
+    return res.status(400).json({ ok: false, error: 'non_usd_plan' });
+  }
+  const amountUsd = rawPrice;
+
+  const recipientAddress = (process.env.PRIVY_SPLIT_CARLOS_ADDRESS || '').trim();
+  if (!/^0x[a-fA-F0-9]{40}$/.test(recipientAddress)) {
+    return res.status(503).json({ ok: false, error: 'receiver_not_configured' });
+  }
+
+  const { query: dbQuery } = require('../../config/postgres');
+  const cryptoMod = require('crypto');
+  const { ensureEmailCredentials } = require('../../services/userService');
+
+  const { rows: existing } = await dbQuery(
+    `SELECT id FROM users WHERE LOWER(email)=LOWER($1) AND COALESCE(is_deleted,false)=false LIMIT 1`,
+    [email]
+  );
+  let userId;
+  if (existing.length > 0) {
+    userId = existing[0].id;
+  } else {
+    userId = cryptoMod.randomUUID();
+    const firstName = email.split('@')[0].slice(0, 80) || 'Founder';
+    const rawUname = (email.split('@')[0] || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 30) || `user_${cryptoMod.randomBytes(4).toString('hex')}`;
+    const { rows: urows } = await dbQuery('SELECT 1 FROM users WHERE LOWER(username)=LOWER($1) LIMIT 1', [rawUname]);
+    const username = urows.length > 0 ? `${rawUname.slice(0, 24)}_${cryptoMod.randomBytes(3).toString('hex')}` : rawUname;
+    await dbQuery(
+      `INSERT INTO users (id, email, username, first_name, tier, role, subscription_status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, 'free', 'user', 'free', NOW(), NOW())`,
+      [userId, email, username, firstName]
+    );
+  }
+
+  try {
+    await ensureEmailCredentials(userId, email, 'en', { skipEmail: true });
+  } catch (credErr) {
+    logger.warn('wallet-checkout/initiate: credential provisioning failed (non-blocking)', { email, error: credErr.message });
+  }
+
+  const synthetic = '0x' + cryptoMod
+    .createHash('sha256')
+    .update(`wallet_manual|${userId}|${planId}|${Date.now()}|${cryptoMod.randomBytes(4).toString('hex')}`)
+    .digest('hex');
+
+  const { rows: ins } = await dbQuery(
+    `INSERT INTO checkout_payments
+       (tx_hash, plan_id, pnptv_user_id, amount_usd, recipient_address, chain, token, status, buyer_email, metadata)
+     VALUES ($1, $2, $3, $4, $5, 'base', 'USDC', 'pending', $6, $7::jsonb)
+     RETURNING id`,
+    [synthetic, planId, userId, amountUsd, recipientAddress, email, JSON.stringify({ mode: 'wallet_manual' })]
+  );
+  const paymentId = ins[0].id;
+
+  setImmediate(async () => {
+    try {
+      const slackOps = require('../../services/slackOpsService');
+      if (slackOps.notifyPaymentPending) {
+        await slackOps.notifyPaymentPending({
+          orderId: `PNP-${paymentId}`,
+          userId: String(userId),
+          amount: amountUsd,
+          currency: 'USD',
+          plan: plan.display_name || plan.name || planId,
+          provider: 'Manual wallet (USDC on Base)',
+        });
+      }
+    } catch {}
+  });
+
+  return res.json({
+    ok: true,
+    paymentId,
+    amountUsd,
+    recipientAddress,
+    chain: 'base',
+    currency: 'USDC',
+    pnptvUserId: userId,
+  });
+}));
+
+// POST /api/public/donate/wallet-initiate — widget-free donation flow.
+// Same shape as /api/public/wallet-checkout/initiate but takes an ad-hoc
+// amountUsd and records with kind='donation' so the reconciler writes to the
+// donations table + fires the badge/shoutout instead of granting a plan.
+app.post('/api/public/donate/wallet-initiate', walletManualInitiateLimiter, asyncHandler(async (req, res) => {
+  const { amountUsd: rawAmount, email: rawEmail } = req.body || {};
+  const email = String(rawEmail || '').trim().toLowerCase();
+  const amountUsd = Number(rawAmount);
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return res.status(400).json({ ok: false, error: 'valid_email_required' });
+  }
+  if (!Number.isFinite(amountUsd) || amountUsd < 1 || amountUsd > 10000) {
+    return res.status(400).json({ ok: false, error: 'amount_out_of_range' });
+  }
+
+  const recipientAddress = (process.env.PRIVY_SPLIT_CARLOS_ADDRESS || '').trim();
+  if (!/^0x[a-fA-F0-9]{40}$/.test(recipientAddress)) {
+    return res.status(503).json({ ok: false, error: 'receiver_not_configured' });
+  }
+
+  const { query: dbQuery } = require('../../config/postgres');
+  const cryptoMod = require('crypto');
+  const { ensureEmailCredentials } = require('../../services/userService');
+
+  const { rows: existing } = await dbQuery(
+    `SELECT id FROM users WHERE LOWER(email)=LOWER($1) AND COALESCE(is_deleted,false)=false LIMIT 1`,
+    [email]
+  );
+  let userId;
+  if (existing.length > 0) {
+    userId = existing[0].id;
+  } else {
+    userId = cryptoMod.randomUUID();
+    const firstName = email.split('@')[0].slice(0, 80) || 'Donor';
+    const rawUname = (email.split('@')[0] || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 30) || `user_${cryptoMod.randomBytes(4).toString('hex')}`;
+    const { rows: urows } = await dbQuery('SELECT 1 FROM users WHERE LOWER(username)=LOWER($1) LIMIT 1', [rawUname]);
+    const username = urows.length > 0 ? `${rawUname.slice(0, 24)}_${cryptoMod.randomBytes(3).toString('hex')}` : rawUname;
+    await dbQuery(
+      `INSERT INTO users (id, email, username, first_name, tier, role, subscription_status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, 'free', 'user', 'free', NOW(), NOW())`,
+      [userId, email, username, firstName]
+    );
+  }
+
+  try {
+    await ensureEmailCredentials(userId, email, 'en', { skipEmail: true });
+  } catch (credErr) {
+    logger.warn('donate/wallet-initiate: credential provisioning failed (non-blocking)', { email, error: credErr.message });
+  }
+
+  const synthetic = '0x' + cryptoMod
+    .createHash('sha256')
+    .update(`donation_manual|${userId}|${amountUsd}|${Date.now()}|${cryptoMod.randomBytes(4).toString('hex')}`)
+    .digest('hex');
+
+  const { rows: ins } = await dbQuery(
+    `INSERT INTO checkout_payments
+       (tx_hash, plan_id, pnptv_user_id, amount_usd, recipient_address, chain, token, status, kind, buyer_email, metadata)
+     VALUES ($1, 'donation', $2, $3, $4, 'base', 'USDC', 'pending', 'donation', $5, $6::jsonb)
+     RETURNING id`,
+    [synthetic, userId, amountUsd, recipientAddress, email, JSON.stringify({ mode: 'wallet_manual' })]
+  );
+  const paymentId = ins[0].id;
+
+  setImmediate(async () => {
+    try {
+      const slackOps = require('../../services/slackOpsService');
+      if (slackOps.notifyPaymentPending) {
+        await slackOps.notifyPaymentPending({
+          orderId: `PNP-${paymentId}`,
+          userId: String(userId),
+          amount: amountUsd,
+          currency: 'USD',
+          plan: 'Donation',
+          provider: 'Manual wallet (USDC on Base)',
+        });
+      }
+    } catch {}
+  });
+
+  return res.json({
+    ok: true,
+    paymentId,
+    amountUsd,
+    recipientAddress,
+    chain: 'base',
+    currency: 'USDC',
+    pnptvUserId: userId,
+  });
+}));
+
+// GET /api/public/wallet-checkout/status/:paymentId — light polling endpoint
+// so the frontend can show "confirmed" without a full session refresh.
+app.get('/api/public/wallet-checkout/status/:paymentId', asyncHandler(async (req, res) => {
+  const id = parseInt(req.params.paymentId, 10);
+  if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ ok: false, error: 'invalid_id' });
+  const { query: dbQuery } = require('../../config/postgres');
+  const { rows } = await dbQuery(
+    `SELECT status, fulfilled_at FROM checkout_payments WHERE id=$1 LIMIT 1`,
+    [id]
+  );
+  if (!rows[0]) return res.status(404).json({ ok: false, error: 'not_found' });
+  return res.json({ ok: true, status: rows[0].status, fulfilledAt: rows[0].fulfilled_at });
+}));
+
 // GET /api/webapp/admin/nequinegocios — list Nequi Negocios activations
 app.get('/api/webapp/admin/nequinegocios', requireSessionAuth, adminGuard, asyncHandler(async (req, res) => {
   const { query: dbQuery } = require('../../config/postgres');
@@ -16051,6 +16278,33 @@ app.get('/api/privy/payment-method', requireSessionAuth, asyncHandler(async (req
   return res.json({ ok: true, ...config });
 }));
 
+// GET /api/privy/wallet-offer — read a user's Wallet Awakening campaign offer
+// from Redis (key written by the broadcast script). Read-only; no mutations.
+app.get('/api/privy/wallet-offer', requireSessionAuth, asyncHandler(async (req, res) => {
+  const userId = req.session?.user?.id;
+  const key = `wallet-offer:${userId}`;
+  const raw = await redisClient.get(key);
+  if (!raw) {
+    return res.json({ tier: null });
+  }
+  let offer;
+  try {
+    offer = JSON.parse(raw);
+  } catch {
+    return res.json({ tier: null });
+  }
+  const deepLink = offer.tier === 'gold'
+    ? '/subscribe?plan=wallet-prime-activation'
+    : '/subscribe?plan=wallet-rush-2x';
+  return res.json({
+    tier:        offer.tier,
+    balanceUsd:  offer.balanceUsd,
+    offerPlan:   offer.offerPlan,
+    expiresAt:   offer.expiresAt,
+    deepLink,
+  });
+}));
+
 // POST /api/refund/request — file a 72h-review refund request for a
 // confirmed on-chain payment the caller owns.
 app.post('/api/refund/request', requireSessionAuth, asyncHandler(async (req, res) => {
@@ -16185,13 +16439,31 @@ app.post('/api/wallet/checkout/initiate', walletSpendLimiter, requireSessionAuth
     return res.status(err.status || 400).json({ error: err.message });
   }
 
+  // Wallet Awakening 2× Rush bonus — if user has an active silver offer key and is
+  // buying Rush tokens with USDC, double the token grant (same price, 2× tokens).
+  let effectiveMetadata = metadata;
+  if (surface === 'rush' && rail === 'usdc' && resolvedSpec?.tokens) {
+    try {
+      const { redis: _offerRedis } = require('../../config/redis');
+      const _offerRaw = await _offerRedis.get(`wallet-offer:${userId}`);
+      if (_offerRaw) {
+        const _offer = JSON.parse(_offerRaw);
+        if (_offer.tier === 'silver') {
+          resolvedSpec = { ...resolvedSpec, tokens: resolvedSpec.tokens * 2 };
+          effectiveMetadata = { ...(metadata || {}), offer: 'wallet-rush-2x' };
+          logger.info('[wallet/checkout] Wallet Awakening 2× Rush applied', { userId, tokens: resolvedSpec.tokens });
+        }
+      }
+    } catch (_) { /* non-fatal — proceed at standard rate */ }
+  }
+
   // Ru$h rail: allowGifted decided server-side, only for santinofurioso first sub.
   const allowGifted = await _shouldAllowGifted(String(userId), surface, resolvedSpec, dbQuery);
 
   try {
     if (rail === 'usdc') {
       const result = await walletCheckoutService.initiateUsdcPurchase({
-        userId, surface, amountUsd, entitlementSpec: resolvedSpec, metadata,
+        userId, surface, amountUsd, entitlementSpec: resolvedSpec, metadata: effectiveMetadata,
       });
       return res.json({ ok: true, rail, ...result });
     }
