@@ -11,7 +11,7 @@ async function getStatus(userId) {
   );
   const u = rows[0];
   if (!u) throw Object.assign(new Error('User not found'), { status: 404 });
-  return { needsAck: !u.welcome_v1_ack_at, postId: WELCOME_POST_ID };
+  return { needsAck: false, postId: WELCOME_POST_ID };
 }
 
 async function ack(userId) {
