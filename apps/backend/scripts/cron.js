@@ -28,6 +28,7 @@ const { failStuckVideoUploads } = require(path.join(backendPath, 'services/chann
 const { sendPendingNotifications, reconcileReminders } = require(path.join(backendPath, 'services/callNotificationService'));
 const PrivateCallBookingService = require(path.join(backendPath, 'services/privateCallBookingService'));
 const autoReplyService = require(path.join(backendPath, 'services/autoReplyService'));
+const paymentRecoveryDmService = require(path.join(backendPath, 'services/paymentRecoveryDmService'));
 
 /**
  * Initialize and start cron jobs
@@ -148,6 +149,19 @@ const startCronJobs = async (bot = null) => {
         }
       } catch (error) {
         logger.error('Error in abandoned-payment-dm cron:', error);
+      }
+    });
+
+    // Remitly recovery DM — every 15 min, offset by 2 min so it doesn't
+    // collide with the above abandoned-payment-dm. Sends DM + email with
+    // Remitly fallback instructions to users whose checkout_payments has
+    // been pending 30 min–24 h.
+    cron.schedule(process.env.REMITLY_RECOVERY_CRON || '2,17,32,47 * * * *', async () => {
+      try {
+        const summary = await paymentRecoveryDmService.runSweep();
+        if (summary.total > 0) logger.info('[paymentRecoveryDm] results', summary);
+      } catch (err) {
+        logger.error('Error in paymentRecoveryDm cron:', err);
       }
     });
 

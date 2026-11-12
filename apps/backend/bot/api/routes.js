@@ -25595,7 +25595,40 @@ app.post('/api/admin/checkout-payments/:id/resolve', requireSessionAuth, adminGu
   const { fulfillCheckoutPayment } = require('../../services/privyCheckoutService');
   const result = await fulfillCheckoutPayment(id);
   logger.info('[admin/checkout-payments] confirmed', { id, adminId, fulfilled: result.fulfilled });
+
+  // If this payment had a Remitly recovery pack sent, stamp the log so we
+  // can later reconcile Remitly-activated $ against the 35/35/20/10 split.
+  const notes = typeof req.body?.remitlyNotes === 'string' ? req.body.remitlyNotes.slice(0, 500) : null;
+  await query(
+    `UPDATE remitly_recovery_log
+        SET activated_at = NOW(),
+            activated_by = $2,
+            activation_notes = COALESCE($3, activation_notes)
+      WHERE checkout_payment_id = $1 AND activated_at IS NULL`,
+    [id, adminId, notes]
+  ).catch((err) => logger.warn('[admin/checkout-payments] remitly stamp failed', { id, err: err.message }));
+
   return res.json({ ok: true, status: 'confirmed', fulfilled: result.fulfilled, reason: result.reason || null });
+}));
+
+// GET /api/admin/remitly-recovery — list active (unactivated) recovery pings
+// so Santino can see who to expect a Remitly DM from. Newest first.
+app.get('/api/admin/remitly-recovery', requireSessionAuth, adminGuard, asyncHandler(async (req, res) => {
+  const activated = req.query.activated === 'true';
+  const { rows } = await query(`
+    SELECT r.id, r.checkout_payment_id, r.pnptv_user_id, r.buyer_email,
+           r.amount_usd, r.plan_id, r.dm_sent_at, r.email_sent_at,
+           r.activated_at, r.activated_by, r.activation_notes,
+           u.username, u.first_name,
+           cp.status AS payment_status
+      FROM remitly_recovery_log r
+      JOIN users u ON u.id = r.pnptv_user_id
+      LEFT JOIN checkout_payments cp ON cp.id = r.checkout_payment_id
+     WHERE (r.activated_at IS NULL) = $1
+     ORDER BY r.created_at DESC
+     LIMIT 200
+  `, [!activated]);
+  return res.json({ ok: true, rows });
 }));
 
 /**
