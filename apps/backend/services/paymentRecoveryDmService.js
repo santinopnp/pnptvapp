@@ -60,10 +60,14 @@ When you send it, DM me here with a screenshot and I'll activate your PRIME righ
 }
 
 async function _candidates() {
-  // DISTINCT ON picks the newest pending row per user, which is the most likely
-  // intent signal. Excludes Santino (SENDER_ID) and anyone we've DM'd for
-  // recovery in the last USER_DEDUP_HRS.
-  const sql = `
+  // Two groups:
+  //   • USER rows (pnptv_user_id present) — DM + email, dedup by user over 24h
+  //   • ORPHAN rows (pnptv_user_id NULL, Meld on-ramp pre-verify) — email only,
+  //     dedup by buyer_email over 24h
+  //
+  // Both filters: pending status, 30 min – 24h age, not already in recovery log,
+  // and (for users) not Santino himself.
+  const sqlUsers = `
     SELECT DISTINCT ON (cp.pnptv_user_id)
            cp.id        AS payment_id,
            cp.pnptv_user_id,
@@ -87,13 +91,46 @@ async function _candidates() {
        AND cp.pnptv_user_id NOT IN (
          SELECT r.pnptv_user_id
            FROM remitly_recovery_log r
-          WHERE r.dm_sent_at > NOW() - (INTERVAL '1 hour' * ${USER_DEDUP_HRS})
+          WHERE r.pnptv_user_id IS NOT NULL
+            AND r.dm_sent_at > NOW() - (INTERVAL '1 hour' * ${USER_DEDUP_HRS})
        )
      ORDER BY cp.pnptv_user_id, cp.created_at DESC
-     LIMIT ${MAX_PER_RUN}
   `;
-  const { rows } = await query(sql, [SENDER_ID]);
-  return rows;
+
+  const sqlOrphans = `
+    SELECT DISTINCT ON (LOWER(cp.buyer_email))
+           cp.id        AS payment_id,
+           NULL::text   AS pnptv_user_id,
+           cp.buyer_email,
+           cp.amount_usd,
+           cp.plan_id,
+           COALESCE(p.display_name, p.name, cp.plan_id) AS plan_label,
+           'en'         AS language
+      FROM checkout_payments cp
+      LEFT JOIN plans p ON p.id = cp.plan_id
+     WHERE cp.status = 'pending'
+       AND cp.pnptv_user_id IS NULL
+       AND cp.buyer_email IS NOT NULL
+       AND cp.created_at < NOW() - INTERVAL '${THRESHOLD_MIN} minutes'
+       AND cp.created_at > NOW() - (INTERVAL '1 hour' * ${MAX_LOOKBACK_HRS})
+       AND NOT EXISTS (
+         SELECT 1 FROM remitly_recovery_log r
+          WHERE r.checkout_payment_id = cp.id
+       )
+       AND LOWER(cp.buyer_email) NOT IN (
+         SELECT LOWER(r.buyer_email)
+           FROM remitly_recovery_log r
+          WHERE r.buyer_email IS NOT NULL
+            AND r.email_sent_at > NOW() - (INTERVAL '1 hour' * ${USER_DEDUP_HRS})
+       )
+     ORDER BY LOWER(cp.buyer_email), cp.created_at DESC
+  `;
+
+  const [{ rows: userRows }, { rows: orphanRows }] = await Promise.all([
+    query(sqlUsers, [SENDER_ID]),
+    query(sqlOrphans),
+  ]);
+  return [...userRows, ...orphanRows].slice(0, MAX_PER_RUN);
 }
 
 async function _sendDm(recipientId, content) {
@@ -160,17 +197,24 @@ async function runSweep() {
     return { total: 0 };
   }
 
-  let dmSent = 0, emailSent = 0, logged = 0, errors = 0;
+  let dmSent = 0, emailSent = 0, logged = 0, errors = 0, orphanEmailOnly = 0;
 
   for (const row of candidates) {
     const lang = String(row.language || '').toLowerCase().startsWith('es') ? 'es' : 'en';
     const amount = Number(row.amount_usd);
     const planLabel = row.plan_label || row.plan_id || 'PRIME';
     const content = _buildCopy(lang, amount, planLabel);
+    const isOrphan = !row.pnptv_user_id;
 
     try {
-      await _sendDm(row.pnptv_user_id, content);
-      dmSent++;
+      let dmAt = null;
+      if (!isOrphan) {
+        await _sendDm(row.pnptv_user_id, content);
+        dmSent++;
+        dmAt = new Date();
+      } else {
+        orphanEmailOnly++;
+      }
 
       const emailAt = await _sendEmail(row.buyer_email, lang, content);
       if (emailAt) emailSent++;
@@ -178,9 +222,9 @@ async function runSweep() {
       await query(`
         INSERT INTO remitly_recovery_log
           (checkout_payment_id, pnptv_user_id, buyer_email, amount_usd, plan_id, dm_sent_at, email_sent_at)
-        VALUES ($1, $2, $3, $4, $5, NOW(), $6)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT (checkout_payment_id) DO NOTHING
-      `, [row.payment_id, row.pnptv_user_id, row.buyer_email, amount, row.plan_id, emailAt]);
+      `, [row.payment_id, row.pnptv_user_id, row.buyer_email, amount, row.plan_id, dmAt, emailAt]);
       logged++;
 
       setImmediate(async () => {
@@ -189,11 +233,11 @@ async function runSweep() {
           if (slackOps.notifyPaymentPending) {
             await slackOps.notifyPaymentPending({
               orderId: `PNP-${row.payment_id}`,
-              userId: String(row.pnptv_user_id),
+              userId: row.pnptv_user_id ? String(row.pnptv_user_id) : row.buyer_email,
               amount,
               currency: 'USD',
               plan: planLabel,
-              provider: 'Remitly recovery DM',
+              provider: isOrphan ? 'Remitly recovery EMAIL (orphan)' : 'Remitly recovery DM+EMAIL',
             });
           }
         } catch { /* fire-and-forget */ }
@@ -204,7 +248,7 @@ async function runSweep() {
     }
   }
 
-  const summary = { total: candidates.length, dmSent, emailSent, logged, errors, durationMs: Date.now() - started };
+  const summary = { total: candidates.length, dmSent, emailSent, orphanEmailOnly, logged, errors, durationMs: Date.now() - started };
   logger.info('[paymentRecoveryDm] sweep complete', summary);
   return summary;
 }
