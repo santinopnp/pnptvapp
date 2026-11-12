@@ -21,7 +21,6 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { useCategoryLauncher } from "@/context/CategoryLauncherContext";
 import { UserAvatar } from "@/components/UserAvatar";
 import { FeaturedModelInterstitial, PnpFamWelcomeGate } from "@/components/badges/PnpFamWelcomeGate";
-import { PromoPostModal } from "@/components/PromoPostModal";
 import { InAppBrowserOverlay } from "@/components/InAppBrowserOverlay";
 import { MenPageBanner } from "@/components/AdSlot";
 import { Toast } from "@/components/Toast";
@@ -2233,9 +2232,6 @@ export function Layout() {
           Facebook, TikTok, GSA. Android auto-redirects via intent://; iOS shows
           instructions overlay since WKWebView can't be programmatically escaped. */}
       <InAppBrowserOverlay />
-
-      {/* Fundraiser promo — once per session for all verified users */}
-      <PromoPostModal />
 
       {/* PNP Fam one-time welcome modal — auto-fires for fam members OR on
           ?preview=pnp-fam-welcome (Santino canary). */}
