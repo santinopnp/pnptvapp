@@ -15,6 +15,7 @@ import { CrystalCreatorsRow } from "@/components/crystal/CrystalCreatorsRow";
 import { AdSlot } from "@/components/AdSlot";
 import { PrimeRewardCard } from "@/components/PrimeRewardCard";
 import { CRYSTAL_UI_ENABLED, getCryptoGuideStatus } from "@/lib/api";
+import { WalletActivationBanner } from "@/components/WalletActivationBanner";
 
 const ChatEmbedded = lazy(() => import("@/pages/Chat"));
 
@@ -314,6 +315,9 @@ export default function Home() {
           </button>
         </div>
       )}
+
+      {/* Wallet Awakening campaign banner — renders nothing when no active offer */}
+      {isAuthenticated && <WalletActivationBanner />}
 
       {/* Dashboard: Welcome + Latest Posts + Events — only in home view */}
       {isAuthenticated && viewMode === "home" && (

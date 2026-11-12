@@ -28,4 +28,8 @@ sleep 5
 docker exec npm-proxy nginx -s reload
 echo "[revert] pnptv-web deployed and npm-proxy reloaded"
 
+# 6. Re-enable recurring lifetime100 promo cron
+sed -i 's|^# FLASH-PAUSED.*||; s|^# 0 \*/6 \* \* \* root /opt/pnptvapp/scripts/run-lifetime100-promo.sh|0 */6 * * * root /opt/pnptvapp/scripts/run-lifetime100-promo.sh|' /etc/cron.d/pnptv-lifetime100-promo
+echo "[revert] lifetime100 promo cron re-enabled"
+
 echo "[revert] ✅ Flash sale reverted at $(date)"

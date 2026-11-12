@@ -32,6 +32,32 @@ const promotionalPlans = [
     isPromo: true,
     hidden: true,
   },
+  {
+    id: 'wallet-prime-activation',
+    sku: 'EASYBOTS-PNP-WALLET-PRIME',
+    name: 'Wallet Activation — PRIME Annual',
+    display_name: '1 Year of PRIME',
+    tier: 'PRIME',
+    price: 29.99,
+    currency: 'USD',
+    duration: 365,
+    isPromo: true,
+    hidden: true,
+    add_ons: [{ id: 'prime', duration_days: 365, is_lifetime: false }],
+  },
+  {
+    id: 'wallet-rush-2x',
+    sku: 'EASYBOTS-PNP-WALLET-RUSH-2X',
+    name: 'Wallet Activation — Rush 2× Bonus',
+    display_name: 'Rush 2× Bonus',
+    tier: 'RUSH',
+    surface: 'rush',
+    price: null,           // variable — user pays their wallet balance
+    currency: 'USD',
+    tokensPerUsd: 12,      // 2× the standard 6
+    isPromo: true,
+    hidden: true,
+  },
 ];
 
 module.exports = promotionalPlans;

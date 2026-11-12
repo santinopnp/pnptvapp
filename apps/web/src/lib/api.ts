@@ -12207,3 +12207,19 @@ export function adminCreateManualBooking(data: {
 }): Promise<{ success: boolean; bookingId: string; roomUrl: string; startAt: string; endAt: string; durationMinutes: number }> {
   return request('/api/webapp/admin/bookings/manual', { method: 'POST', body: data });
 }
+
+// --- Wallet Activation Campaign ---
+
+export type WalletOfferTier = 'gold' | 'silver';
+
+export interface WalletOfferResponse {
+  tier: WalletOfferTier | null;
+  balanceUsd?: number;
+  offerPlan?: string;
+  expiresAt?: string;
+  deepLink?: string;
+}
+
+export function getWalletOffer(): Promise<WalletOfferResponse> {
+  return request<WalletOfferResponse>('/api/privy/wallet-offer');
+}

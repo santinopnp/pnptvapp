@@ -7,6 +7,11 @@ function SubscribeRedirect() {
   const [params] = useSearchParams();
   useEffect(() => {
     const plan  = params.get("plan");
+    // wallet-rush-2x is a token purchase promo — route to the token checkout flow
+    if (plan === 'wallet-rush-2x') {
+      window.location.replace('/checkout?type=tokens');
+      return;
+    }
     const promo = params.get("promo");
     const via   = params.get("via");
     const ret   = params.get("return");
