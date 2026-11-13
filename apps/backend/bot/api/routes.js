@@ -4583,69 +4583,77 @@ app.post('/api/webapp/auth/enable-pnptv-id', requireSessionAuth, enablePnptvIdLi
     return res.status(409).json({ success: false, error: 'EMAIL_TAKEN', message: 'That email is already linked to another PNPtv account.' });
   }
 
-  // Resolve Authentik user pk from our stored sub
-  const authentikPk = await AuthentikService._getUserPkBySub(sub);
-  if (!authentikPk) {
-    logger.error('[enable-pnptv-id] Authentik user not found for sub', { userId: user.id, sub });
-    return res.status(500).json({ success: false, error: 'AUTHENTIK_LOOKUP_FAILED', message: 'Could not locate your identity in our identity provider.' });
-  }
-
-  // Update Authentik email
-  const emailUpdated = await AuthentikService.updateUserEmail(authentikPk, rawEmail);
-  if (!emailUpdated) {
-    return res.status(500).json({ success: false, error: 'AUTHENTIK_UPDATE_FAILED', message: 'Failed to update your email at our identity provider.' });
-  }
-
-  // Mirror the email change in the PNPtv DB
+  // Save the email to PNPtv DB FIRST. This is the primary goal of this
+  // endpoint from the user's perspective — payments, receipts, and the
+  // email-collection campaign all depend on users.email. The Authentik
+  // password-setup flow below is secondary and is skipped gracefully when
+  // the identity service is unreachable (e.g. authentik-server crashlooping
+  // on a missing secret key).
   try {
     await pool.query(
       `UPDATE users SET email = $1, updated_at = NOW() WHERE id = $2`,
       [rawEmail, user.id]
     );
   } catch (dbErr) {
-    logger.error('[enable-pnptv-id] Failed to update PNPtv DB email (Authentik already updated)', { userId: user.id, error: dbErr.message });
-    // Non-fatal — Authentik is the source of truth for login
+    logger.error('[enable-pnptv-id] Failed to save email to PNPtv DB', { userId: user.id, error: dbErr.message });
+    return res.status(500).json({ success: false, error: 'EMAIL_SAVE_FAILED', message: 'Could not save your email. Please try again.' });
   }
 
-  // Generate a one-time recovery link at Authentik and email it via our SMTP
-  const recoveryLink = await AuthentikService.generateRecoveryLink(authentikPk);
-  if (!recoveryLink) {
-    return res.status(500).json({ success: false, error: 'RECOVERY_LINK_FAILED', message: 'Could not generate a set-password link. Please try again.' });
-  }
-
+  // Try the Authentik side. ANY failure here (unreachable, 5xx, timeout,
+  // DNS error) is degraded to a non-fatal warning — the email is already
+  // saved so the primary goal is complete.
+  let passwordLinkSent = false;
   try {
-    const EmailService = require('../../services/emailservice');
-    const escape = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-    const displayName = user.displayName || user.firstName || user.username || 'there';
-    await EmailService.send({
-      to: rawEmail,
-      subject: 'Set your PNPtv ID password',
-      html: `
-        <div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#111;">
-          <h2 style="color:#D4007A;margin:0 0 16px;">Welcome to PNPtv ID login</h2>
-          <p>Hey ${escape(displayName)},</p>
-          <p>You asked to enable <strong>email + password</strong> login for your PNPtv account. Click the button below to set a password — the link is one-time use and expires shortly.</p>
-          <p style="text-align:center;margin:28px 0;">
-            <a href="${escape(recoveryLink)}" style="display:inline-block;background:linear-gradient(135deg,#D4007A,#E69138);color:#fff;text-decoration:none;padding:14px 28px;border-radius:10px;font-weight:700;">Set my password</a>
-          </p>
-          <p style="color:#666;font-size:13px;">If the button doesn't work, paste this link into your browser:<br><span style="word-break:break-all;">${escape(recoveryLink)}</span></p>
-          <p style="color:#666;font-size:13px;">If you didn't request this, you can ignore this email — your account stays as it was.</p>
-          <hr style="border:none;border-top:1px solid #eee;margin:24px 0;">
-          <p style="color:#999;font-size:12px;">PNPtv! · <a href="https://pnptv.app" style="color:#999;">pnptv.app</a></p>
-        </div>
-      `,
+    const authentikPk = await AuthentikService._getUserPkBySub(sub);
+    if (!authentikPk) {
+      logger.warn('[enable-pnptv-id] Authentik user not found for sub — skipping password flow', { userId: user.id, sub });
+    } else {
+      const emailUpdated = await AuthentikService.updateUserEmail(authentikPk, rawEmail);
+      if (!emailUpdated) {
+        logger.warn('[enable-pnptv-id] Authentik email update failed — email still saved to PNPtv DB', { userId: user.id });
+      } else {
+        const recoveryLink = await AuthentikService.generateRecoveryLink(authentikPk);
+        if (recoveryLink) {
+          const EmailService = require('../../services/emailservice');
+          const escape = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+          const displayName = user.displayName || user.firstName || user.username || 'there';
+          await EmailService.send({
+            to: rawEmail,
+            subject: 'Set your PNPtv ID password',
+            html: `
+              <div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#111;">
+                <h2 style="color:#D4007A;margin:0 0 16px;">Welcome to PNPtv ID login</h2>
+                <p>Hey ${escape(displayName)},</p>
+                <p>You asked to enable <strong>email + password</strong> login for your PNPtv account. Click the button below to set a password — the link is one-time use and expires shortly.</p>
+                <p style="text-align:center;margin:28px 0;">
+                  <a href="${escape(recoveryLink)}" style="display:inline-block;background:linear-gradient(135deg,#D4007A,#E69138);color:#fff;text-decoration:none;padding:14px 28px;border-radius:10px;font-weight:700;">Set my password</a>
+                </p>
+                <p style="color:#666;font-size:13px;">If the button doesn't work, paste this link into your browser:<br><span style="word-break:break-all;">${escape(recoveryLink)}</span></p>
+                <p style="color:#666;font-size:13px;">If you didn't request this, you can ignore this email — your account stays as it was.</p>
+                <hr style="border:none;border-top:1px solid #eee;margin:24px 0;">
+                <p style="color:#999;font-size:12px;">PNPtv! · <a href="https://pnptv.app" style="color:#999;">pnptv.app</a></p>
+              </div>
+            `,
+          });
+          passwordLinkSent = true;
+        }
+      }
+    }
+  } catch (authentikErr) {
+    logger.warn('[enable-pnptv-id] Authentik unreachable — email saved, password flow skipped', {
+      userId: user.id, error: authentikErr.message,
     });
-  } catch (mailErr) {
-    logger.error('[enable-pnptv-id] Failed to send recovery email', { userId: user.id, error: mailErr.message });
-    return res.status(500).json({ success: false, error: 'EMAIL_SEND_FAILED', message: 'We saved your email but could not send the set-password link. Please try again.' });
   }
 
-  logger.info('[enable-pnptv-id] PNPtv ID login enabled for user', { userId: user.id, sub });
+  logger.info('[enable-pnptv-id] Email saved', { userId: user.id, sub, passwordLinkSent });
 
   res.json({
     success: true,
-    message: 'Check your email for a link to set your password.',
     email: rawEmail,
+    passwordLinkSent,
+    message: passwordLinkSent
+      ? 'Check your email for a link to set your password.'
+      : 'Email saved! A password-setup link will be sent once our identity service is back online.',
   });
 }));
 
