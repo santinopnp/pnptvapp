@@ -24786,8 +24786,13 @@ app.get('/api/public/banner-promotions/active', asyncHandler(async (_req, res) =
 //   4. On success, req.checkoutPrivy = { userId } is set
 
 const checkoutVerifyLimiter = rateLimit({
+  // Raised from 8 → 20 on 2026-11-13: a real buyer (angelalfaru@icloud.com)
+  // tried 3× during a failing Meld flow + 2× during flash sale and hit the
+  // cap on their first flash attempt. 8/5min was blocking legit retry
+  // behavior. 20/5min still blocks abuse but leaves room for genuine card
+  // retries after Meld declines.
   windowMs: 5 * 60 * 1000,
-  max: 8,
+  max: 20,
   keyGenerator: (req) => req.session?.user?.id || req.ip,
   handler: (_req, res) => res.status(429).json({ ok: false, error: 'Too many checkout verify requests. Wait a few minutes.', code: 'RATE_LIMITED' }),
   standardHeaders: true,
