@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useI18n } from "@/lib/i18n";
 
@@ -27,7 +26,6 @@ function formatCountdown(ms: number, es: boolean): string {
 export function FlashOfferBanner() {
   const { isAuthenticated } = useAuth();
   const t = useI18n();
-  const navigate = useNavigate();
   const es = t.lang === "es";
 
   const [status, setStatus] = useState<FlashStatus | null>(null);
@@ -95,7 +93,7 @@ export function FlashOfferBanner() {
       </div>
       <button
         type="button"
-        onClick={() => navigate("/lifetime100")}
+        onClick={() => { window.location.href = "/lifetime100"; }}
         className="flex-shrink-0 px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-bold text-pnp-bg bg-white hover:bg-white/95 active:scale-95 transition-all shadow"
         style={{ color: "#1a0a1e" }}
       >
