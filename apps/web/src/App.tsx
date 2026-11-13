@@ -27,6 +27,9 @@ import { NotificationPermissionPrompt } from "@/components/NotificationPermissio
 import { PermissionOnboarding } from "@/components/PermissionOnboarding";
 import { InstallPill } from "@/components/InstallPill";
 import { PushNotificationPill } from "@/components/PushNotificationPill";
+import { IosPwaInstallBanner } from "@/components/IosPwaInstallBanner";
+import { PushInterstitial } from "@/components/PushInterstitial";
+import { subscribeToPush } from "@/lib/pushNotifications";
 import { UpdateAvailableModal } from "@/components/UpdateAvailableModal";
 import { useAuth } from "@/hooks/useAuth";
 import { useTier } from "@/hooks/useTier";
@@ -591,16 +594,34 @@ function AppOverlays() {
 
   const upsellHiddenPath = PRIME_UPSELL_HIDE_PATHS.some(p => pathname.startsWith(p));
   const showUpsell = isAuthenticated && isFree && !upsellDismissed && !upsellHiddenPath;
+  // Silent push recovery: if the user already granted permission but has no
+  // active subscription (e.g. VAPID rotation wiped it), re-subscribe without
+  // any user interaction — they already said yes.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (!("PushManager" in window) || !("serviceWorker" in navigator)) return;
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    const KEY = "pnptv:push:silent-resub-tried";
+    if (sessionStorage.getItem(KEY)) return; // only once per tab
+    sessionStorage.setItem(KEY, "1");
+    navigator.serviceWorker.ready.then((reg) =>
+      reg.pushManager.getSubscription().then((sub) => {
+        if (!sub) subscribeToPush().catch(() => {});
+      })
+    ).catch(() => {});
+  }, [isAuthenticated]);
+
   useDocumentDir();
   useScreenCaptureGuard();
   usePartnerGroupAttribution();
   return (
     <>
       <PermissionOnboarding isAuthenticated={isAuthenticated} />
-      <NotificationPermissionPrompt isAuthenticated={isAuthenticated} />
       <InstallPill />
       <TelegramOpenInBrowserBanner />
       <PushNotificationPill />
+      <IosPwaInstallBanner />
+      <PushInterstitial isAuthenticated={isAuthenticated} />
       <UpdateAvailableModal />
       <FloatingCallOverlay />
       {showUpsell && (

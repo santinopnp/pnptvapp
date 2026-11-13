@@ -95,16 +95,32 @@ export function PushNotificationPill() {
   const pathname = useExternalPathname();
   const [eligibleAt, setEligibleAt] = useState<number | null>(null);
   const [installPillActive, setInstallPillActive] = useState<boolean>(false);
-  const [open, setOpen] = useState(false);
   const [state, setState] = useState<State>("idle");
   const [tick, setTick] = useState(0); // forces re-eval when storage changes
+  const [rewardToast, setRewardToast] = useState(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Mount timer: only become eligible after MOUNT_DELAY_MS on the app.
   useEffect(() => {
     if (!isPushSupported()) return;
-    if (typeof Notification !== "undefined" && Notification.permission !== "default") return;
-    const id = setTimeout(() => setEligibleAt(Date.now()), MOUNT_DELAY_MS);
+    const id = setTimeout(async () => {
+      // If browser already granted permission but subscription is gone (e.g. VAPID
+      // rotation), silently re-subscribe without showing the pill.
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        try {
+          const reg = await navigator.serviceWorker.ready;
+          const existing = await reg.pushManager.getSubscription();
+          if (!existing) {
+            // Re-subscribe silently — user already said yes
+            await subscribeToPush();
+          }
+        } catch { /* non-fatal */ }
+        return; // don't show pill for granted users
+      }
+      if (typeof Notification !== "undefined" && Notification.permission === "denied") return;
+      setEligibleAt(Date.now());
+    }, MOUNT_DELAY_MS);
     return () => clearTimeout(id);
   }, []);
 
@@ -140,6 +156,7 @@ export function PushNotificationPill() {
 
   useEffect(() => () => {
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
 
   const canRender = (() => {
@@ -153,10 +170,43 @@ export function PushNotificationPill() {
     return true;
   })();
 
-  const handlePillClick = useCallback(() => {
-    setState("idle");
-    setOpen(true);
-  }, []);
+  // One-touch: tap pill → permission request fires immediately, no sheet.
+  const handlePillClick = useCallback(async () => {
+    if (state === "asking") return;
+    setState("asking");
+    try {
+      const result = await subscribeToPush();
+      if (result.ok) {
+        setState("granted");
+        setDismissedForever();
+        if (result.tokensAwarded > 0) {
+          setRewardToast(true);
+          if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = setTimeout(() => setRewardToast(false), 4000);
+        }
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => setTick((n) => n + 1), 1800);
+      } else {
+        if (typeof Notification !== "undefined" && Notification.permission === "denied") {
+          setState("blocked");
+          if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = setTimeout(() => {
+            setDismissed(DISMISS_DAYS);
+            setState("idle");
+            setTick((n) => n + 1);
+          }, 3500);
+        } else {
+          setDismissed(DISMISS_DAYS);
+          setState("idle");
+          setTick((n) => n + 1);
+        }
+      }
+    } catch {
+      setDismissed(DISMISS_DAYS);
+      setState("idle");
+      setTick((n) => n + 1);
+    }
+  }, [state]);
 
   const handlePillDismiss = useCallback(
     (e: React.MouseEvent) => {
@@ -166,47 +216,6 @@ export function PushNotificationPill() {
     },
     []
   );
-
-  const handleEnable = useCallback(async () => {
-    setState("asking");
-    try {
-      const ok = await subscribeToPush();
-      if (ok) {
-        setState("granted");
-        setDismissedForever();
-        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = setTimeout(() => {
-          setOpen(false);
-          setTick((n) => n + 1);
-        }, 1500);
-      } else {
-        // Denied — Notification.permission flipped to "denied" or user closed prompt
-        if (typeof Notification !== "undefined" && Notification.permission === "denied") {
-          setState("blocked");
-        } else {
-          setDismissed(DISMISS_DAYS);
-          setOpen(false);
-          setTick((n) => n + 1);
-        }
-      }
-    } catch {
-      setDismissed(DISMISS_DAYS);
-      setOpen(false);
-      setTick((n) => n + 1);
-    }
-  }, []);
-
-  const handleSheetMaybeLater = useCallback(() => {
-    setDismissed(DISMISS_DAYS);
-    setOpen(false);
-    setTick((n) => n + 1);
-  }, []);
-
-  const handleBlockedOk = useCallback(() => {
-    setDismissed(DISMISS_DAYS);
-    setOpen(false);
-    setTick((n) => n + 1);
-  }, []);
 
   if (!canRender) return null;
 
@@ -222,103 +231,54 @@ export function PushNotificationPill() {
         <button
           type="button"
           onClick={handlePillClick}
+          disabled={state === "asking"}
           aria-label={t.notifications.pushPillAria}
-          className="flex items-center gap-2 h-11 pl-3.5 pr-4 rounded-full shadow-2xl text-white font-semibold text-sm transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-bg border border-white/15"
+          className="flex items-center gap-2 h-11 pl-3.5 pr-4 rounded-full shadow-2xl text-white font-semibold text-sm transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-bg border border-white/15 disabled:opacity-70"
           style={{
-            background: "linear-gradient(135deg, rgba(212,0,122,0.95), rgba(123,97,255,0.95))",
+            background: state === "granted"
+              ? "linear-gradient(135deg, rgba(34,197,94,0.95), rgba(16,185,129,0.95))"
+              : state === "blocked"
+              ? "linear-gradient(135deg, rgba(239,68,68,0.95), rgba(185,28,28,0.95))"
+              : "linear-gradient(135deg, rgba(212,0,122,0.95), rgba(123,97,255,0.95))",
           }}
         >
-          <BellIcon className="w-4 h-4" />
-          <span>{t.notifications.pushPillLabel}</span>
+          {state === "granted" ? (
+            <CheckIcon className="w-4 h-4" />
+          ) : state === "asking" ? (
+            <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+          ) : (
+            <BellIcon className="w-4 h-4" />
+          )}
+          <span>
+            {state === "granted"
+              ? (t.notifications.pushSheetGrantedTitle || "✓ Alerts on")
+              : state === "asking"
+              ? "..."
+              : state === "blocked"
+              ? "Blocked — allow in settings"
+              : t.notifications.pushPillLabel}
+          </span>
         </button>
-        <button
-          type="button"
-          onClick={handlePillDismiss}
-          aria-label={t.notifications.pushPillClose}
-          className="h-7 w-7 -ml-1 -mt-7 rounded-full bg-black/70 border border-white/15 text-white/80 hover:text-white hover:bg-black/90 transition-colors flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-        >
-          <XIcon className="w-3.5 h-3.5" />
-        </button>
+        {state !== "asking" && state !== "granted" && (
+          <button
+            type="button"
+            onClick={handlePillDismiss}
+            aria-label={t.notifications.pushPillClose}
+            className="h-7 w-7 -ml-1 -mt-7 rounded-full bg-black/70 border border-white/15 text-white/80 hover:text-white hover:bg-black/90 transition-colors flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+          >
+            <XIcon className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
-      {open && (
+      {rewardToast && (
         <div
-          className="fixed inset-0 z-[9990] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm px-4 pb-4 sm:pb-0 animate-fade-in-up"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="push-sheet-title"
-          onClick={() => {
-            if (state !== "asking") setOpen(false);
-          }}
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-2xl shadow-2xl text-white text-sm font-semibold text-center pointer-events-none animate-fade-in-up border border-white/15"
+          style={{ background: "linear-gradient(135deg, rgba(212,0,122,0.95), rgba(123,97,255,0.95))" }}
         >
-          <div
-            className="w-full max-w-sm rounded-2xl p-6 space-y-5 bg-pnp-surface border border-white/10 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex justify-center">
-              <div
-                className={`w-14 h-14 rounded-full flex items-center justify-center text-white ${
-                  state === "granted"
-                    ? "bg-green-500/20"
-                    : state === "blocked"
-                      ? "bg-red-500/20"
-                      : "bg-gradient-to-br from-[#D4007A]/20 to-[#7B61FF]/20"
-                }`}
-              >
-                {state === "granted" ? (
-                  <CheckIcon className="w-7 h-7 text-green-400" />
-                ) : (
-                  <BellIcon className="w-7 h-7" />
-                )}
-              </div>
-            </div>
-
-            <div className="text-center">
-              <h2 id="push-sheet-title" className="text-lg font-bold text-pnp-textPrimary">
-                {state === "granted"
-                  ? t.notifications.pushSheetGrantedTitle
-                  : state === "blocked"
-                    ? t.notifications.pushSheetBlockedTitle
-                    : t.notifications.pushSheetTitle}
-              </h2>
-              <p className="text-sm mt-2 text-pnp-textSecondary">
-                {state === "granted"
-                  ? t.notifications.pushSheetGrantedBody
-                  : state === "blocked"
-                    ? t.notifications.pushSheetBlockedBody
-                    : t.notifications.pushSheetDescription}
-              </p>
-            </div>
-
-            {state === "idle" || state === "asking" ? (
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={handleEnable}
-                  disabled={state === "asking"}
-                  className="w-full py-3 rounded-xl btn-gradient text-white font-semibold text-sm disabled:opacity-50 transition-all active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-surface"
-                >
-                  {state === "asking" ? t.notifications.pushSheetEnabling : t.notifications.pushSheetEnable}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSheetMaybeLater}
-                  disabled={state === "asking"}
-                  className="w-full py-2.5 rounded-xl text-sm font-medium transition-colors hover:bg-white/5 active:bg-white/10 text-pnp-textSecondary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-surface"
-                >
-                  {t.notifications.pushSheetMaybeLater}
-                </button>
-              </div>
-            ) : state === "blocked" ? (
-              <button
-                type="button"
-                onClick={handleBlockedOk}
-                className="w-full py-3 rounded-xl btn-gradient text-white font-semibold text-sm transition-all active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-surface"
-              >
-                {t.notifications.pushSheetBlockedOk}
-              </button>
-            ) : null}
-          </div>
+          {t.notifications.pushOptinRewardToast}
         </div>
       )}
     </>

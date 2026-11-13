@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useI18n } from "@/lib/i18n";
 import { getVapidKey, subscribePush, unsubscribePush } from "@/lib/api";
+import { subscribeToPush } from "@/lib/pushNotifications";
 
 // ── Toggle Switch ─────────────────────────────────────────────────────────────
 
@@ -146,19 +147,13 @@ export default function NotificationsSettings() {
         }
         setPushState("disabled");
       } else {
-        const permission = await Notification.requestPermission();
-        if (permission !== "granted") {
-          setPushState(permission === "denied" ? "denied" : "disabled");
-          return;
+        const result = await subscribeToPush();
+        if (result.ok) {
+          setPushState("enabled");
+        } else {
+          const perm = typeof Notification !== "undefined" ? Notification.permission : "default";
+          setPushState(perm === "denied" ? "denied" : "disabled");
         }
-        const { publicKey } = await getVapidKey();
-        const reg = await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: publicKey,
-        });
-        await subscribePush(sub.toJSON() as { endpoint: string; keys: { auth: string; p256dh: string } });
-        setPushState("enabled");
       }
     } catch (err) {
       console.warn("Push toggle error:", err);
@@ -303,17 +298,18 @@ export default function NotificationsSettings() {
                 : "Enable to get notified about messages and hangout invites."}
             </p>
           </div>
-          {pushState === "unsupported" || pushState === "denied" ? (
-            <span
-              className="text-xs px-2.5 py-1 rounded-full flex-shrink-0"
-              style={{
-                background: "rgba(255,255,255,0.07)",
-                color: "var(--pnp-text-secondary)",
-                border: "1px solid rgba(255,255,255,0.12)",
-              }}
+          {pushState === "unsupported" ? (
+            <span className="text-xs px-2.5 py-1 rounded-full flex-shrink-0" style={{ background: "rgba(255,255,255,0.07)", color: "var(--pnp-text-secondary)", border: "1px solid rgba(255,255,255,0.12)" }}>N/A</span>
+          ) : pushState === "denied" ? (
+            <a
+              href="https://support.google.com/chrome/answer/3220216"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs px-2.5 py-1 rounded-full flex-shrink-0 underline"
+              style={{ background: "rgba(255,80,80,0.12)", color: "#ff7070", border: "1px solid rgba(255,80,80,0.25)" }}
             >
-              {pushState === "unsupported" ? "N/A" : "Blocked"}
-            </span>
+              Unblock →
+            </a>
           ) : (
             <Toggle
               checked={pushState === "enabled"}

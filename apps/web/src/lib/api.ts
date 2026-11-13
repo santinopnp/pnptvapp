@@ -7520,7 +7520,7 @@ export function sendAdminNotification(payload: {
 export function subscribePush(subscription: {
   endpoint: string;
   keys: { auth: string; p256dh: string };
-}): Promise<{ success: boolean }> {
+}): Promise<{ success: boolean; tokensAwarded?: number }> {
   return request("/api/webapp/push/subscribe", { method: "POST", body: subscription });
 }
 

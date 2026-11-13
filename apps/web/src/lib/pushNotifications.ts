@@ -26,16 +26,21 @@ export async function requestPushPermission(): Promise<boolean> {
   return result === "granted";
 }
 
-export async function subscribeToPush(): Promise<boolean> {
+export interface SubscribeResult {
+  ok: boolean;
+  tokensAwarded: number;
+}
+
+export async function subscribeToPush(): Promise<SubscribeResult> {
   try {
     const granted = await requestPushPermission();
-    if (!granted) return false;
+    if (!granted) return { ok: false, tokensAwarded: 0 };
 
     const reg = await registerServiceWorker();
-    if (!reg) return false;
+    if (!reg) return { ok: false, tokensAwarded: 0 };
 
     const { publicKey } = await getVapidKey();
-    if (!publicKey) return false;
+    if (!publicKey) return { ok: false, tokensAwarded: 0 };
 
     const subscription = await reg.pushManager.subscribe({
       userVisibleOnly: true,
@@ -43,14 +48,14 @@ export async function subscribeToPush(): Promise<boolean> {
     });
 
     const json = subscription.toJSON();
-    await subscribePush({
+    const result = await subscribePush({
       endpoint: json.endpoint!,
       keys: { auth: json.keys!.auth!, p256dh: json.keys!.p256dh! },
     });
 
-    return true;
+    return { ok: true, tokensAwarded: result.tokensAwarded ?? 0 };
   } catch {
-    return false;
+    return { ok: false, tokensAwarded: 0 };
   }
 }
 

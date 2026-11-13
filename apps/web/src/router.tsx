@@ -434,6 +434,7 @@ const Onboarding = lazy(() => import("@/pages/Onboarding"));
 const Models = lazy(() => import("@/pages/Models"));
 const BookCreator = lazy(() => import("@/pages/BookCreator"));
 const BookParche = lazy(() => import("@/pages/BookParche"));
+const EnablePush = lazy(() => import("@/pages/EnablePush"));
 
 export const router = createBrowserRouter([
   {
@@ -1352,6 +1353,15 @@ export const router = createBrowserRouter([
     element: (
       <ModuleLoader>
         <Join />
+      </ModuleLoader>
+    ),
+  },
+  {
+    // Standalone push-enable + debug page — no auth, no Layout, works in any browser
+    path: "/enable-push",
+    element: (
+      <ModuleLoader>
+        <EnablePush />
       </ModuleLoader>
     ),
   },

@@ -1267,16 +1267,32 @@ const subscribePush = async (req, res) => {
       return res.status(400).json({ error: 'Push endpoint must be an HTTPS URL' });
     }
 
-    await query(
+    const { rows } = await query(
       `INSERT INTO push_subscriptions (user_id, endpoint, auth, p256dh, created_at)
        VALUES ($1, $2, $3, $4, NOW())
        ON CONFLICT (user_id, endpoint) DO UPDATE
          SET auth = EXCLUDED.auth,
-             p256dh = EXCLUDED.p256dh`,
+             p256dh = EXCLUDED.p256dh
+       RETURNING (xmax = 0) AS is_new`,
       [userId, endpoint, keys.auth, keys.p256dh]
     );
 
-    return res.json({ success: true });
+    const isNew = rows[0]?.is_new === true;
+    if (isNew) {
+      try {
+        const tokenLedger = require('../../../services/tokenLedgerService');
+        await tokenLedger.credit({
+          userId,
+          balanceDelta: 5,
+          reason: 'admin_grant',
+          note: 'push-optin-reward',
+        });
+      } catch (tokenErr) {
+        logger.warn('push-optin-reward: token credit failed (non-fatal)', { userId, err: tokenErr?.message });
+      }
+    }
+
+    return res.json({ success: true, tokensAwarded: isNew ? 5 : 0 });
   } catch (error) {
     logger.error('Error subscribing push:', error);
     return res.status(500).json({ error: error.message });

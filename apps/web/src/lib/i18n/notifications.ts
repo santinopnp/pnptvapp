@@ -118,6 +118,7 @@ const strings = {
     pushSheetEnabling: "Enabling…",
     pushSheetGrantedTitle: "You're all set",
     pushSheetGrantedBody: "We'll keep you in the loop.",
+    pushOptinRewardToast: "⚡ Alerts enabled — +5 Ru$h added to your wallet!",
     pushSheetBlockedTitle: "Notifications blocked",
     pushSheetBlockedBody:
       "Enable notifications for PNPtv in your browser settings to receive alerts.",
@@ -250,6 +251,7 @@ const strings = {
     pushSheetEnabling: "Activando…",
     pushSheetGrantedTitle: "¡Listo!",
     pushSheetGrantedBody: "Te mantendremos al tanto.",
+    pushOptinRewardToast: "⚡ Alertas activadas — ¡+5 Ru$h en tu billetera!",
     pushSheetBlockedTitle: "Notificaciones bloqueadas",
     pushSheetBlockedBody:
       "Activa las notificaciones para PNPtv en los ajustes de tu navegador para recibir avisos.",
