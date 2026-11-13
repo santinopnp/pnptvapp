@@ -389,14 +389,17 @@ const ComplianceQueue = lazy(() => import("@/pages/admin/ComplianceQueue"));
 const AdminInviteLinks = lazy(() => import("@/pages/admin/InviteLinks"));
 const AdminManualActivations = lazy(() => import("@/pages/admin/ManualActivations"));
 const ReferralAdmin = lazy(() => import("@/pages/admin/ReferralAdmin"));
-const Lifetime100 = lazy(() => import("@/pages/Lifetime100"));
+// Eager import so stale cached HTML can't miss a lazy chunk during the flash
+// sale window — the Lifetime100 page is the critical conversion surface and
+// MUST load reliably even for users with 2-hour-old tabs.
+import Lifetime100Default, {
+  NequiNegociosPage as NequiNegociosPageInline,
+  MercadoPagoPage as MercadoPagoPageInline,
+} from "@/pages/Lifetime100";
+const Lifetime100 = Lifetime100Default;
 const FoundersPage = lazy(() => import("@/pages/FoundersPage"));
-const NequiNegociosPage = lazy(() =>
-  import("@/pages/Lifetime100").then((m) => ({ default: m.NequiNegociosPage }))
-);
-const MercadoPagoPage = lazy(() =>
-  import("@/pages/Lifetime100").then((m) => ({ default: m.MercadoPagoPage }))
-);
+const NequiNegociosPage = NequiNegociosPageInline;
+const MercadoPagoPage   = MercadoPagoPageInline;
 const CryptoGuide = lazy(() => import("@/pages/CryptoGuide"));
 const ConnectWallet = lazy(() => import("@/pages/ConnectWallet"));
 const RefundRequest = lazy(() => import("@/pages/RefundRequest"));
