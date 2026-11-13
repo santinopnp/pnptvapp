@@ -107,12 +107,12 @@ const strings = {
       "Tap the Share button in Safari, then choose Add to Home Screen.",
     installSheetIOSOk: "Got it",
     // Floating push pill (PushNotificationPill)
-    pushPillLabel: "Notifications",
-    pushPillAria: "Enable push notifications",
+    pushPillLabel: "⚡ Flash alerts",
+    pushPillAria: "Enable flash sale notifications",
     pushPillClose: "Dismiss notifications prompt",
-    pushSheetTitle: "Turn on notifications",
+    pushSheetTitle: "⚡ Get flash drops first",
     pushSheetDescription:
-      "Get notified about live broadcasts, hangouts, and new content from creators you follow.",
+      "Flash sales go out to push subscribers 30 seconds before they hit the inbox. Last flash: Lifetime PRIME $50 (half off). Don't miss the next one.",
     pushSheetEnable: "Enable notifications",
     pushSheetMaybeLater: "Maybe later",
     pushSheetEnabling: "Enabling…",
@@ -239,12 +239,12 @@ const strings = {
       "Toca el botón Compartir en Safari y luego elige Añadir a pantalla de inicio.",
     installSheetIOSOk: "Entendido",
     // Floating push pill (PushNotificationPill)
-    pushPillLabel: "Notificaciones",
-    pushPillAria: "Activar notificaciones push",
+    pushPillLabel: "⚡ Avisos flash",
+    pushPillAria: "Activar notificaciones de ofertas flash",
     pushPillClose: "Cerrar aviso de notificaciones",
-    pushSheetTitle: "Activa las notificaciones",
+    pushSheetTitle: "⚡ Recibe ofertas flash primero",
     pushSheetDescription:
-      "Recibe avisos de transmisiones en vivo, hangouts y contenido nuevo de los creadores que sigues.",
+      "Las ofertas flash salen a quien tiene push 30 segundos antes del inbox. La última: Lifetime PRIME $50 (50% off). No te pierdas la próxima.",
     pushSheetEnable: "Activar notificaciones",
     pushSheetMaybeLater: "Quizás luego",
     pushSheetEnabling: "Activando…",

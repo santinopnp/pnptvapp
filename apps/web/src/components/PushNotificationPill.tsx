@@ -6,8 +6,8 @@ import { useExternalPathname, isExcludedFromFloatingUI } from "@/hooks/useExtern
 
 const DISMISS_KEY = "pnptv:push-pill-dismissed";
 const DISMISS_FOREVER_KEY = "pnptv:push-pill-dismissed-forever";
-const DISMISS_DAYS = 7;
-const MOUNT_DELAY_MS = 60_000;
+const DISMISS_DAYS = 3;        // was 7 — 2026-11-13: shorten so dismissers see it sooner
+const MOUNT_DELAY_MS = 8_000;  // was 60_000 — catch users during first interactions
 
 function isPushSupported(): boolean {
   if (typeof window === "undefined") return false;
