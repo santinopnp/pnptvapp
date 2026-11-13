@@ -814,6 +814,14 @@ async function _fulfillPlan(row, { sendReceipt }) {
   });
   await _invalidateUserCache(row.pnptv_user_id);
 
+  if (row.plan_id === 'lifetime50' && row.pnptv_user_id) {
+    try {
+      await require('./welcomeOfferService').markPurchased(row.pnptv_user_id);
+    } catch (e) {
+      logger.warn('[privyCheckout] welcome50 markPurchased failed', { userId: row.pnptv_user_id, err: e.message });
+    }
+  }
+
   const provider = mode === 'onramp' ? 'privy_checkout_onramp' : 'privy_checkout_usdc';
   if (sendReceipt) {
     setImmediate(() => _sendPlanReceipt({
@@ -1095,6 +1103,27 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
   const expectedAmountUsd = Number(plan.price);
   if (!expectedAmountUsd || expectedAmountUsd <= 0) {
     return { ok: false, reason: 'plan_price_invalid' };
+  }
+
+  // Welcome50 is server-side gated: only users inside the T+1h → T+3h signup
+  // window can buy lifetime50. Blocks drive-by purchases via planId swap.
+  if (planId === 'lifetime50') {
+    const welcomeOfferService = require('./welcomeOfferService');
+    let targetUserId = pnptvUserId;
+    if (!targetUserId && privyUserId) {
+      const { rows: linkRows } = await query(
+        `SELECT id FROM users WHERE privy_user_id = $1 LIMIT 1`,
+        [privyUserId]
+      );
+      targetUserId = linkRows[0]?.id || null;
+    }
+    const eligibility = await welcomeOfferService.checkEligibility(targetUserId);
+    if (!eligibility.eligible) {
+      logger.warn('[privyCheckout] welcome50 purchase rejected', {
+        pnptvUserId: targetUserId, privyUserId, reason: eligibility.reason,
+      });
+      return { ok: false, reason: 'welcome_offer_not_eligible', detail: eligibility.reason };
+    }
   }
 
   if (isOnramp) {

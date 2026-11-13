@@ -16,6 +16,7 @@ import { AdSlot } from "@/components/AdSlot";
 import { PrimeRewardCard } from "@/components/PrimeRewardCard";
 import { CRYSTAL_UI_ENABLED, getCryptoGuideStatus } from "@/lib/api";
 import { WalletActivationBanner } from "@/components/WalletActivationBanner";
+import { WelcomeOfferBanner } from "@/components/WelcomeOfferBanner";
 
 const ChatEmbedded = lazy(() => import("@/pages/Chat"));
 
@@ -315,6 +316,9 @@ export default function Home() {
           </button>
         </div>
       )}
+
+      {/* Welcome gift — Lifetime PRIME $50 for new users, T+1h → T+3h window */}
+      {isAuthenticated && viewMode === "home" && <WelcomeOfferBanner />}
 
       {/* Wallet Awakening campaign banner — renders nothing when no active offer */}
       {isAuthenticated && <WalletActivationBanner />}

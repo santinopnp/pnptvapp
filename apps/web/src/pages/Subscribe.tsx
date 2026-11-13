@@ -140,17 +140,39 @@ export default function Subscribe() {
 
 
   useEffect(() => {
-    getSubscriptionPlans()
-      .then((res) => {
+    // Welcome gift path: ?offer=welcome50 → fetch eligibility + injected plan
+    // payload, splice it into the plan list, auto-select, auto-open pay panel.
+    // If ineligible, fall through to the normal plans flow.
+    const offer = searchParams.get("offer");
+    const isWelcomeOffer = offer === "welcome50";
+
+    const welcomePromise = isWelcomeOffer
+      ? fetch(`${import.meta.env.VITE_API_URL || "https://pnptv.app"}/api/webapp/me/welcome-offer`, {
+          credentials: "include",
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null)
+      : Promise.resolve(null);
+
+    Promise.all([getSubscriptionPlans(), welcomePromise])
+      .then(([res, welcome]) => {
         if (res.success && res.plans.length > 0) {
-          setPlans(res.plans);
+          let planList = res.plans;
+          const welcomePlan = welcome?.eligible && welcome?.plan ? (welcome.plan as SubscriptionPlan) : null;
+          if (welcomePlan) {
+            planList = [welcomePlan, ...res.plans.filter((p) => p.id !== welcomePlan.id)];
+          }
+          setPlans(planList);
           if (res.recommendedPlanId) setRecommendedPlanId(res.recommendedPlanId);
           const activeRec = res.recommendedPlanId || RECOMMENDED_PLAN_FALLBACK;
           const requestedPlanId = searchParams.get("plan");
           const requestedPlan = requestedPlanId
-            ? res.plans.find((p) => p.id === requestedPlanId)
+            ? planList.find((p) => p.id === requestedPlanId)
             : null;
-          if (requestedPlan) {
+          if (welcomePlan) {
+            setSelectedPlan(welcomePlan.id);
+            setWalletPanelPlanId(welcomePlan.id);
+          } else if (requestedPlan) {
             setSelectedPlan(requestedPlan.id);
             // Deep-link from /api/pay/np-go — auto-open the wallet checkout
             // panel so the user lands on the actual pay button, not the
@@ -160,8 +182,8 @@ export default function Subscribe() {
               setWalletPanelPlanId(requestedPlan.id);
             }
           } else {
-            const rec = res.plans.find((p) => p.id === activeRec || p.sku === activeRec);
-            setSelectedPlan(rec?.id || res.plans[0].id);
+            const rec = planList.find((p) => p.id === activeRec || p.sku === activeRec);
+            setSelectedPlan(rec?.id || planList[0].id);
           }
         } else {
           setError(s.noPlansAvailable);
@@ -541,8 +563,12 @@ export default function Subscribe() {
     );
   }
 
-  const memberPlans = plans.filter((p) => MEMBER_PLAN_IDS.has(p.id) && !HIDDEN_PLAN_IDS.has(p.id));
-  const primePlans = plans.filter((p) => !MEMBER_PLAN_IDS.has(p.id) && !HIDDEN_PLAN_IDS.has(p.id));
+  // When ?offer=welcome50 is in the URL and the user is eligible, the backend
+  // has injected lifetime50 into the plans array — let it through the filter.
+  const welcomeOfferActive = searchParams.get("offer") === "welcome50";
+  const isHidden = (id: string) => welcomeOfferActive && id === "lifetime50" ? false : HIDDEN_PLAN_IDS.has(id);
+  const memberPlans = plans.filter((p) => MEMBER_PLAN_IDS.has(p.id) && !isHidden(p.id));
+  const primePlans = plans.filter((p) => !MEMBER_PLAN_IDS.has(p.id) && !isHidden(p.id));
   const promoPlans: typeof plans = [];
 
   // Derived: is the currently selected plan a member (non-prime) tier?

@@ -206,6 +206,58 @@ const startCronJobs = async (bot = null) => {
       }
     });
 
+    // Welcome50 offer reminder — every 10 min. Pings each new user ONCE as
+    // they cross T+1h after signup (push if subscribed, TG DM otherwise).
+    // One-shot per user via welcome50_shown_at; eligibility stops at T+3h.
+    cron.schedule(process.env.WELCOME50_REMINDER_CRON || '*/10 * * * *', async () => {
+      try {
+        const welcomeOfferService = require(path.join(backendPath, 'services/welcomeOfferService'));
+        if (!welcomeOfferService.isEnabled()) return;
+        const PushSvc = require(path.join(backendPath, 'services/pushNotificationService'));
+        const DmSvc   = require(path.join(backendPath, 'services/dmService'));
+        const SENDER  = '8552451957'; // @pnptv platform account
+        const targets = await welcomeOfferService.pendingNotifications({ limit: 300 });
+        if (!targets.length) return;
+
+        const pushTargets = [];
+        const dmTargets   = [];
+        for (const t of targets) {
+          if (t.has_push) pushTargets.push(t);
+          else if (t.telegram) dmTargets.push(t);
+        }
+
+        for (const t of pushTargets) {
+          const es = String(t.language).toLowerCase().startsWith('es');
+          const title = es ? '🎁 Un regalo de bienvenida' : '🎁 A welcome gift for you';
+          const body  = es
+            ? 'PRIME de por vida — $50. Válido 2 horas. Toca para reclamarlo.'
+            : 'Lifetime PRIME — $50. Open for 2 hours only. Tap to claim.';
+          try {
+            await PushSvc.sendToUsers([t.id], {
+              title, body, tag: 'welcome50', url: '/subscribe?offer=welcome50',
+            });
+          } catch (e) { logger.warn('[welcome50] push failed', { userId: t.id, err: e.message }); }
+        }
+
+        for (const t of dmTargets) {
+          const es = String(t.language).toLowerCase().startsWith('es');
+          const content = es
+            ? `🎁 Un regalo por unirte a PNPtv\n\nPRIME de por vida — $50. Un solo pago, para siempre.\n\nVálido solo por 2 horas:\nhttps://pnptv.app/subscribe?offer=welcome50`
+            : `🎁 A welcome gift for joining PNPtv\n\nLifetime PRIME — $50. One payment, forever.\n\nOpen for 2 hours only:\nhttps://pnptv.app/subscribe?offer=welcome50`;
+          try {
+            await DmSvc.sendMessage(SENDER, t.id, { content, messageType: 'text' }, {});
+          } catch (e) { logger.warn('[welcome50] dm failed', { userId: t.id, err: e.message }); }
+        }
+
+        for (const t of targets) {
+          try { await welcomeOfferService.markShown(t.id); } catch { /* idempotent */ }
+        }
+        logger.info('[welcome50] notification pass', { total: targets.length, push: pushTargets.length, dm: dmTargets.length });
+      } catch (error) {
+        logger.error('Error in welcome50 cron:', error);
+      }
+    });
+
     // Private call booking expiry — every hour at :30
     // Expires bookings stuck in 'awaiting_payment' for > 2 hours (ePayco/BTCPay
     // checkouts the user abandoned without paying). Frees the calendar slot and

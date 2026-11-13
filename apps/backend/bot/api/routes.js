@@ -9843,6 +9843,20 @@ app.post('/api/webapp/me/dismiss-year50-popup', requireSessionAuth, asyncHandler
   res.json({ ok: true });
 }));
 
+// Welcome50 offer status — Lifetime PRIME at $50 for the T+1h→T+3h window.
+app.get('/api/webapp/me/welcome-offer', requireSessionAuth, asyncHandler(async (req, res) => {
+  const welcomeOfferService = require('../../services/welcomeOfferService');
+  const result = await welcomeOfferService.checkEligibility(req.session.userId);
+  res.json(result);
+}));
+
+// Mark the in-app banner impression so the cron reminder knows not to re-ping.
+app.post('/api/webapp/me/welcome-offer/seen', requireSessionAuth, asyncHandler(async (req, res) => {
+  const welcomeOfferService = require('../../services/welcomeOfferService');
+  await welcomeOfferService.markShown(req.session.userId);
+  res.json({ ok: true });
+}));
+
 /**
  * First-hour crypto-purchase bonus: users who make ANY successful crypto
  * purchase within 1 hour of completing the crypto tutorial get +100 Santino-only
