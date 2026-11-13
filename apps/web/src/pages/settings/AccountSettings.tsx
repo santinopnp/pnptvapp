@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { copyToClipboard } from "@/lib/browserEnv";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Badge } from "@pnptv/ui-kit";
 import { useAuth } from "@/hooks/useAuth";
 import { useTier } from "@/hooks/useTier";
@@ -35,6 +35,7 @@ function formatDate(dateStr: string, lang: string): string {
 
 export default function AccountSettings() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user, isAuthenticated, refreshUser } = useAuth();
   const { isPrime, tier } = useTier();
   const t = useI18n();
@@ -127,6 +128,29 @@ export default function AccountSettings() {
       .finally(() => { if (!cancelled) setPasskeysLoading(false); });
     return () => { cancelled = true; };
   }, [isAuthenticated]);
+
+  // Deep-link support: /settings/account?focus=email scrolls to and focuses the
+  // email input — used by the email-collect campaign so tapping the DM button
+  // drops the user straight on the field.
+  useEffect(() => {
+    if (profileLoading) return;
+    if (searchParams.get("focus") !== "email") return;
+    const tryFocus = () => {
+      const needsEnableBlock = !profileEmail || profileEmail.endsWith("@telegram.pnptv.app");
+      const input = document.querySelector<HTMLInputElement>(needsEnableBlock
+        ? "input#pnp-accountsettings-3"
+        : "input#pnp-accountsettings-2");
+      if (input) {
+        input.scrollIntoView({ behavior: "smooth", block: "center" });
+        input.focus({ preventScroll: true });
+      } else if (!needsEnableBlock) {
+        // Email editor is behind a "Change" button — open it first, then retry.
+        setEmailEdit(true);
+      }
+    };
+    const id = setTimeout(tryFocus, 200);
+    return () => clearTimeout(id);
+  }, [profileLoading, profileEmail, searchParams]);
 
   const handleCopyReferral = useCallback(() => {
     if (!referralStats?.link) return;
