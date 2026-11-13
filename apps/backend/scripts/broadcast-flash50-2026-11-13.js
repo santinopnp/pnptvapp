@@ -45,7 +45,7 @@ const CAMPAIGN     = 'flash50-2026-11-13';
 const DEDUP_KEY    = `pnpapp:broadcast:dedup:${CAMPAIGN}`;
 const BATCH_SIZE   = 200;
 
-const CTA          = 'https://pnptv.app/subscribe?offer=flash50';
+const CTA          = 'https://pnptv.app/lifetime100';
 const HERO_MEDIA   = 'https://pnptv.app/broadcast/flash50-2026-10-13.jpg';
 
 const COPY = {

@@ -95,7 +95,7 @@ export function FlashOfferBanner() {
       </div>
       <button
         type="button"
-        onClick={() => navigate("/subscribe?offer=flash50")}
+        onClick={() => navigate("/lifetime100")}
         className="flex-shrink-0 px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-bold text-pnp-bg bg-white hover:bg-white/95 active:scale-95 transition-all shadow"
         style={{ color: "#1a0a1e" }}
       >
