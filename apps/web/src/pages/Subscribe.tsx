@@ -140,25 +140,33 @@ export default function Subscribe() {
 
 
   useEffect(() => {
-    // Welcome gift path: ?offer=welcome50 → fetch eligibility + injected plan
-    // payload, splice it into the plan list, auto-select, auto-open pay panel.
-    // If ineligible, fall through to the normal plans flow.
+    // Offer paths: ?offer=welcome50 (new-user window) or ?offer=flash50
+    // (universal 2h sale). Both inject the lifetime50 plan payload into the
+    // list, auto-select, auto-open pay panel. If the server returns inactive,
+    // fall through to the normal plans flow.
     const offer = searchParams.get("offer");
     const isWelcomeOffer = offer === "welcome50";
+    const isFlashOffer   = offer === "flash50";
 
-    const welcomePromise = isWelcomeOffer
-      ? fetch(`${import.meta.env.VITE_API_URL || "https://pnptv.app"}/api/webapp/me/welcome-offer`, {
-          credentials: "include",
-        })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null)
+    const base = import.meta.env.VITE_API_URL || "https://pnptv.app";
+    const offerPromise =
+      isWelcomeOffer
+        ? fetch(`${base}/api/webapp/me/welcome-offer`, { credentials: "include" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => (d && d.eligible ? d : null))
+            .catch(() => null)
+      : isFlashOffer
+        ? fetch(`${base}/api/webapp/flash50/status`, { credentials: "include" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => (d && d.active ? d : null))
+            .catch(() => null)
       : Promise.resolve(null);
 
-    Promise.all([getSubscriptionPlans(), welcomePromise])
-      .then(([res, welcome]) => {
+    Promise.all([getSubscriptionPlans(), offerPromise])
+      .then(([res, offerData]) => {
         if (res.success && res.plans.length > 0) {
           let planList = res.plans;
-          const welcomePlan = welcome?.eligible && welcome?.plan ? (welcome.plan as SubscriptionPlan) : null;
+          const welcomePlan = offerData?.plan ? (offerData.plan as SubscriptionPlan) : null;
           if (welcomePlan) {
             planList = [welcomePlan, ...res.plans.filter((p) => p.id !== welcomePlan.id)];
           }
@@ -563,10 +571,11 @@ export default function Subscribe() {
     );
   }
 
-  // When ?offer=welcome50 is in the URL and the user is eligible, the backend
-  // has injected lifetime50 into the plans array — let it through the filter.
-  const welcomeOfferActive = searchParams.get("offer") === "welcome50";
-  const isHidden = (id: string) => welcomeOfferActive && id === "lifetime50" ? false : HIDDEN_PLAN_IDS.has(id);
+  // When ?offer=welcome50 or ?offer=flash50 is in the URL and the backend has
+  // injected lifetime50 into the plans array, let it through the hide filter.
+  const offerParam = searchParams.get("offer");
+  const offerActive = offerParam === "welcome50" || offerParam === "flash50";
+  const isHidden = (id: string) => offerActive && id === "lifetime50" ? false : HIDDEN_PLAN_IDS.has(id);
   const memberPlans = plans.filter((p) => MEMBER_PLAN_IDS.has(p.id) && !isHidden(p.id));
   const primePlans = plans.filter((p) => !MEMBER_PLAN_IDS.has(p.id) && !isHidden(p.id));
   const promoPlans: typeof plans = [];

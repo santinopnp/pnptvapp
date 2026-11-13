@@ -9857,6 +9857,13 @@ app.post('/api/webapp/me/welcome-offer/seen', requireSessionAuth, asyncHandler(a
   res.json({ ok: true });
 }));
 
+// Flash50 — universal 2-hour Lifetime PRIME $50 sale. Returns `{active, ends_at,
+// price, plan:{…}}` when the window is open; `{active:false}` otherwise.
+app.get('/api/webapp/flash50/status', requireSessionAuth, asyncHandler(async (req, res) => {
+  const flashOfferService = require('../../services/flashOfferService');
+  res.json(await flashOfferService.getStatus(req.session.userId));
+}));
+
 /**
  * First-hour crypto-purchase bonus: users who make ANY successful crypto
  * purchase within 1 hour of completing the crypto tutorial get +100 Santino-only

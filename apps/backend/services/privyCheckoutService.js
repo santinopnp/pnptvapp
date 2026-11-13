@@ -1105,10 +1105,13 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
     return { ok: false, reason: 'plan_price_invalid' };
   }
 
-  // Welcome50 is server-side gated: only users inside the T+1h → T+3h signup
-  // window can buy lifetime50. Blocks drive-by purchases via planId swap.
+  // lifetime50 is server-side gated. It's purchasable only when the flash50
+  // 2h window is active OR the caller is inside their welcome50 signup window.
+  // Blocks drive-by purchases via planId swap when neither offer is live.
   if (planId === 'lifetime50') {
     const welcomeOfferService = require('./welcomeOfferService');
+    const flashOfferService   = require('./flashOfferService');
+
     let targetUserId = pnptvUserId;
     if (!targetUserId && privyUserId) {
       const { rows: linkRows } = await query(
@@ -1117,12 +1120,16 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
       );
       targetUserId = linkRows[0]?.id || null;
     }
-    const eligibility = await welcomeOfferService.checkEligibility(targetUserId);
-    if (!eligibility.eligible) {
-      logger.warn('[privyCheckout] welcome50 purchase rejected', {
-        pnptvUserId: targetUserId, privyUserId, reason: eligibility.reason,
+
+    const flashActive = flashOfferService.isActive();
+    const welcome     = await welcomeOfferService.checkEligibility(targetUserId);
+
+    if (!flashActive && !welcome.eligible) {
+      logger.warn('[privyCheckout] lifetime50 purchase rejected — no active offer', {
+        pnptvUserId: targetUserId, privyUserId,
+        flashActive, welcomeReason: welcome.reason,
       });
-      return { ok: false, reason: 'welcome_offer_not_eligible', detail: eligibility.reason };
+      return { ok: false, reason: 'offer_not_active', detail: welcome.reason };
     }
   }
 
