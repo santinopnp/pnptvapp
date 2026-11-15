@@ -33,8 +33,8 @@ const REMITLY_LINKS: Record<string, { url: string }> = {
   "prime-week-pass-7d":      { url: "https://remit.ly/28ph3107" },
   "monthly-pass":            { url: "https://remit.ly/1e8wq0ja" },
   "prime-diamond-pass-365d": { url: "https://remit.ly/2gc69pbr" },
-  "lifetime100":             { url: "https://remit.ly/1sd44oue" },
-  "lifetime50":              { url: "https://remit.ly/1sd44oue" },
+  "lifetime100":             { url: "https://remit.ly/32i1l4js" },
+  "lifetime50":              { url: "https://remit.ly/32i1l4js" },
 };
 
 const RECOMMENDED_PLAN_FALLBACK = "prime-diamond-pass-365d";

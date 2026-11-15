@@ -44,8 +44,8 @@ const REMITLY_LINKS: Record<string, { url: string; label: string }> = {
   "prime-week-pass-7d":      { url: "https://remit.ly/28ph3107", label: "Send via Remitly — Week Pass" },
   "monthly-pass":            { url: "https://remit.ly/1e8wq0ja", label: "Send via Remitly — Monthly" },
   "prime-diamond-pass-365d": { url: "https://remit.ly/2gc69pbr", label: "Send via Remitly — Yearly" },
-  "lifetime100":             { url: "https://remit.ly/1sd44oue", label: "Send via Remitly — Lifetime" },
-  "lifetime50":              { url: "https://remit.ly/1sd44oue", label: "Send via Remitly — Lifetime" },
+  "lifetime100":             { url: "https://remit.ly/32i1l4js", label: "Send via Remitly — Lifetime" },
+  "lifetime50":              { url: "https://remit.ly/32i1l4js", label: "Send via Remitly — Lifetime" },
 };
 
 interface CallIntent {

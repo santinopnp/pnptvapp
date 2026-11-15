@@ -503,6 +503,43 @@ const lifetime50Overrides = {
   },
 };
 
+const lifetime100Overrides = {
+  en: {
+    pageTitle: "Lifetime PRIME — $99.99 · PNPtv!",
+    heroTitle: "LIFETIME PRIME",
+    heroSubtitle: "Full access — forever. One payment, no renewals.",
+    oldPrice: "",
+    limitedBadge: "🖤 LIFETIME · LIMITED SPOTS",
+    noticeFundraising: "One-time payment of $99.99 — lifetime access to everything PNPtv will ever ship.",
+    noticeEarlyAccess: "Founding member status included. Priority support, always.",
+    noticeInProgress: "10 spots total. Once they're gone, they're gone.",
+    ctaGetAccess: "CLAIM LIFETIME — $99.99",
+    ctaPayWithCrypto: "₿ Apps & wallets — $99.99",
+    ctaPayWithCard: "💳 PAY WITH CARD — $99.99",
+    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $99.99",
+    walletPayLabel: "Pay $99.99 · Lifetime PRIME",
+    signupCheckoutNote: "After signup you'll go directly to checkout — $99.99.",
+    remitleyCta: "💸 Send $99.99 via Remitly (from USA)",
+  },
+  es: {
+    pageTitle: "PRIME de por vida — $99.99 · PNPtv!",
+    heroTitle: "PRIME DE POR VIDA",
+    heroSubtitle: "Acceso total — para siempre. Un pago, sin renovaciones.",
+    oldPrice: "",
+    limitedBadge: "🖤 DE POR VIDA · LUGARES LIMITADOS",
+    noticeFundraising: "Un solo pago de $99.99 — acceso de por vida a todo lo que PNPtv lanzará.",
+    noticeEarlyAccess: "Incluye estatus de miembro fundador. Soporte prioritario, siempre.",
+    noticeInProgress: "10 lugares en total. Una vez llenos, se acabaron.",
+    ctaGetAccess: "RECLAMA TU LUGAR — $99.99",
+    ctaPayWithCrypto: "₿ Apps y wallets — $99.99",
+    ctaPayWithCard: "💳 PAGAR CON TARJETA — $99.99",
+    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $99.99",
+    walletPayLabel: "Pagar $99.99 · PRIME de por vida",
+    signupCheckoutNote: "Después de registrarte irás directo al checkout — $99.99.",
+    remitleyCta: "💸 Envía $99.99 por Remitly (desde USA)",
+  },
+};
+
 export function useLifetime100Strings(lang?: string, planId?: string): Lifetime100Strings {
   const key = (lang || "es").toLowerCase().startsWith("en") ? "en" : "es";
   const base = strings[key as keyof typeof strings];
@@ -511,6 +548,9 @@ export function useLifetime100Strings(lang?: string, planId?: string): Lifetime1
   }
   if (planId === "lifetime50") {
     return { ...base, ...lifetime50Overrides[key as keyof typeof lifetime50Overrides] };
+  }
+  if (planId === "lifetime100") {
+    return { ...base, ...lifetime100Overrides[key as keyof typeof lifetime100Overrides] };
   }
   return base;
 }
