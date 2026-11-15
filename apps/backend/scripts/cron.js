@@ -29,6 +29,7 @@ const { sendPendingNotifications, reconcileReminders } = require(path.join(backe
 const PrivateCallBookingService = require(path.join(backendPath, 'services/privateCallBookingService'));
 const autoReplyService = require(path.join(backendPath, 'services/autoReplyService'));
 const paymentRecoveryDmService = require(path.join(backendPath, 'services/paymentRecoveryDmService'));
+const dsnBounceProcessor = require(path.join(backendPath, 'services/dsnBounceProcessor'));
 
 /**
  * Initialize and start cron jobs
@@ -149,6 +150,23 @@ const startCronJobs = async (bot = null) => {
         }
       } catch (error) {
         logger.error('Error in abandoned-payment-dm cron:', error);
+      }
+    });
+
+    // DSN bounce processor — every 2 h.
+    // Polls noreply@pnptv.app INBOX for new hard-bounce notifications and
+    // routes dead addresses into the Redis suppression list already used by
+    // emailservice.js. Cursor (`email:dsn:last_uid`) makes it incremental,
+    // so each run only sees new UIDs. Classifier mirrors the inline
+    // auto-suppress at emailservice.js:451 (only 5.1.x / 5.2.1 / SMTP
+    // 550/551/553 + obvious typo domains — never 4xx / 5.2.2 / 5.4.* /
+    // 5.5.* / 5.7.* / 554, to avoid repeating the 2026-08-20 incident).
+    cron.schedule(process.env.DSN_BOUNCE_CRON || '7 */2 * * *', async () => {
+      try {
+        const r = await dsnBounceProcessor.run({ sinceDays: 30, maxMessages: 500 });
+        if (r.scanned > 0) logger.info('[dsn-bounce] cron result', r);
+      } catch (err) {
+        logger.error('Error in dsn-bounce cron:', { error: err.message });
       }
     });
 
