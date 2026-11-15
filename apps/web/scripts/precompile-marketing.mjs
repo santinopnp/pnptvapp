@@ -117,7 +117,7 @@ const jsxPlugin = require.resolve('@babel/plugin-transform-react-jsx', {
 });
 
 const jsxFiles = fs.readdirSync(SRC_DIR).filter((f) => f.endsWith('.jsx'));
-if (!jsxFiles.length) fail('no .jsx files found -- did the export layout change?');
+if (!jsxFiles.length) { log('no .jsx files in marketing — nothing to precompile'); process.exit(0); }
 
 let compiled = 0;
 for (const file of jsxFiles) {

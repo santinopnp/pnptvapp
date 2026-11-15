@@ -94,6 +94,8 @@ export const strings = {
     ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $50",
     ctaLoading: "Checking availability...",
     ctaSoldOut: "Sold Out",
+    remitleyCta: "💸 Send $100 via Remitly (from USA)",
+    remitleyHint: "Bank transfer · activates within 24 h",
 
     // ── Card (MercadoPago) modal ───────────────────────────────────────────────
     cardModalTitle: "Pay via Local Payment",
@@ -294,6 +296,8 @@ export const strings = {
     ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $50",
     ctaLoading: "Verificando disponibilidad...",
     ctaSoldOut: "Agotado",
+    remitleyCta: "💸 Envía $100 por Remitly (desde USA)",
+    remitleyHint: "Transferencia bancaria · activa en 24 h",
 
     // ── Card (MercadoPago) modal ───────────────────────────────────────────────
     cardModalTitle: "Pago Local",

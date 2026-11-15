@@ -917,6 +917,35 @@ function HeroView({ s, available, availabilityLoading, lang, onLangChange, onOpe
             </button>
           )}
 
+          {/* Remitly bank transfer — USA senders */}
+          {!isClosed && (
+            <a
+              href="https://remit.ly/32i1l4js"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 2,
+                width: "100%",
+                padding: "12px 18px",
+                borderRadius: 12,
+                border: "1px solid rgba(255,255,255,0.10)",
+                background: "rgba(255,255,255,0.03)",
+                color: "#d6d6dc",
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: "pointer",
+                textDecoration: "none",
+                boxSizing: "border-box",
+              }}
+            >
+              <span>{s.remitleyCta}</span>
+              <span style={{ fontSize: 11, color: "#8E8E93", fontWeight: 400 }}>{s.remitleyHint}</span>
+            </a>
+          )}
+
         </div>
 
         {showManualWallet && (
