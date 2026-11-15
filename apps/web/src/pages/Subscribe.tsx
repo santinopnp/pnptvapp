@@ -1047,13 +1047,13 @@ export default function Subscribe() {
                 href={remitly.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex flex-col items-center justify-center gap-0.5 w-full min-h-[52px] rounded-xl border-2 border-pnp-border bg-pnp-surface hover:bg-pnp-surfaceRaised hover:border-pnp-controlBorder active:scale-[0.98] transition-all duration-150 no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent/50"
-                style={{ textDecoration: "none" }}
+                className="flex flex-col items-center justify-center gap-0.5 w-full min-h-[52px] rounded-xl active:scale-[0.98] transition-all duration-150 no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-emerald-500"
+                style={{ background: "linear-gradient(135deg, #059669, #0d9488)", textDecoration: "none" }}
               >
-                <span className="text-sm font-bold text-pnp-textPrimary">
+                <span className="text-sm font-bold text-white">
                   💸 {es ? "Pagar por Remitly (desde USA)" : "Pay via Remitly (from USA)"}
                 </span>
-                <span className="text-[11px] text-pnp-textSecondary">
+                <span className="text-[11px] text-emerald-100">
                   {es ? "Transferencia bancaria · activa en 24 h" : "Bank transfer · activates within 24 h"}
                 </span>
               </a>

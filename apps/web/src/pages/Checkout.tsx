@@ -1072,10 +1072,11 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
               href={REMITLY_LINKS[planId!].url}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl border border-pnp-border/60 bg-pnp-surface/40 hover:bg-pnp-surface/70 transition-colors text-pnp-textSecondary hover:text-pnp-textPrimary no-underline"
+              className="w-full min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl active:scale-[0.98] transition-all duration-150 no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-emerald-500"
+              style={{ background: "linear-gradient(135deg, #059669, #0d9488)" }}
             >
-              <span className="text-sm font-semibold">💸 {REMITLY_LINKS[planId!].label}</span>
-              <span className="text-[11px] text-pnp-textSecondary/60">Bank transfer from USA · activates within 24 h</span>
+              <span className="text-sm font-semibold text-white">💸 {REMITLY_LINKS[planId!].label}</span>
+              <span className="text-[11px] text-emerald-100">Bank transfer from USA · activates within 24 h</span>
             </a>
           </>
         )}
