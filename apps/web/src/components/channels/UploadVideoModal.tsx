@@ -60,6 +60,7 @@ export default function UploadVideoModal({
   const [oneLiner, setOneLiner] = useState("");
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fileQueue, setFileQueue] = useState<File[]>([]);
 
   // Upload state
   const [uploadPct, setUploadPct] = useState(0);
@@ -126,12 +127,13 @@ export default function UploadVideoModal({
   };
 
   const onFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (pickerTimerRef.current) clearTimeout(pickerTimerRef.current);
     pickerTimerRef.current = setTimeout(() => { pickerOpenRef.current = false; }, 600);
-    if (f) handleFileSelect(f);
-    else setError('No se recibió el archivo. Intenta de nuevo o abre desde otra carpeta.');
+    if (files.length === 0) { setError('No se recibió el archivo. Intenta de nuevo o abre desde otra carpeta.'); return; }
+    handleFileSelect(files[0]);
+    if (files.length > 1) setFileQueue((prev) => [...prev, ...files.slice(1)]);
   };
 
   /**
@@ -332,14 +334,35 @@ export default function UploadVideoModal({
     setTitle("");
     setDescription("");
     setTags([]);
+    setFileQueue([]);
+    videoIdRef.current = null;
+  };
+
+  const startNext = () => {
+    if (fileQueue.length === 0) { resetAll(); return; }
+    const [next, ...rest] = fileQueue;
+    setFileQueue(rest);
+    abortedRef.current = false;
+    xhrRef.current = null;
+    setStep("pick");
+    setFile(next);
+    setOneLiner("");
+    setError(null);
+    setUploadPct(0);
+    setUploadedBytes(0);
+    setTitle("");
+    setDescription("");
+    setTags([]);
     videoIdRef.current = null;
   };
 
   const onDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setDrag(false);
-    const f = e.dataTransfer.files[0];
-    if (f) handleFileSelect(f);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length === 0) return;
+    handleFileSelect(files[0]);
+    if (files.length > 1) setFileQueue((prev) => [...prev, ...files.slice(1)]);
   }, []);
 
   const accessBadge = {
@@ -397,6 +420,7 @@ export default function UploadVideoModal({
       >
         <input
           type="file"
+          multiple
           onChange={onFileInputChange}
           onClick={armPickerShield}
           onPointerDown={armPickerShield}
@@ -436,6 +460,7 @@ export default function UploadVideoModal({
         <input
           ref={fileInputRef}
           type="file"
+          multiple
           onChange={onFileInputChange}
           onClick={armPickerShield}
           onPointerDown={armPickerShield}
@@ -741,13 +766,23 @@ export default function UploadVideoModal({
         >
           Ver canal →
         </a>
-        <button
-          onClick={resetAll}
-          className="flex-1 py-3 rounded-xl text-sm font-bold"
-          style={{ background: "linear-gradient(90deg,#D4007A,#7B61FF)", color: "#fff" }}
-        >
-          Subir otro
-        </button>
+        {fileQueue.length > 0 ? (
+          <button
+            onClick={startNext}
+            className="flex-1 py-3 rounded-xl text-sm font-bold"
+            style={{ background: "linear-gradient(90deg,#D4007A,#7B61FF)", color: "#fff" }}
+          >
+            Siguiente ({fileQueue.length} restante{fileQueue.length !== 1 ? "s" : ""}) →
+          </button>
+        ) : (
+          <button
+            onClick={resetAll}
+            className="flex-1 py-3 rounded-xl text-sm font-bold"
+            style={{ background: "linear-gradient(90deg,#D4007A,#7B61FF)", color: "#fff" }}
+          >
+            Subir otro
+          </button>
+        )}
       </div>
     </div>
   );
@@ -774,7 +809,9 @@ export default function UploadVideoModal({
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b flex-none" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
           <div>
-            <p className="text-xs text-white/40 font-medium">{channelName}</p>
+            <p className="text-xs text-white/40 font-medium">
+              {channelName}{fileQueue.length > 0 ? ` · +${fileQueue.length} en cola` : ""}
+            </p>
             <h2 className="text-sm font-bold text-white leading-tight">{stepLabel}</h2>
           </div>
           {step !== "uploading" && (
