@@ -224,6 +224,36 @@ const startCronJobs = async (bot = null) => {
       }
     });
 
+    // Entitlement reconciliation watchdog — every 15 min
+    // Final line of defence. Scans v_payment_fulfillment_health for
+    // `stuck_confirmed` + `confirmed_missing_ent` rows, retries fulfilment up
+    // to 3 times per row, and escalates anything still broken to the Slack
+    // payments channel with per-row detail. Primary reconcile already handles
+    // the common cases — this exists so a regression that bypasses those
+    // (grant throws silently, orphan user link appears post-hoc, schema drift)
+    // doesn't run undetected for weeks.
+    const EntitlementReconcileService = require(path.join(backendPath, 'services/entitlementReconcileService'));
+    cron.schedule(process.env.ENTITLEMENT_WATCHDOG_CRON || '*/15 * * * *', async () => {
+      try {
+        const summary = await EntitlementReconcileService.auditAndRepair();
+        if (summary.scanned > 0) {
+          logger.info('[entitlementReconcile] cron pass', summary);
+        }
+      } catch (error) {
+        logger.error('Error in entitlement-watchdog cron:', error);
+      }
+    });
+
+    // Daily 09:00 UTC fulfilment health digest to the ops payments channel.
+    // Silent when all green; posts a Block Kit summary otherwise.
+    cron.schedule(process.env.ENTITLEMENT_DIGEST_CRON || '0 9 * * *', async () => {
+      try {
+        await EntitlementReconcileService.dailyDigest();
+      } catch (error) {
+        logger.error('Error in entitlement-digest cron:', error);
+      }
+    });
+
     // Welcome50 offer reminder — every 10 min. Pings each new user ONCE as
     // they cross T+1h after signup (push if subscribed, TG DM otherwise).
     // One-shot per user via welcome50_shown_at; eligibility stops at T+3h.

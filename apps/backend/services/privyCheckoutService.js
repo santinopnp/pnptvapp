@@ -1058,9 +1058,15 @@ async function fulfillCheckoutPayment(checkoutPaymentId, { sendReceipt = true } 
     });
     return { fulfilled: true, kind, ...result };
   } catch (err) {
+    // Release the fulfilled_at claim so the retry pass can pick this up again,
+    // AND persist the exception message into failure_reason so ops has at-a-glance
+    // visibility into why a particular row keeps bouncing.
     await query(
-      `UPDATE checkout_payments SET fulfilled_at = NULL WHERE id = $1`,
-      [row.id]
+      `UPDATE checkout_payments
+          SET fulfilled_at = NULL,
+              failure_reason = $2
+        WHERE id = $1`,
+      [row.id, `fulfillment_error: ${String(err.message || err).slice(0, 500)}`]
     ).catch(() => {});
     logger.error('[privyCheckout] fulfilment failed — will retry', {
       checkoutPaymentId: row.id, err: err.message,

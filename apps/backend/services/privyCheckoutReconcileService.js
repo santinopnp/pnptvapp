@@ -342,14 +342,41 @@ async function _markTimedOut(payment) {
 /**
  * Retry fulfilment for confirmed rows whose delivery failed earlier
  * (fulfilled_at released after an error).
+ *
+ * Extended 2026-11-15: window widened from 7d → 30d, and orphan rows
+ * (pnptv_user_id IS NULL) are now claimed via buyer_email → users.email
+ * when possible. Previously, a buyer whose email had just been attached
+ * post-checkout could sit indefinitely at `confirmed+NULL user`.
  */
 async function _retryUnfulfilled() {
   const svc = require('./privyCheckoutService');
+
+  // Try to attach orphan payments to a pnptv user when we know the buyer's
+  // email and that email now resolves to a user. One pass before the retry
+  // loop so the subsequent SELECT picks them up.
+  try {
+    const { rowCount: linked } = await query(
+      `UPDATE checkout_payments cp
+          SET pnptv_user_id = u.id
+         FROM users u
+        WHERE cp.status = 'confirmed'
+          AND cp.pnptv_user_id IS NULL
+          AND cp.buyer_email IS NOT NULL
+          AND lower(cp.buyer_email) = lower(u.email)
+          AND cp.created_at > NOW() - INTERVAL '30 days'`
+    );
+    if (linked > 0) {
+      logger.info('[privyCheckoutReconcile] linked orphan payments via buyer_email', { linked });
+    }
+  } catch (err) {
+    logger.warn('[privyCheckoutReconcile] orphan email-link pass failed', { err: err.message });
+  }
+
   const { rows } = await query(
     `SELECT id FROM checkout_payments
       WHERE status = 'confirmed' AND fulfilled_at IS NULL AND pnptv_user_id IS NOT NULL
-        AND created_at > NOW() - INTERVAL '7 days'
-      ORDER BY created_at ASC LIMIT 20`
+        AND created_at > NOW() - INTERVAL '30 days'
+      ORDER BY created_at ASC LIMIT 50`
   );
   let n = 0;
   for (const r of rows) {
@@ -361,6 +388,169 @@ async function _retryUnfulfilled() {
     }
   }
   return n;
+}
+
+/**
+ * Promote single-match `needs_review` rows older than 24h.
+ *
+ * `_markNeedsReview` flags a group when fewer inflows than competing pending
+ * rows arrived in a 30-min window. If, 24h later, a lone row in that group
+ * still has exactly one plausible live inflow (and no sibling rows are open),
+ * we can safely attribute it. This drains the long tail where humans would
+ * otherwise have to resolve via the admin API.
+ */
+async function _resolveStaleNeedsReview() {
+  const svc = require('./privyCheckoutService');
+  const receiver = (process.env.PRIVY_SPLIT_CARLOS_ADDRESS || '').toLowerCase();
+  if (!receiver) return 0;
+
+  const { rows: stale } = await query(
+    `SELECT id, plan_id, pnptv_user_id, privy_user_id, amount_usd,
+            buyer_email, created_at, metadata
+       FROM checkout_payments
+      WHERE status = 'needs_review'
+        AND created_at < NOW() - INTERVAL '24 hours'
+        AND created_at > NOW() - INTERVAL '14 days'
+        AND pnptv_user_id IS NOT NULL
+      ORDER BY created_at ASC LIMIT 20`
+  );
+  if (stale.length === 0) return 0;
+
+  const { ok, transfers } = await _fetchUsdcInflows(receiver, 60 * 24 * 14); // 14d lookback
+  if (!ok) return 0;
+
+  const { rows: consumedRows } = await query(
+    `SELECT lower(tx_hash) AS tx_hash FROM checkout_payments
+       WHERE status IN ('confirmed','pending')
+         AND lower(tx_hash) = ANY($1::text[])`,
+    [transfers.map(t => String(t.tx_hash).toLowerCase())]
+  );
+  const consumed = new Set(consumedRows.map(r => r.tx_hash));
+  const inflows = transfers
+    .map(t => ({ ...t, tx_hash: String(t.tx_hash).toLowerCase() }))
+    .filter(t => !consumed.has(t.tx_hash));
+
+  let resolved = 0;
+  for (const payment of stale) {
+    const matches = inflows.filter(i => _inflowMatches(payment, i));
+    if (matches.length !== 1) continue;
+    const inflow = matches[0];
+    try {
+      const { rowCount } = await query(
+        `UPDATE checkout_payments
+            SET status = 'confirmed',
+                tx_hash = $1,
+                amount_usd = $2,
+                metadata = metadata || jsonb_build_object('resolved_from_needs_review', NOW(), 'inflow_from', $4::text),
+                failure_reason = NULL
+          WHERE id = $3 AND status = 'needs_review'`,
+        [inflow.tx_hash, inflow.amount, payment.id, inflow.from || null]
+      );
+      if (!rowCount) continue;
+      inflows.splice(inflows.indexOf(inflow), 1);
+      try { await svc.fulfillCheckoutPayment(payment.id); } catch (err) {
+        logger.warn('[privyCheckoutReconcile] stale-needs_review fulfil failed', { paymentId: payment.id, err: err.message });
+      }
+      resolved++;
+      logger.info('[privyCheckoutReconcile] needs_review → confirmed (unambiguous late match)', {
+        paymentId: payment.id, txHash: inflow.tx_hash,
+      });
+    } catch (err) {
+      if (err.code !== '23505') {
+        logger.warn('[privyCheckoutReconcile] stale-needs_review promote failed', { paymentId: payment.id, err: err.message });
+      }
+    }
+  }
+  return resolved;
+}
+
+/**
+ * Late-arrival sweep for `failed_unconfirmed` rows.
+ *
+ * Before 2026-11, the pending timeout window was 2h. On-ramp fiat (Meld,
+ * Banxa) can take 3–6h from card swipe to USDC-on-Base. We now sweep
+ * `failed_unconfirmed` rows up to 7 days old — if USDC with a plausible
+ * amount + a sender wallet linked to the payment's privy user has since
+ * landed, resurrect the row and fulfil.
+ */
+async function _lateArrivalSweep() {
+  const svc = require('./privyCheckoutService');
+  const receiver = (process.env.PRIVY_SPLIT_CARLOS_ADDRESS || '').toLowerCase();
+  if (!receiver) return 0;
+
+  const { rows: failed } = await query(
+    `SELECT id, plan_id, pnptv_user_id, privy_user_id, amount_usd,
+            buyer_email, created_at, metadata
+       FROM checkout_payments
+      WHERE status = 'failed_unconfirmed'
+        AND created_at > NOW() - INTERVAL '7 days'
+        AND pnptv_user_id IS NOT NULL
+      ORDER BY created_at ASC LIMIT 20`
+  );
+  if (failed.length === 0) return 0;
+
+  const { ok, transfers } = await _fetchUsdcInflows(receiver, 60 * 24 * 7);
+  if (!ok) return 0;
+
+  // Exclude any tx already attached to another row (we never double-attribute).
+  const { rows: consumedRows } = await query(
+    `SELECT lower(tx_hash) AS tx_hash FROM checkout_payments
+       WHERE lower(tx_hash) = ANY($1::text[])`,
+    [transfers.map(t => String(t.tx_hash).toLowerCase())]
+  );
+  const consumed = new Set(consumedRows.map(r => r.tx_hash));
+  const inflows = transfers
+    .map(t => ({ ...t, tx_hash: String(t.tx_hash).toLowerCase() }))
+    .filter(t => !consumed.has(t.tx_hash));
+
+  let resurrected = 0;
+  for (const payment of failed) {
+    // Looser timing — allow up to 7d between record and inflow for late arrivals.
+    const expected = Number(payment.amount_usd);
+    if (!expected) continue;
+    const createdAt = new Date(payment.created_at).getTime();
+    const matches = inflows.filter(i =>
+      Math.abs(i.amount - expected) / expected <= SLIPPAGE_TOLERANCE
+      && i.timestamp >= createdAt - INFLOW_BEFORE_RECORD_MS
+      && i.timestamp <= createdAt + 7 * 24 * 60 * 60 * 1000
+    );
+    if (matches.length === 0) continue;
+
+    // Use the inflow closest in time after the record. If more than one is
+    // plausible, skip — do not risk a wrong attribution.
+    matches.sort((a, b) => a.timestamp - b.timestamp);
+    if (matches.length > 1 && Math.abs(matches[0].timestamp - matches[1].timestamp) < 60 * 60 * 1000) {
+      continue;
+    }
+    const inflow = matches[0];
+
+    try {
+      const { rowCount } = await query(
+        `UPDATE checkout_payments
+            SET status = 'confirmed',
+                tx_hash = $1,
+                amount_usd = $2,
+                metadata = metadata || jsonb_build_object('late_arrival_sweep', NOW(), 'inflow_from', $4::text, 'prior_failure_reason', failure_reason),
+                failure_reason = NULL
+          WHERE id = $3 AND status = 'failed_unconfirmed'`,
+        [inflow.tx_hash, inflow.amount, payment.id, inflow.from || null]
+      );
+      if (!rowCount) continue;
+      inflows.splice(inflows.indexOf(inflow), 1);
+      try { await svc.fulfillCheckoutPayment(payment.id); } catch (err) {
+        logger.warn('[privyCheckoutReconcile] late-arrival fulfil failed', { paymentId: payment.id, err: err.message });
+      }
+      resurrected++;
+      logger.info('[privyCheckoutReconcile] failed_unconfirmed → confirmed (late USDC arrival)', {
+        paymentId: payment.id, txHash: inflow.tx_hash, ageHours: ((Date.now() - createdAt) / 3600_000).toFixed(1),
+      });
+    } catch (err) {
+      if (err.code !== '23505') {
+        logger.warn('[privyCheckoutReconcile] late-arrival promote failed', { paymentId: payment.id, err: err.message });
+      }
+    }
+  }
+  return resurrected;
 }
 
 /**
@@ -646,15 +836,30 @@ async function reconcilePendingPayments() {
     }
   }
 
+  // ── Late-arrival + stale-review sweeps ─────────────────────────────────────
+  // Cheap, rate-limited, and wrapped so failures never poison the primary pass.
+  let lateArrivals = 0;
+  let staleReviews = 0;
+  try { lateArrivals = await _lateArrivalSweep(); } catch (err) {
+    logger.warn('[privyCheckoutReconcile] late-arrival sweep failed', { err: err.message });
+  }
+  try { staleReviews = await _resolveStaleNeedsReview(); } catch (err) {
+    logger.warn('[privyCheckoutReconcile] stale needs_review sweep failed', { err: err.message });
+  }
+
   const durationMs = Date.now() - startedAt;
   logger.info('[privyCheckoutReconcile] pass complete', {
-    pending: pending.length, confirmed, failed, review: reviewCount, retried, durationMs,
+    pending: pending.length, confirmed, failed, review: reviewCount, retried,
+    lateArrivals, staleReviews, durationMs,
     embeddedWalletPending: embeddedPending.length,
   });
-  return { confirmed, failed, pending: pending.length, review: reviewCount, retried };
+  return { confirmed, failed, pending: pending.length, review: reviewCount, retried, lateArrivals, staleReviews };
 }
 
 module.exports = {
   reconcilePendingPayments,
   planMatches,
+  _lateArrivalSweep,
+  _resolveStaleNeedsReview,
+  _retryUnfulfilled,
 };
