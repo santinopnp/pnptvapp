@@ -979,18 +979,18 @@ services:
     container_name: calcom
     restart: unless-stopped
     environment:
-      DATABASE_URL: "postgresql://pnptvbot:REDACTED_DB_PASSWORD@pg-pnptv:5432/calcom?connection_limit=5&pool_timeout=30&connect_timeout=10"
-      DATABASE_DIRECT_URL: "postgresql://pnptvbot:REDACTED_DB_PASSWORD@pg-pnptv:5432/calcom?connect_timeout=10"
-      NEXTAUTH_SECRET: "REDACTED_CALCOM_NEXTAUTH_SECRET"
+      DATABASE_URL: "postgresql://pnptvbot:${POSTGRES_PASSWORD}@pg-pnptv:5432/calcom?connection_limit=5&pool_timeout=30&connect_timeout=10"
+      DATABASE_DIRECT_URL: "postgresql://pnptvbot:${POSTGRES_PASSWORD}@pg-pnptv:5432/calcom?connect_timeout=10"
+      NEXTAUTH_SECRET: "${CALCOM_NEXTAUTH_SECRET}"
       NEXTAUTH_URL: https://booking.pnptv.app
-      CALENDSO_ENCRYPTION_KEY: "REDACTED_CALCOM_ENC_KEY"
+      CALENDSO_ENCRYPTION_KEY: "${CALCOM_ENCRYPTION_KEY}"
       NEXT_PUBLIC_WEBAPP_URL: https://booking.pnptv.app
       NEXT_PUBLIC_APP_URL: https://booking.pnptv.app
       EMAIL_FROM: "PNPtv Booking <noreply@pnptv.app>"
       EMAIL_SERVER_HOST: smtp.hostinger.com
       EMAIL_SERVER_PORT: 587
       EMAIL_SERVER_USER: noreply@pnptv.app
-      EMAIL_SERVER_PASSWORD: "Apelo801050#"
+      EMAIL_SERVER_PASSWORD: "${SMTP_PASSWORD}"
       NEXT_PUBLIC_IS_E2E: "0"
       CALCOM_LICENSE_KEY: ""
       NEXT_PUBLIC_DISABLE_SIGNUP: "true"
