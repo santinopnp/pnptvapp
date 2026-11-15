@@ -3901,6 +3901,178 @@ const addRecoveryEmail = async (req, res) => {
   }
 };
 
+// ── Google OAuth helpers ─────────────────────────────────────────────────────
+function sanitizeReturnTo(url) {
+  if (!url || typeof url !== 'string') return '/';
+  if (url.startsWith('/') && !url.startsWith('//')) return url;
+  return '/';
+}
+
+/**
+ * GET /api/webapp/auth/google/start
+ */
+const googleLoginStart = async (req, res) => {
+  try {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const redirectUri = process.env.GOOGLE_REDIRECT_URI;
+    if (!clientId || !redirectUri) {
+      return res.status(500).json({ error: 'Google login not configured on this server' });
+    }
+    const state = crypto.randomBytes(16).toString('hex');
+    req.session.googleOAuth = { state, redirectUri };
+    if (req.query.returnTo) req.session.googleOAuthReturnTo = req.query.returnTo;
+    await new Promise((resolve, reject) =>
+      req.session.save(err => (err ? reject(err) : resolve()))
+    );
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      access_type: 'offline',
+      prompt: 'select_account',
+    });
+    return res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
+  } catch (error) {
+    logger.error('Google OAuth start error:', error);
+    return res.status(500).json({ error: 'Failed to start Google authentication' });
+  }
+};
+
+/**
+ * GET /api/webapp/auth/google/callback
+ */
+const googleLoginCallback = async (req, res) => {
+  try {
+    const { code, state, error: gError } = req.query;
+    if (gError || !code || !state) {
+      return redirectToCanonicalAuthError(res);
+    }
+    const stored = req.session.googleOAuth;
+    let stateOk = false;
+    if (stored && typeof stored.state === 'string' && typeof state === 'string' && stored.state.length === state.length) {
+      try { stateOk = crypto.timingSafeEqual(Buffer.from(stored.state), Buffer.from(state)); }
+      catch { stateOk = false; }
+    }
+    if (!stateOk) {
+      logger.warn('Google OAuth state mismatch or session expired');
+      return redirectToCanonicalAuthError(res);
+    }
+    const returnTo = req.session.googleOAuthReturnTo || '/feed';
+    delete req.session.googleOAuth;
+    delete req.session.googleOAuthReturnTo;
+
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    const redirectUri = stored.redirectUri || process.env.GOOGLE_REDIRECT_URI;
+
+    // Exchange code for tokens
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }).toString(),
+    });
+    if (!tokenRes.ok) {
+      const errBody = await tokenRes.text().catch(() => '');
+      logger.error('Google token exchange failed', { status: tokenRes.status, body: errBody });
+      return redirectToCanonicalAuthError(res);
+    }
+    const tokenData = await tokenRes.json();
+
+    // Fetch user info
+    const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+    if (!userInfoRes.ok) {
+      logger.error('Google userinfo fetch failed', { status: userInfoRes.status });
+      return redirectToCanonicalAuthError(res);
+    }
+    const googleUser = await userInfoRes.json();
+    const googleEmail = (googleUser.email || '').toLowerCase().trim();
+    const googleId = googleUser.sub;
+    if (!googleEmail || !googleId) {
+      logger.warn('Google OAuth: missing email or sub in userinfo', { googleUser });
+      return redirectToCanonicalAuthError(res);
+    }
+
+    // 1. Find by google_id
+    let userRow = null;
+    const byGoogleId = await query(
+      'SELECT * FROM users WHERE google_id = $1 LIMIT 1',
+      [googleId]
+    ).catch(() => ({ rows: [] }));
+    if (byGoogleId.rows[0]) {
+      userRow = byGoogleId.rows[0];
+    }
+
+    // 2. Find by email — link google_id if missing
+    if (!userRow) {
+      const byEmail = await query(
+        'SELECT * FROM users WHERE lower(email) = $1 LIMIT 1',
+        [googleEmail]
+      ).catch(() => ({ rows: [] }));
+      if (byEmail.rows[0]) {
+        userRow = byEmail.rows[0];
+        query('UPDATE users SET google_id = $1, updated_at = NOW() WHERE id = $2', [googleId, userRow.id]).catch(() => {});
+      }
+    }
+
+    // 3. Create new user
+    if (!userRow) {
+      const firstName = (googleUser.given_name || googleUser.name?.split(' ')[0] || 'User').slice(0, 100);
+      const username = `G${Date.now().toString(36).toUpperCase()}`;
+      const created = await query(
+        `INSERT INTO users (email, first_name, google_id, username, tier, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'free', NOW(), NOW())
+         RETURNING *`,
+        [googleEmail, firstName, googleId, username]
+      );
+      userRow = created.rows[0];
+      logger.info('Google OAuth: new user created', { userId: userRow.id, email: googleEmail });
+    }
+
+    if (!userRow) {
+      logger.error('Google OAuth: failed to find or create user');
+      return redirectToCanonicalAuthError(res);
+    }
+
+    // Build session using the shared helper for consistency
+    const googleSessionData = buildSession(userRow, { last_login_method: 'google' });
+    await new Promise((resolve, reject) =>
+      req.session.regenerate(err => (err ? reject(err) : resolve()))
+    );
+    req.session.user = googleSessionData;
+    await new Promise((resolve, reject) =>
+      req.session.save(err => (err ? reject(err) : resolve()))
+    );
+
+    // Update last login — fire-and-forget
+    query(
+      `UPDATE users SET last_login_at = NOW(), last_login_method = 'google', updated_at = NOW() WHERE id = $1`,
+      [userRow.id]
+    ).catch(() => {});
+
+    // Provision Matrix, default follows, etc.
+    provisionAllServices(userRow);
+
+    logger.info('Google OAuth login success', { userId: userRow.id });
+
+    // Route through post-login flow so email-less users get the add-email step
+    const addEmailFlag = userRow.email ? '' : '&add_email=1';
+    return res.redirect(`https://pnptv.app/login?post_login=google${addEmailFlag}&returnTo=${encodeURIComponent(sanitizeReturnTo(returnTo))}`);
+  } catch (error) {
+    logger.error('Google OAuth callback error:', error);
+    return redirectToCanonicalAuthError(res);
+  }
+};
+
 module.exports = {
   telegramStart,
   telegramCallback,
@@ -3928,6 +4100,8 @@ module.exports = {
   resendVerification,
   xLoginStart,
   xLoginCallback,
+  googleLoginStart,
+  googleLoginCallback,
   unlinkX,
   authStatus,
   logout,

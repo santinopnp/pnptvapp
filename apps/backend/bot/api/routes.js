@@ -3764,6 +3764,8 @@ app.get('/api/webapp/auth/verify-email', verifyEmailLimiter, asyncHandler(webApp
 app.post('/api/webapp/auth/resend-verification', authLimiter, asyncHandler(webAppController.resendVerification));
 app.get('/api/webapp/auth/x/start', asyncHandler(webAppController.xLoginStart));
 app.get('/api/webapp/auth/x/callback', asyncHandler(webAppController.xLoginCallback));
+app.get('/api/webapp/auth/google/start', asyncHandler(webAppController.googleLoginStart));
+app.get('/api/webapp/auth/google/callback', asyncHandler(webAppController.googleLoginCallback));
 app.post('/api/webapp/auth/x/unlink', requireSessionAuth, asyncHandler(webAppController.unlinkX));
 app.post('/api/webapp/auth/add-recovery-email', authLimiter, requireSessionAuthNoConsent, asyncHandler(webAppController.addRecoveryEmail));
 app.get('/api/webapp/settings/x-auto-post', requireSessionAuth, asyncHandler(webAppController.getXAutoPostSettings));
