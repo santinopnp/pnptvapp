@@ -19346,11 +19346,30 @@ app.get('/api/creator/services/bookings', requireSessionAuth, asyncHandler(async
 // Either the creator or the buyer of a private_call / private_main_stage
 // booking can hit this to get a JIT token to join the private LiveKit room.
 // Fresh per call so leaked tokens expire within (duration + 1h) buffer.
+// Magic-link bypass: if `?t=<signed>` verifies for this bookingId, we skip
+// the session auth and trust the embedded userId. Lets Telegram/email/Slack
+// links work from any browser without a prior pnptv.app login. Signed with
+// SESSION_SECRET; see services/callMagicLinkService.js for format.
+const callMagicLinkService = require('../../services/callMagicLinkService');
+function privateCallAuth(req, res, next) {
+  const t = req.query && req.query.t;
+  if (t) {
+    const userId = callMagicLinkService.verifyForBooking(t, req.params.bookingId);
+    if (userId) {
+      req.magicLinkUserId = userId;
+      return next();
+    }
+    // Token present but invalid/expired — fall through to session auth so a
+    // logged-in user with a stale link still gets a useful response.
+  }
+  return requireSessionAuth(req, res, next);
+}
+
 app.post('/api/creator/services/bookings/:bookingId/livekit-token',
-  requireSessionAuth,
+  privateCallAuth,
   asyncHandler(async (req, res) => {
     const bookingId = String(req.params.bookingId);
-    const userId = String(req.session.user.id);
+    const userId = req.magicLinkUserId || String(req.session.user.id);
     const { rows } = await getPool().query(
       `SELECT b.id, b.creator_user_id, b.buyer_user_id, b.service_type, b.status,
               b.metadata, s.duration_minutes, u.username, u.first_name

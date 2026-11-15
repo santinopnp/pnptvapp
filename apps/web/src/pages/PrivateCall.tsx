@@ -35,7 +35,12 @@ export default function PrivateCall() {
   useEffect(() => {
     if (!bookingId) return;
     setLoading(true);
-    fetch(`/api/creator/services/bookings/${encodeURIComponent(bookingId)}/livekit-token`, {
+    // Forward `?t=<magic>` query param — lets email/Telegram/Slack links work
+    // from any browser without a prior pnptv.app session. Backend verifies the
+    // signed token and skips requireSessionAuth for that specific bookingId.
+    const magic = new URLSearchParams(window.location.search).get("t");
+    const qs = magic ? `?t=${encodeURIComponent(magic)}` : "";
+    fetch(`/api/creator/services/bookings/${encodeURIComponent(bookingId)}/livekit-token${qs}`, {
       method: "POST",
       credentials: "include",
     })
