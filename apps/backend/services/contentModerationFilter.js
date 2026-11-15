@@ -193,7 +193,7 @@ const FORBIDDEN_PATTERNS = [
       String.raw`\bchime\b[\W_]+(?:tag|\$|account|me)`,
       String.raw`\bpayoneer\b`,
       String.raw`\bbinance[\W_]?pay\b`,
-      String.raw`\bremitly\b`,
+
       String.raw`\bbizum\b`,
       String.raw`\byape\b|\bplin\b`,
       String.raw`\b(?:bancolombia|banco[\W_]+de[\W_]+bogot[aá]|davivienda|bbva)\b[\W_]+(?:cuenta|account|ahorros|n[uú]mero|#|\d)`,
