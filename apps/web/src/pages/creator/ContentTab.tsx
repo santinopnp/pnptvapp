@@ -55,6 +55,7 @@ function formatBytes(bytes: number): string {
 // ── Upload state type ─────────────────────────────────────────────────────────
 
 interface ProfileMediaUploadState {
+  id: string;
   file: File;
   caption: string;
   isPremium: boolean;
@@ -73,7 +74,7 @@ export function ContentTab({ t }: ContentTabProps) {
   const [profileMedia, setProfileMedia] = useState<CreatorMediaItem[]>([]);
   const [mediaLoading, setMediaLoading] = useState(true);
   const [mediaError, setMediaError] = useState<string | null>(null);
-  const [uploadState, setUploadState] = useState<ProfileMediaUploadState | null>(null);
+  const [uploadQueue, setUploadQueue] = useState<ProfileMediaUploadState[]>([]);
   const [mediaDeleteTarget, setMediaDeleteTarget] = useState<string | null>(null);
   const [togglingMediaId, setTogglingMediaId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -201,12 +202,11 @@ export function ContentTab({ t }: ContentTabProps) {
   }, [loadProfileMedia]);
 
   // ── Profile Media: tus upload helper ──
-  function startTusUpload(state: ProfileMediaUploadState): tus.Upload {
+  function startTusUpload(itemId: string, state: ProfileMediaUploadState): tus.Upload {
     const upload = new tus.Upload(state.file, {
       endpoint: "/api/webapp/creator/media/tus",
       retryDelays: [0, 3000, 5000, 10000, 20000],
       chunkSize: 10 * 1024 * 1024,
-      // Session cookies sent automatically for same-origin requests (no withCredentials needed)
       metadata: {
         filename: state.file.name,
         filetype: state.file.type,
@@ -214,23 +214,24 @@ export function ContentTab({ t }: ContentTabProps) {
         is_premium: state.isPremium ? "true" : "false",
       },
       onError(err) {
-        setUploadState((prev) =>
-          prev ? { ...prev, uploading: false, progress: -1, tusUpload: null } : null
+        setUploadQueue((prev) =>
+          prev.map((i) => i.id === itemId ? { ...i, uploading: false, progress: -1, tusUpload: null } : i)
         );
         setMediaError(err instanceof Error ? err.message : "Error al subir. Intenta de nuevo.");
       },
       onProgress(bytesSent, bytesTotal) {
         const pct = bytesTotal > 0 ? Math.round((bytesSent / bytesTotal) * 100) : 0;
-        setUploadState((prev) => (prev ? { ...prev, progress: pct } : null));
+        setUploadQueue((prev) =>
+          prev.map((i) => i.id === itemId ? { ...i, progress: pct } : i)
+        );
       },
       onSuccess(_payload) {
-        setUploadState((prev) =>
-          prev ? { ...prev, uploading: false, progress: 100, tusUpload: null, successFlash: true } : null
+        setUploadQueue((prev) =>
+          prev.map((i) => i.id === itemId ? { ...i, uploading: false, progress: 100, tusUpload: null, successFlash: true } : i)
         );
         loadProfileMedia();
-        // Clear the panel after brief success flash
         setTimeout(() => {
-          setUploadState(null);
+          setUploadQueue((prev) => prev.filter((i) => i.id !== itemId));
         }, 1800);
       },
     });
@@ -239,11 +240,11 @@ export function ContentTab({ t }: ContentTabProps) {
   }
 
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
-    // Reset input value so re-selecting the same file triggers onChange again
+    const files = Array.from(e.target.files ?? []);
     e.target.value = "";
-    if (!file) return;
-    setUploadState({
+    if (files.length === 0) return;
+    const newItems: ProfileMediaUploadState[] = files.map((file) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       file,
       caption: "",
       isPremium: false,
@@ -251,23 +252,27 @@ export function ContentTab({ t }: ContentTabProps) {
       uploading: false,
       tusUpload: null,
       successFlash: false,
-    });
+    }));
+    setUploadQueue((prev) => [...prev, ...newItems]);
     setMediaError(null);
   };
 
-  const handleStartUpload = () => {
-    if (!uploadState || uploadState.uploading) return;
-    const tusUpload = startTusUpload({ ...uploadState, uploading: true, progress: 0 });
-    setUploadState((prev) =>
-      prev ? { ...prev, uploading: true, progress: 0, tusUpload } : null
-    );
+  const handleStartUploadById = (itemId: string) => {
+    setUploadQueue((prev) => {
+      const item = prev.find((i) => i.id === itemId);
+      if (!item || item.uploading) return prev;
+      const updated = { ...item, uploading: true, progress: 0 };
+      const tusUpload = startTusUpload(itemId, updated);
+      return prev.map((i) => i.id === itemId ? { ...updated, tusUpload } : i);
+    });
   };
 
-  const handleCancelUpload = () => {
-    if (uploadState?.tusUpload) {
-      uploadState.tusUpload.abort();
-    }
-    setUploadState(null);
+  const handleCancelUploadById = (itemId: string) => {
+    setUploadQueue((prev) => {
+      const item = prev.find((i) => i.id === itemId);
+      if (item?.tusUpload) item.tusUpload.abort();
+      return prev.filter((i) => i.id !== itemId);
+    });
   };
 
   const handleTogglePremium = async (item: CreatorMediaItem) => {
@@ -756,7 +761,7 @@ export function ContentTab({ t }: ContentTabProps) {
             </button>
             <button
               onClick={() => fileInputRef.current?.click()}
-              disabled={uploadState?.uploading === true}
+              disabled={false}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition-opacity disabled:opacity-40"
               style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}
               aria-label="Agregar foto o video al perfil"
@@ -772,28 +777,30 @@ export function ContentTab({ t }: ContentTabProps) {
             ref={fileInputRef}
             type="file"
             accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"
+            multiple
             className="sr-only"
             onChange={handleFileSelected}
           />
         </div>
 
-        {/* Upload panel — shown when a file is chosen */}
-        {uploadState && (
+        {/* Upload queue — one card per queued file */}
+        {uploadQueue.map((item) => (
           <div
+            key={item.id}
             className="rounded-xl p-4 space-y-3"
             style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}
           >
             {/* File info */}
             <div className="flex items-center gap-2">
               <svg className="w-4 h-4 flex-shrink-0 text-white/50" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                {uploadState.file.type.startsWith("video/") ? (
+                {item.file.type.startsWith("video/") ? (
                   <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z" />
                 ) : (
                   <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" />
                 )}
               </svg>
-              <span className="text-xs text-white/80 truncate min-w-0 flex-1">{uploadState.file.name}</span>
-              <span className="text-xs text-white/40 flex-shrink-0">{formatBytes(uploadState.file.size)}</span>
+              <span className="text-xs text-white/80 truncate min-w-0 flex-1">{item.file.name}</span>
+              <span className="text-xs text-white/40 flex-shrink-0">{formatBytes(item.file.size)}</span>
             </div>
 
             {/* Caption */}
@@ -801,11 +808,11 @@ export function ContentTab({ t }: ContentTabProps) {
               <label className="block text-xs text-white/50 mb-1">Descripción (opcional)</label>
               <input
                 type="text"
-                value={uploadState.caption}
+                value={item.caption}
                 onChange={(e) =>
-                  setUploadState((prev) => prev ? { ...prev, caption: e.target.value } : null)
+                  setUploadQueue((prev) => prev.map((i) => i.id === item.id ? { ...i, caption: e.target.value } : i))
                 }
-                disabled={uploadState.uploading}
+                disabled={item.uploading}
                 placeholder="Agrega una descripción..."
                 maxLength={280}
                 className="w-full px-3 py-2 rounded-lg text-sm text-white bg-white/5 border border-white/10 focus:outline-none focus:border-pnp-accent disabled:opacity-50"
@@ -819,12 +826,12 @@ export function ContentTab({ t }: ContentTabProps) {
                 <label className="flex items-center gap-2 text-sm text-white/80 cursor-pointer">
                   <input
                     type="radio"
-                    name="pm-visibility"
-                    checked={!uploadState.isPremium}
+                    name={`pm-visibility-${item.id}`}
+                    checked={!item.isPremium}
                     onChange={() =>
-                      setUploadState((prev) => prev ? { ...prev, isPremium: false } : null)
+                      setUploadQueue((prev) => prev.map((i) => i.id === item.id ? { ...i, isPremium: false } : i))
                     }
-                    disabled={uploadState.uploading}
+                    disabled={item.uploading}
                     className="accent-pnp-accent"
                   />
                   Gratis
@@ -832,12 +839,12 @@ export function ContentTab({ t }: ContentTabProps) {
                 <label className="flex items-center gap-2 text-sm text-white/80 cursor-pointer">
                   <input
                     type="radio"
-                    name="pm-visibility"
-                    checked={uploadState.isPremium}
+                    name={`pm-visibility-${item.id}`}
+                    checked={item.isPremium}
                     onChange={() =>
-                      setUploadState((prev) => prev ? { ...prev, isPremium: true } : null)
+                      setUploadQueue((prev) => prev.map((i) => i.id === item.id ? { ...i, isPremium: true } : i))
                     }
-                    disabled={uploadState.uploading}
+                    disabled={item.uploading}
                     className="accent-pnp-accent"
                   />
                   <span>
@@ -849,40 +856,40 @@ export function ContentTab({ t }: ContentTabProps) {
             </div>
 
             {/* Progress bar while uploading */}
-            {uploadState.uploading && (
+            {item.uploading && (
               <div className="space-y-1.5">
                 <div className="w-full rounded-full overflow-hidden" style={{ height: "6px", background: "rgba(255,255,255,0.08)" }}>
                   <div
                     className="h-full rounded-full transition-all duration-300"
-                    style={{ width: `${Math.max(uploadState.progress, 0)}%`, background: "linear-gradient(90deg, #D4007A, #9333ea)" }}
+                    style={{ width: `${Math.max(item.progress, 0)}%`, background: "linear-gradient(90deg, #D4007A, #9333ea)" }}
                   />
                 </div>
                 <div className="flex items-center justify-between">
-                  <p className="text-xs text-white/50">Subiendo... {uploadState.progress}%</p>
+                  <p className="text-xs text-white/50">Subiendo... {item.progress}%</p>
                   <p className="text-[10px] text-white/30">Calidad original preservada — sin compresión</p>
                 </div>
               </div>
             )}
 
             {/* Success flash */}
-            {uploadState.successFlash && (
+            {item.successFlash && (
               <p className="text-xs font-semibold" style={{ color: "#5ED1C4" }}>
                 Subido correctamente
               </p>
             )}
 
             {/* Action buttons */}
-            {!uploadState.uploading && !uploadState.successFlash && (
+            {!item.uploading && !item.successFlash && (
               <div className="flex items-center gap-2 pt-1">
                 <button
-                  onClick={handleStartUpload}
+                  onClick={() => handleStartUploadById(item.id)}
                   className="px-4 py-2 rounded-lg text-xs font-semibold text-white transition-opacity"
                   style={{ background: "linear-gradient(135deg, #D4007A, #E69138)" }}
                 >
                   Subir
                 </button>
                 <button
-                  onClick={handleCancelUpload}
+                  onClick={() => handleCancelUploadById(item.id)}
                   className="px-4 py-2 rounded-lg text-xs font-semibold text-white/60 hover:text-white transition-colors"
                   style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)" }}
                 >
@@ -893,16 +900,16 @@ export function ContentTab({ t }: ContentTabProps) {
             )}
 
             {/* Cancel while uploading */}
-            {uploadState.uploading && (
+            {item.uploading && (
               <button
-                onClick={handleCancelUpload}
+                onClick={() => handleCancelUploadById(item.id)}
                 className="text-xs text-white/40 hover:text-white/70 transition-colors"
               >
                 Cancelar subida
               </button>
             )}
           </div>
-        )}
+        ))}
 
         {/* Media error */}
         {mediaError && (
