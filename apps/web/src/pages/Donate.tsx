@@ -91,7 +91,7 @@ function DonateInner({ config, donatedAmount, setDonatedAmount, step, setStep }:
           environment: "production",
           defaultAmount: String(gross),
           preferredProvider: provider,
-          source: { defaultAsset },
+          source: { defaultAsset: defaultAsset as "usd" | "cop" | "mxn" | "brl" | "ars" | "clp" },
         },
         crypto: {
           source: { mode: "all" },

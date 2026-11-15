@@ -10,6 +10,7 @@
  */
 
 const REVIEW_EVENT = "pnptv:content-pending-review";
+const FACE_MATCH_CONSENT_EVENT = "pnptv:face-match-consent-required";
 
 // Endpoints whose success response can say the content is waiting for review.
 const REVIEW_PATHS = [
@@ -41,11 +42,20 @@ function isPendingReview(body: unknown): boolean {
     || nested("media")?.reviewStatus === "pending";
 }
 
+function isFaceMatchRequired(status: number, body: unknown): boolean {
+  if (status !== 403) return false;
+  if (!body || typeof body !== "object") return false;
+  const b = body as Record<string, unknown>;
+  return b.code === "face_match_consent_required" || b.error === "face_match_consent_required";
+}
+
 function inspect(status: number, url: string, body: unknown) {
   if (status >= 200 && status < 300 && isPendingReview(body)) emit(REVIEW_EVENT);
+  if (isFaceMatchRequired(status, body)) emit(FACE_MATCH_CONSENT_EVENT);
 }
 
 function shouldInspect(status: number, url: string): boolean {
+  if (status === 403) return true;
   return status >= 200 && status < 300 && REVIEW_PATHS.some((rx) => rx.test(pathOf(url)));
 }
 
@@ -88,4 +98,9 @@ export function installApiResponseEvents() {
 export function onContentPendingReview(cb: () => void): () => void {
   window.addEventListener(REVIEW_EVENT, cb);
   return () => window.removeEventListener(REVIEW_EVENT, cb);
+}
+
+export function onFaceMatchConsentRequired(cb: () => void): () => void {
+  window.addEventListener(FACE_MATCH_CONSENT_EVENT, cb);
+  return () => window.removeEventListener(FACE_MATCH_CONSENT_EVENT, cb);
 }

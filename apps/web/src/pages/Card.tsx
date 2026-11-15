@@ -1,6 +1,7 @@
 'use client';
 import React, { useEffect, useState } from "react";
 import { usePrivy, useWallets } from "@privy-io/react-auth";
+import type { WalletWithMetadata } from "@privy-io/react-auth";
 import {
   CardSummaryView,
   useGetCardsForUser,
@@ -25,7 +26,7 @@ interface CardEntry {
 }
 
 export default function CardPage() {
-  const { ready, authenticated } = usePrivy();
+  const { ready, authenticated, user } = usePrivy();
   const { wallets } = useWallets();
   const { getCardsForUser } = useGetCardsForUser();
   const { signUp, isOpen } = useSignUpForCard();
@@ -37,6 +38,9 @@ export default function CardPage() {
   const [error, setError] = useState<string | null>(null);
 
   const embeddedWallet = wallets.find((w) => w.walletClientType === "privy");
+  const embeddedWalletId = (user?.linkedAccounts ?? []).find(
+    (a): a is WalletWithMetadata => a.type === "wallet" && (a as WalletWithMetadata).walletClientType === "privy"
+  )?.id || embeddedWallet?.address || "";
 
   useEffect(() => {
     if (!ready || !authenticated) return;
@@ -72,7 +76,7 @@ export default function CardPage() {
         CARDS_ENV === "production"
           ? {
               environment: "production",
-              walletId: embeddedWallet.id,
+              walletId: embeddedWalletId,
               chainId: CHAIN_ID,
               asset: ASSET,
               spendApproval: {
@@ -82,7 +86,7 @@ export default function CardPage() {
             }
           : {
               environment: "sandbox",
-              walletId: embeddedWallet.id,
+              walletId: embeddedWalletId,
               chainId: CHAIN_ID,
               asset: ASSET,
             };

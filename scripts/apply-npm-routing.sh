@@ -282,12 +282,12 @@ else
     FAILURES=$((FAILURES + 1))
 fi
 
-# app.pnptv.app — SPA
+# app.pnptv.app — SPA (redirects 301 to canonical pnptv.app, or 200)
 APP_SPA_CODE=$(curl -sk -o /dev/null -w "%{http_code}" "https://app.pnptv.app/subscribe" 2>/dev/null || echo "000")
-if [ "$APP_SPA_CODE" = "200" ]; then
-    info "  app.pnptv.app/subscribe → $APP_SPA_CODE (SPA)"
+if [ "$APP_SPA_CODE" = "200" ] || [ "$APP_SPA_CODE" = "301" ]; then
+    info "  app.pnptv.app/subscribe → $APP_SPA_CODE (SPA / canonical redirect)"
 else
-    error "  app.pnptv.app/subscribe → $APP_SPA_CODE (expected 200)"
+    error "  app.pnptv.app/subscribe → $APP_SPA_CODE (expected 200 or 301)"
     FAILURES=$((FAILURES + 1))
 fi
 

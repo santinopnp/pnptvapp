@@ -85,7 +85,7 @@ export default function FreeTierOverlay({ label, requiredTier = 'member', childr
 
             <div className="grid grid-cols-2 gap-2.5">
               {PROMO_PLANS.map(plan => {
-                const isLifetime = plan.id === 'lifetime-pass';
+                const isLifetime = plan.id === 'prime-lifetime-249';
                 const cardStyle = isLifetime
                   ? { background: 'linear-gradient(145deg,rgba(20,20,20,0.95),rgba(30,25,20,0.95))', border: '1px solid rgba(230,145,56,0.40)' }
                   : { background: 'linear-gradient(145deg,rgba(212,0,122,0.14),rgba(255,107,176,0.07))', border: '1px solid rgba(212,0,122,0.40)' };

@@ -144,16 +144,6 @@ export function PushNotificationPill() {
     };
   }, []);
 
-  // ESC closes
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
-
   useEffect(() => () => {
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);

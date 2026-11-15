@@ -31,7 +31,7 @@ class BusinessNotificationService {
   static initialize(bot) {
     this.bot = bot;
     if (!CHANNEL_ID) {
-      logger.warn('NOTIFICATION_CHANNEL_ID not set — business notifications disabled');
+      logger.debug('NOTIFICATION_CHANNEL_ID not set — business notifications disabled');
     } else {
       logger.info('Business notification service initialized', {
         channelId: CHANNEL_ID,

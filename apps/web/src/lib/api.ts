@@ -12223,3 +12223,11 @@ export interface WalletOfferResponse {
 export function getWalletOffer(): Promise<WalletOfferResponse> {
   return request<WalletOfferResponse>('/api/privy/wallet-offer');
 }
+
+export async function grantFaceMatchConsent(): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/webapp/safety/face-match-consent`, {
+    method: 'POST',
+    credentials: 'include',
+  });
+  if (!res.ok) throw new Error(`http_${res.status}`);
+}

@@ -12,6 +12,16 @@ const strings = {
     policyUpdatePrivacy: "Privacy Policy",
     policyUpdateError: "Couldn't save. Please try again.",
 
+    // Face match consent prompt
+    faceMatchPromptTitle: "Enable face recognition for safer uploads",
+    faceMatchPromptBody: "PNPtv can optionally verify your face before publishing photos and videos to protect your identity and prevent impersonation.",
+    faceMatchPromptOptional: "This is completely optional. You can upload content without it.",
+    faceMatchReadPolicy: "Read our privacy policy",
+    faceMatchAllow: "Enable face recognition",
+    faceMatchNotNow: "Not now",
+    faceMatchAllowed: "Face recognition enabled. Your uploads are now protected.",
+    faceMatchSaveError: "Couldn't save your preference. Please try again.",
+
     // Creator notice after an upload is held for pre-publication review
     reviewNoticeTitle: "Sent for review",
     reviewNoticeBody: "Our team reviews creator and paid content before it goes live. It will appear once approved, and we'll notify you.",
@@ -47,6 +57,15 @@ const strings = {
     policyUpdateTerms: "Términos y Condiciones",
     policyUpdatePrivacy: "Política de Privacidad",
     policyUpdateError: "No pudimos guardar. Inténtalo de nuevo.",
+
+    faceMatchPromptTitle: "Activa el reconocimiento facial para subidas más seguras",
+    faceMatchPromptBody: "PNPtv puede verificar tu rostro antes de publicar fotos y videos para proteger tu identidad y evitar suplantaciones.",
+    faceMatchPromptOptional: "Es completamente opcional. Puedes subir contenido sin activarlo.",
+    faceMatchReadPolicy: "Lee nuestra política de privacidad",
+    faceMatchAllow: "Activar reconocimiento facial",
+    faceMatchNotNow: "Ahora no",
+    faceMatchAllowed: "Reconocimiento facial activado. Tus subidas ahora están protegidas.",
+    faceMatchSaveError: "No pudimos guardar tu preferencia. Inténtalo de nuevo.",
 
     reviewNoticeTitle: "Enviado a revisión",
     reviewNoticeBody: "Nuestro equipo revisa el contenido de creadores y de pago antes de publicarlo. Aparecerá cuando sea aprobado y te avisaremos.",
