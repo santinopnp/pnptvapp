@@ -21,7 +21,12 @@ function isChunkLoadError(err: unknown): boolean {
     /Couldn't load.*module/i.test(msg) ||
     /Loading chunk/i.test(msg) ||
     /Loading CSS chunk/i.test(msg) ||
-    /vite:preload/i.test(msg)
+    /vite:preload/i.test(msg) ||
+    /importing a module script failed/i.test(msg) || // Safari/Firefox
+    /dynamically imported module/i.test(msg) ||
+    /Unable to preload CSS/i.test(msg) ||
+    /ChunkLoadError/i.test(msg) ||
+    /error loading dynamically imported module/i.test(msg)
   );
 }
 
@@ -38,15 +43,25 @@ class ChunkErrorBoundary extends Component<{ children: ReactNode }, BoundaryStat
   }
 
   componentDidCatch(err: Error, _info: ErrorInfo) {
-    if (isChunkLoadError(err)) {
-      // Reload once per 30s; timestamp-based so stale flags from a previous
-      // error don't block a legitimate retry after a new deploy.
-      const last = sessionStorage.getItem(RELOAD_FLAG);
-      const now = Date.now();
-      if (!last || now - Number(last) > RELOAD_COOLDOWN_MS) {
-        sessionStorage.setItem(RELOAD_FLAG, String(now));
-        window.location.reload();
-      }
+    // Any lazy-load failure (stale chunk after deploy, offline flake, etc.)
+    // → hard-reload with a cache-busting query so the browser fetches fresh
+    // HTML with current chunk hashes. 30s cooldown prevents reload loops if
+    // the error is actually a code bug.
+    const last = sessionStorage.getItem(RELOAD_FLAG);
+    const now = Date.now();
+    const inCooldown = last && now - Number(last) <= RELOAD_COOLDOWN_MS;
+    if (inCooldown) return;
+
+    // Even non-chunk errors on route load are usually post-deploy stale state
+    // — always try one reload. If the reload hits the same error we'll be in
+    // cooldown and fall through to the inline retry UI.
+    sessionStorage.setItem(RELOAD_FLAG, String(now));
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.set("_r", String(now));
+      window.location.replace(u.toString());
+    } catch {
+      window.location.reload();
     }
   }
 

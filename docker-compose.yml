@@ -838,11 +838,8 @@ services:
       DB_PORT: 5432
       DB_NAME: healthchecks
       DB_USER: pnptvbot
-      # Hardcoded (matches umami/calcom pattern) — ${POSTGRES_PASSWORD}
-      # resolves from .env, not .env.production, so interpolation picked up
-      # the stale value. Rotate here when the real pnptvbot password rotates.
-      DB_PASSWORD: "REDACTED_DB_PASSWORD"
-      SECRET_KEY: "REDACTED_HEALTHCHECKS_SECRET_KEY"
+      DB_PASSWORD: "${POSTGRES_PASSWORD}"
+      SECRET_KEY: "${HEALTHCHECKS_SECRET_KEY}"
       SITE_ROOT: https://checks.pnptv.app
       SITE_NAME: PNPtv Healthchecks
       DEFAULT_FROM_EMAIL: noreply@pnptv.app
@@ -850,7 +847,7 @@ services:
       EMAIL_PORT: 587
       EMAIL_USE_TLS: "True"
       EMAIL_HOST_USER: noreply@pnptv.app
-      EMAIL_HOST_PASSWORD: "Apelo801050#"
+      EMAIL_HOST_PASSWORD: "${SMTP_PASSWORD}"
       REGISTRATION_OPEN: "False"
       PING_ENDPOINT: https://checks.pnptv.app/ping/
       ALLOWED_HOSTS: checks.pnptv.app
@@ -924,9 +921,9 @@ services:
     container_name: umami
     restart: unless-stopped
     environment:
-      DATABASE_URL: "postgresql://pnptvbot:REDACTED_DB_PASSWORD@pg-pnptv:5432/umami"
+      DATABASE_URL: "postgresql://pnptvbot:${POSTGRES_PASSWORD}@pg-pnptv:5432/umami"
       DATABASE_TYPE: postgresql
-      APP_SECRET: "REDACTED_UMAMI_APP_SECRET"
+      APP_SECRET: "${UMAMI_APP_SECRET}"
     networks:
       - pnptvapp_net
     depends_on:
@@ -979,18 +976,18 @@ services:
     container_name: calcom
     restart: unless-stopped
     environment:
-      DATABASE_URL: "postgresql://pnptvbot:REDACTED_DB_PASSWORD@pg-pnptv:5432/calcom?connection_limit=5&pool_timeout=30&connect_timeout=10"
-      DATABASE_DIRECT_URL: "postgresql://pnptvbot:REDACTED_DB_PASSWORD@pg-pnptv:5432/calcom?connect_timeout=10"
-      NEXTAUTH_SECRET: "REDACTED_CALCOM_NEXTAUTH_SECRET"
+      DATABASE_URL: "postgresql://pnptvbot:${POSTGRES_PASSWORD}@pg-pnptv:5432/calcom?connection_limit=5&pool_timeout=30&connect_timeout=10"
+      DATABASE_DIRECT_URL: "postgresql://pnptvbot:${POSTGRES_PASSWORD}@pg-pnptv:5432/calcom?connect_timeout=10"
+      NEXTAUTH_SECRET: "${CALCOM_NEXTAUTH_SECRET}"
       NEXTAUTH_URL: https://booking.pnptv.app
-      CALENDSO_ENCRYPTION_KEY: "REDACTED_CALCOM_ENC_KEY"
+      CALENDSO_ENCRYPTION_KEY: "${CALCOM_ENCRYPTION_KEY}"
       NEXT_PUBLIC_WEBAPP_URL: https://booking.pnptv.app
       NEXT_PUBLIC_APP_URL: https://booking.pnptv.app
       EMAIL_FROM: "PNPtv Booking <noreply@pnptv.app>"
       EMAIL_SERVER_HOST: smtp.hostinger.com
       EMAIL_SERVER_PORT: 587
       EMAIL_SERVER_USER: noreply@pnptv.app
-      EMAIL_SERVER_PASSWORD: "Apelo801050#"
+      EMAIL_SERVER_PASSWORD: "${SMTP_PASSWORD}"
       NEXT_PUBLIC_IS_E2E: "0"
       CALCOM_LICENSE_KEY: ""
       NEXT_PUBLIC_DISABLE_SIGNUP: "true"
@@ -1133,7 +1130,7 @@ services:
     restart: unless-stopped
     environment:
       PORT: "3015"
-      PG_URL: "postgresql://pnptvbot:REDACTED_DB_PASSWORD@pg-pnptv:5432/pnptvbot"
+      PG_URL: "postgresql://pnptvbot:${POSTGRES_PASSWORD}@pg-pnptv:5432/pnptvbot"
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN}
       OFFICIAL_USER_ID: "8552451957"
       LEX_USER_ID: "8f5f4dd1-7bdb-4571-b026-e09d91113c91"

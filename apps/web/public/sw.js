@@ -3,7 +3,7 @@
 // CACHE_NAME is auto-bumped on every build by scripts/build-web.sh — never
 // edit by hand. Contains a git short SHA so each deploy invalidates every
 // previously-cached asset (image, font, app shell).
-const CACHE_NAME = 'pnptv-20261113h';
+const CACHE_NAME = 'pnptv-20261113j';
 const APP_SHELL = [
   '/Logo2-50.png',
   '/badge-diamond-v3.png',
@@ -143,21 +143,16 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
+  // Always openWindow with the full navUrl. `client.navigate()` is unreliable
+  // when the pathname is the same but only the query string changes (SPAs
+  // don't always re-read ?offer= deeplink params), causing push CTAs to open
+  // the generic page instead of the promo plan. openWindow forces a real
+  // navigation so the SPA mounts fresh and picks up every query param.
   event.waitUntil(
     (isUpdate
       ? caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
       : Promise.resolve()
-    ).then(() =>
-      clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-        for (const client of clientList) {
-          if (client.url.includes(self.location.origin) && 'focus' in client) {
-            client.navigate(navUrl);
-            return client.focus();
-          }
-        }
-        return clients.openWindow(navUrl);
-      })
-    )
+    ).then(() => clients.openWindow(navUrl))
   );
 });
 
