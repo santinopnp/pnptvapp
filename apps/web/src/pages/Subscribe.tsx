@@ -29,6 +29,14 @@ const HIDDEN_PLAN_IDS = new Set(["prime-trial-3d", "lifetime80", "monthly-pass-p
 
 const RECURRING_PLANS = new Set(["prime-week-pass-7d", "monthly-pass", "prime-diamond-pass-365d", "prime-lifetime-249"]);
 
+const REMITLY_LINKS: Record<string, { url: string }> = {
+  "prime-week-pass-7d":      { url: "https://remit.ly/28ph3107" },
+  "monthly-pass":            { url: "https://remit.ly/1e8wq0ja" },
+  "prime-diamond-pass-365d": { url: "https://remit.ly/2gc69pbr" },
+  "lifetime100":             { url: "https://remit.ly/1sd44oue" },
+  "lifetime50":              { url: "https://remit.ly/1sd44oue" },
+};
+
 const RECOMMENDED_PLAN_FALLBACK = "prime-diamond-pass-365d";
 
 function formatPrice(amount: number, currency: string): string {
@@ -1016,20 +1024,42 @@ export default function Subscribe() {
         );
       })()}
 
-      {/* ── Footer CTA — single pay button for selected plan ─────────────────── */}
+      {/* ── Footer CTA — primary + Remitly second option ────────────────────── */}
       {selectedPlan && (() => {
         const plan = plans.find((p) => p.id === selectedPlan);
         if (!plan) return null;
+        const remitly = REMITLY_LINKS[plan.id];
+        const es = t.lang === "es";
         return (
-          <div className="mb-5">
+          <div className="mb-5 space-y-3">
+            {/* Primary — Privy / card */}
             <button
               type="button"
               onClick={() => { window.location.href = `/checkout?plan=${plan.id}`; }}
               className="w-full h-12 rounded-xl bg-pnp-accent hover:bg-pnp-accentHover active:scale-[0.98] transition-all duration-150 font-semibold text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background"
             >
-              {t.lang === "es" ? "Continuar" : "Continue"}
+              {es ? "Continuar" : "Continue"}
             </button>
-            <p className="mt-2 text-center text-xs text-pnp-textTertiary">
+
+            {/* Second option — Remitly bank transfer (USA) */}
+            {remitly && (
+              <a
+                href={remitly.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-col items-center justify-center gap-0.5 w-full min-h-[52px] rounded-xl border-2 border-pnp-border bg-pnp-surface hover:bg-pnp-surfaceRaised hover:border-pnp-controlBorder active:scale-[0.98] transition-all duration-150 no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pnp-accent/50"
+                style={{ textDecoration: "none" }}
+              >
+                <span className="text-sm font-bold text-pnp-textPrimary">
+                  💸 {es ? "Pagar por Remitly (desde USA)" : "Pay via Remitly (from USA)"}
+                </span>
+                <span className="text-[11px] text-pnp-textSecondary">
+                  {es ? "Transferencia bancaria · activa en 24 h" : "Bank transfer · activates within 24 h"}
+                </span>
+              </a>
+            )}
+
+            <p className="text-center text-xs text-pnp-textTertiary">
               {s.renewsMonthly}
             </p>
           </div>
