@@ -14,6 +14,7 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import Hls from "hls.js";
+import mux from "mux-embed";
 import { useI18n } from "@/lib/i18n";
 import { IntroPlayer } from "@/components/intro";
 import { VideoPaywallOverlay } from "@/components/VideoPaywallOverlay";
@@ -70,6 +71,14 @@ function isHlsSource(src: string | undefined | null): boolean {
   return /\.m3u8(?:\?|#|$)/i.test(src);
 }
 
+const MUX_DATA_ENV_KEY = import.meta.env.VITE_MUX_DATA_ENV_KEY as string | undefined;
+
+function extractMuxPlaybackId(src: string | undefined | null): string | null {
+  if (!src) return null;
+  const m = src.match(/stream\.mux\.com\/([a-zA-Z0-9]+)(?:\.m3u8|\/)/);
+  return m ? m[1] : null;
+}
+
 // Mux thumbnails stored with fit_mode=smartcrop are cropped to 16:9 regardless
 // of the video's actual orientation, which makes portrait videos show a squished
 // landscape poster. Swap to fit_mode=preserve so the thumbnail respects the
@@ -105,6 +114,7 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
     const { user } = useAuth();
     const localRef = useRef<HTMLVideoElement | null>(null);
     const hlsRef = useRef<Hls | null>(null);
+    const muxMonitoredRef = useRef(false);
     const containerRef = useRef<HTMLDivElement | null>(null);
     const [showDisclaimer, setShowDisclaimer] = useState(false);
     const [isPortrait, setIsPortrait] = useState(false);
@@ -148,6 +158,18 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
         try {
           (screen.orientation as ScreenOrientation & { lock?(o: string): Promise<void> }).unlock?.();
         } catch { /* not supported */ }
+      };
+    }, []);
+
+    // Tear down Mux Data monitor on unmount regardless of which playback path
+    // attached it (hls.js cleanup only covers the Hls.isSupported() branch).
+    useEffect(() => {
+      return () => {
+        const video = localRef.current;
+        if (video && muxMonitoredRef.current) {
+          try { mux.destroyMonitor(video); } catch { /* ignore */ }
+          muxMonitoredRef.current = false;
+        }
       };
     }, []);
 
@@ -248,6 +270,32 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
       setPlaybackError(null);
       hlsRef.current?.destroy();
       hlsRef.current = null;
+      if (muxMonitoredRef.current) {
+        try { mux.destroyMonitor(video); } catch { /* not monitored */ }
+        muxMonitoredRef.current = false;
+      }
+
+      const muxPlaybackId = extractMuxPlaybackId(activeSrc);
+      const attachMuxMonitor = (hlsInstance?: Hls) => {
+        if (!MUX_DATA_ENV_KEY || !muxPlaybackId || muxMonitoredRef.current) return;
+        try {
+          mux.monitor(video, {
+            debug: false,
+            ...(hlsInstance ? { hlsjs: hlsInstance, Hls } : {}),
+            data: {
+              env_key: MUX_DATA_ENV_KEY,
+              player_name: "pnptv-web",
+              player_init_time: Date.now(),
+              video_id: muxPlaybackId,
+              video_stream_type: "on-demand",
+              viewer_user_id: user?.id ? String(user.id) : undefined,
+            },
+          });
+          muxMonitoredRef.current = true;
+        } catch (err) {
+          console.warn("[VideoPlayer] mux.monitor failed:", err);
+        }
+      };
 
       if (!isHlsSource(activeSrc)) {
         return;
@@ -260,6 +308,7 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
 
       if (video.canPlayType("application/vnd.apple.mpegurl")) {
         video.src = activeSrc;
+        attachMuxMonitor();
         return;
       }
 
@@ -281,6 +330,7 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
         const MAX_RECOVERY = 3;
         hls.loadSource(activeSrc);
         hls.attachMedia(video);
+        attachMuxMonitor(hls);
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
           console.warn("[VideoPlayer] HLS fatal:", data.type, data.details, "src:", activeSrc);
@@ -308,11 +358,15 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
         });
         hlsRef.current = hls;
         return () => {
+          if (muxMonitoredRef.current) {
+            try { mux.destroyMonitor(video); } catch { /* ignore */ }
+            muxMonitoredRef.current = false;
+          }
           hls.destroy();
           hlsRef.current = null;
         };
       }
-    }, [activeSrc]);
+    }, [activeSrc, user?.id]);
 
     const handleVideoError = (e: React.SyntheticEvent<HTMLVideoElement>) => {
       const el = e.currentTarget;

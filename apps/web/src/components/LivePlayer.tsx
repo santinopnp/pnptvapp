@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState } from "react";
 import Hls from "hls.js";
+import mux from "mux-embed";
 import { Badge, Skeleton } from "@pnptv/ui-kit";
 import { StreamOverlayLayer, type StreamOverlayConfig } from "@/components/StreamOverlayLayer";
 import ErrorBoundary from "@/components/ErrorBoundary";
@@ -18,6 +19,14 @@ const WM_POSITIONS = [
   { bottom: '40px', left: '10px' },
   { bottom: '40px', right: '10px' },
 ] as const;
+
+const MUX_DATA_ENV_KEY = import.meta.env.VITE_MUX_DATA_ENV_KEY as string | undefined;
+
+function extractMuxPlaybackId(src: string | undefined | null): string | null {
+  if (!src) return null;
+  const m = src.match(/stream\.mux\.com\/([a-zA-Z0-9]+)(?:\.m3u8|\/)/);
+  return m ? m[1] : null;
+}
 
 interface LivePlayerProps {
   src: string;
@@ -44,6 +53,7 @@ export function LivePlayer({ src, title, poster, className = "", overlay, onStat
   }, [viewerUsername]);
   const viewerLabel = viewerUsername ? `@${viewerUsername} · pnptv.app` : null;
   const hlsRef = useRef<Hls | null>(null);
+  const muxMonitoredRef = useRef(false);
   // FE-H3: track retry setTimeout so it can be cleared on unmount
   const retryTimerRef = useRef<number | undefined>(undefined);
   const reloadTimerRef = useRef<number | undefined>(undefined);
@@ -68,6 +78,33 @@ export function LivePlayer({ src, title, poster, className = "", overlay, onStat
 
     hlsRef.current?.destroy();
     hlsRef.current = null;
+    if (muxMonitoredRef.current) {
+      try { mux.destroyMonitor(video); } catch { /* ignore */ }
+      muxMonitoredRef.current = false;
+    }
+
+    const muxPlaybackId = extractMuxPlaybackId(source);
+    const attachMuxMonitor = (hlsInstance?: Hls) => {
+      if (!MUX_DATA_ENV_KEY || !muxPlaybackId || muxMonitoredRef.current) return;
+      try {
+        mux.monitor(video, {
+          debug: false,
+          ...(hlsInstance ? { hlsjs: hlsInstance, Hls } : {}),
+          data: {
+            env_key: MUX_DATA_ENV_KEY,
+            player_name: "pnptv-live",
+            player_init_time: Date.now(),
+            video_id: muxPlaybackId,
+            video_title: title,
+            video_stream_type: "live",
+            viewer_user_id: viewerUsername || undefined,
+          },
+        });
+        muxMonitoredRef.current = true;
+      } catch (err) {
+        console.warn("[LivePlayer] mux.monitor failed:", err);
+      }
+    };
 
     if (Hls.isSupported()) {
       const hls = new Hls({
@@ -97,6 +134,7 @@ export function LivePlayer({ src, title, poster, className = "", overlay, onStat
       hlsRef.current = hls;
       hls.loadSource(source);
       hls.attachMedia(video);
+      attachMuxMonitor(hls);
 
       // Track last buffer stall timestamp so we can report bufferStall=true for 30s
       let lastStallAt = 0;
@@ -193,6 +231,7 @@ export function LivePlayer({ src, title, poster, className = "", overlay, onStat
       // FE-H4: Safari native HLS — use { once: true } so listeners self-remove
       // and store references so the cleanup function can also remove them.
       video.src = source;
+      attachMuxMonitor();
       const onMetadata = () => {
         setStatus("live");
         video.play().catch(() => {});
@@ -230,6 +269,11 @@ export function LivePlayer({ src, title, poster, className = "", overlay, onStat
       retryTimerRef.current = undefined;
       clearTimeout(reloadTimerRef.current);
       reloadTimerRef.current = undefined;
+
+      if (video && muxMonitoredRef.current) {
+        try { mux.destroyMonitor(video); } catch { /* ignore */ }
+        muxMonitoredRef.current = false;
+      }
 
       hlsRef.current?.destroy();
       hlsRef.current = null;
