@@ -135,8 +135,11 @@ async function validateTierFresh(userId, sessionTier) {
     if (label === 'BASIC') return 'member';
     return 'free';
   } catch (err) {
-    logger.warn(`validateTierFresh failed for user ${userId}: ${err.message}`);
-    // Fail closed: if entitlement check is unavailable, treat as free.
+    logger.warn(`validateTierFresh failed for user ${userId}, falling back to session tier: ${err.message}`);
+    // Fall back to session tier so transient Redis/DB errors don't lock out PRIME users.
+    const s = (sessionTier || '').toLowerCase();
+    if (s === 'prime') return 'prime';
+    if (s === 'member') return 'member';
     return 'free';
   }
 }
