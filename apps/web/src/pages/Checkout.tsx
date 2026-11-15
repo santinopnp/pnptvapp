@@ -40,6 +40,14 @@ const VISIBLE_PLAN_IDS = new Set([
 ]);
 const MEMBER_PLAN_IDS = new Set(["member_monthly"]);
 
+const REMITLY_LINKS: Record<string, { url: string; label: string }> = {
+  "prime-week-pass-7d":      { url: "https://remit.ly/28ph3107", label: "Send via Remitly — Week Pass" },
+  "monthly-pass":            { url: "https://remit.ly/1e8wq0ja", label: "Send via Remitly — Monthly" },
+  "prime-diamond-pass-365d": { url: "https://remit.ly/2gc69pbr", label: "Send via Remitly — Yearly" },
+  "lifetime100":             { url: "https://remit.ly/1sd44oue", label: "Send via Remitly — Lifetime" },
+  "lifetime50":              { url: "https://remit.ly/1sd44oue", label: "Send via Remitly — Lifetime" },
+};
+
 interface CallIntent {
   creatorId: string;
   packageId: string;
@@ -1052,6 +1060,25 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
             </span>
           )}
         </button>
+
+        {REMITLY_LINKS[planId ?? ""] && (
+          <>
+            <div className="flex items-center gap-2">
+              <div className="flex-1 h-px bg-pnp-border/50" />
+              <span className="text-[11px] text-pnp-textSecondary/50 font-medium">or</span>
+              <div className="flex-1 h-px bg-pnp-border/50" />
+            </div>
+            <a
+              href={REMITLY_LINKS[planId!].url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl border border-pnp-border/60 bg-pnp-surface/40 hover:bg-pnp-surface/70 transition-colors text-pnp-textSecondary hover:text-pnp-textPrimary no-underline"
+            >
+              <span className="text-sm font-semibold">💸 {REMITLY_LINKS[planId!].label}</span>
+              <span className="text-[11px] text-pnp-textSecondary/60">Bank transfer from USA · activates within 24 h</span>
+            </a>
+          </>
+        )}
 
         <button
           type="button"

@@ -920,7 +920,7 @@ function HeroView({ s, available, availabilityLoading, lang, onLangChange, onOpe
           {/* Remitly bank transfer — USA senders */}
           {!isClosed && (
             <a
-              href="https://remit.ly/32i1l4js"
+              href="https://remit.ly/1sd44oue"
               target="_blank"
               rel="noopener noreferrer"
               style={{
