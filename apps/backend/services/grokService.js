@@ -784,7 +784,15 @@ async function translateText(text, targetLang) {
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
-      throw new Error(`Grok translate error ${res.status}: ${txt || res.statusText}`);
+      const err = new Error(`Grok translate error ${res.status}: ${txt || res.statusText}`);
+      err.status = res.status;
+      // 403 permission-denied is ops-side (team credits exhausted). Tag it so
+      // callers can degrade to WARN + user-facing "temporarily unavailable"
+      // instead of a 500 + ERROR log spam.
+      if (res.status === 403 && /permission-denied|credits|spending limit/i.test(txt)) {
+        err.quotaExhausted = true;
+      }
+      throw err;
     }
     const data = await res.json();
     const out = data?.choices?.[0]?.message?.content;

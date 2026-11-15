@@ -690,6 +690,13 @@ const translateDmMessage = async (req, res) => {
 
     return res.json({ success: true, translated, cached: false, targetLang });
   } catch (err) {
+    // Grok team credits exhausted → ops issue, not a code bug. Downgrade so
+    // we don't spam ERROR logs until someone tops up, and give the client a
+    // clean 503 so the UI can show "temporarily unavailable" instead of "500".
+    if (err.quotaExhausted) {
+      logger.warn('translateDmMessage unavailable (quota)', { msgId, targetLang });
+      return res.status(503).json({ error: 'translation_unavailable', retryable: false });
+    }
     logger.error('translateDmMessage error', { error: err.message, msgId, targetLang });
     return res.status(500).json({ error: 'Failed to translate message' });
   }
