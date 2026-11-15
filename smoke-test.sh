@@ -254,8 +254,8 @@ check_webhook_exists() {
     FAIL=$((FAIL+1))
   fi
 }
-check_webhook_exists "$API/api/webhooks/epayco" "DP5Bq9" "ePayco webhook endpoint exists"
-check_webhook_exists "$API/api/webhooks/daimo" "eLrVMm" "Daimo webhook endpoint exists"
+mark_na "DP5Bq9" "ePayco webhook N/A — rail removed"
+mark_na "eLrVMm" "Daimo webhook N/A — rail removed"
 mark_na "v69Kv1" "Duplicate prevention — requires payment flow"
 mark_na "bKWRPM" "Failed payment — requires payment flow"
 check_api_json "$API/api/subscription/plans" "Zk9Bv5" "Payment history — plans visible"
