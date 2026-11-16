@@ -11,6 +11,7 @@
  */
 import { useEffect, useState } from "react";
 import { useI18n } from "@/lib/i18n";
+import { useAuth } from "@/hooks/useAuth";
 import {
   getCreatorSubscriptionPreview,
   getCreatorSubscriptionStatus,
@@ -78,6 +79,7 @@ export default function CreatorSubscribeWizard({
   void returnUrl;
 
   const t = useI18n();
+  const { user } = useAuth();
 
   const [error, setError] = useState<string | null>(null);
   // Compliance hold: creator hasn't uploaded 4-min exclusive minimum yet.
@@ -112,7 +114,7 @@ export default function CreatorSubscribeWizard({
   if (showCryptoModal) {
     return (
       <CryptoInfoModal
-        userEmail={null}
+        userEmail={user?.email ?? null}
         onConfirm={() => { markCryptoModalSeen(); setShowCryptoModal(false); setConfirmed(true); }}
         onClose={() => setShowCryptoModal(false)}
       />

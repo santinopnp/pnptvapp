@@ -35,6 +35,7 @@ import {
 } from "@/lib/api";
 import type { CreatorCardCreator } from "./CreatorCard";
 import { PayWithRushButton } from "@/components/payments/PayWithRushButton";
+import { useAuth } from "@/hooks/useAuth";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -142,6 +143,7 @@ export function BookCallModal({
   const navigate = useNavigate();
   const t = useI18n();
   const { openCall } = useFloatingCall();
+  const { user } = useAuth();
 
   // ── Wizard state ────────────────────────────────────────────────────────────
   const needsModelStep = skipPackageStep && !initialCreator.id;
@@ -159,7 +161,7 @@ export function BookCallModal({
   const [duration, setDuration] = useState<number>(initialDuration ?? 30);
   const [selectedSlot, setSelectedSlot] = useState<BookingSlot | null>(null);
   const [provider] = useState<Provider>("wallet");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => user?.email ?? "");
   const [clientNotes, setClientNotes] = useState("");
 
   // ── Data state ──────────────────────────────────────────────────────────────
@@ -252,7 +254,7 @@ export function BookCallModal({
     setIsOnline(initialIsOnline);
     setDuration(initialDuration);
     setSelectedSlot(null);
-    setEmail("");
+    setEmail(user?.email ?? "");
     setClientNotes("");
     setCheckoutError(null);
     setConfirmedStartAt(null);

@@ -555,10 +555,10 @@ export function LandingPage() {
       return;
     }
 
-    // After Google login, attempt to claim any checkout payments that were
-    // made before the user authenticated. Fire-and-forget; store result in
+    // After any OAuth login (Google or X), attempt to claim checkout payments
+    // made before the user authenticated. Fire-and-forget; result stored in
     // sessionStorage so the toast can read it once the passkey prompt resolves.
-    if (fromGoogleNoEmail) {
+    if (fromGoogleNoEmail || fromXNoEmail) {
       fetch("/api/checkout/claim", { method: "POST", credentials: "include" })
         .then((r) => r.json())
         .then((data: { claimed?: number[] }) => {
