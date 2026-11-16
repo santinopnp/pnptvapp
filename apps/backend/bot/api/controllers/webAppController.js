@@ -4066,6 +4066,7 @@ const googleLoginCallback = async (req, res) => {
       logger.warn('Google OAuth: missing email or sub in userinfo', { googleUser });
       return redirectToCanonicalAuthError(res);
     }
+    logger.info('Google OAuth: userinfo received', { email: googleEmail, googleId, ip: req.ip });
 
     // 1. Find by google_id
     let userRow = null;
@@ -4107,11 +4108,15 @@ const googleLoginCallback = async (req, res) => {
 
     // 3. Create new user
     if (!userRow) {
-      // IP ban check — mirrors the OIDC new-user creation guard
+      // Explicit IP ban only — Google verifies email/phone so skip the per-IP registration cap
       const googleIp = req.ip || req.headers['x-forwarded-for']?.split(',')[0]?.trim() || '';
       if (googleIp) {
-        const ipBanned = await PlatformBanService.isIpBanned(googleIp).catch(() => false);
-        if (ipBanned) {
+        const explicitBan = await query(
+          `SELECT 1 FROM platform_bans WHERE is_active = true AND $1 = ANY(known_ips) LIMIT 1`,
+          [googleIp.replace(/^::ffff:/, '')]
+        ).catch(() => null);
+        if (explicitBan?.rows?.length > 0) {
+          logger.warn('Google OAuth: explicit IP ban', { ip: googleIp });
           return redirectToCanonicalAuthError(res);
         }
       }
