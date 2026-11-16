@@ -682,7 +682,7 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail 
     }
   }, [onDone, onEmailCapture]);
 
-  // Skip step if already authenticated
+  // Skip step if already authenticated via Privy
   useEffect(() => {
     if (!ready || !authenticated) return;
     if (accountCheckedRef.current) return;
@@ -694,6 +694,15 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail 
     if (resolvedEmail) void proceedIfAccountExists(resolvedEmail);
     else onDone();
   }, [ready, authenticated]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Skip step when PNPtv session already has a confirmed email (e.g. Google popup blocked on iOS)
+  useEffect(() => {
+    if (!ready || authenticated) return; // handled by the auth effect above
+    if (!initialEmail) return;
+    if (accountCheckedRef.current) return;
+    accountCheckedRef.current = true;
+    void proceedIfAccountExists(initialEmail);
+  }, [ready, authenticated, initialEmail]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     emailInputRef.current?.focus();
