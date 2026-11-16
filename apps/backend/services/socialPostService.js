@@ -2544,9 +2544,17 @@ class SocialPostService {
       // Opt-in tab — shows only slam-tagged posts chronologically.
       extraWhere = `AND sp.category = 'slam'`;
     } else if (f === 'hlt') {
-      // HLT — most-hyped posts from all 4 active creators, sorted by hype desc.
-      extraWhere = `AND sp.user_id IN ('8599671840', '8f5f4dd1-7bdb-4571-b026-e09d91113c91', 'fe7ee6de-9584-462b-907a-e9501fe5a288', '8b9e2dfb-063e-4c4d-8aaa-87163f198128')`;
-      orderBy = `ORDER BY sp.hype_score DESC, sp.id DESC`;
+      // Hot Right Now — posts from the LAST 7 DAYS ranked by a mixed
+      // engagement signal across every author on the platform. Weighting
+      // favors signals that reflect active conversation (reposts, replies,
+      // hype) over passive likes.
+      extraWhere = `AND sp.created_at > NOW() - INTERVAL '7 days'`;
+      orderBy = `ORDER BY (
+        COALESCE(sp.hype_score, 0) * 2 +
+        COALESCE(sp.reposts_count, 0) * 3 +
+        COALESCE(sp.replies_count, 0) * 2 +
+        COALESCE(sp.likes_count, 0)
+      ) DESC, sp.id DESC`;
     }
 
     // Slam is opt-in: exclude from every feed except the dedicated slam tab.

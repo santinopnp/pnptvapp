@@ -695,7 +695,7 @@ export default function SocialFeedTabs({
           >
             {tabOrder.map((key) => {
               const label =
-                key === "hlt"        ? "🔥 HLT"         :
+                key === "hlt"        ? "🔥 Hot Right Now" :
                 key === "following"  ? t.tabFollowing   :
                 key === "latest"     ? t.tabLatest      :
                                        key;
