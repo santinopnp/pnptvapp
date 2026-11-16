@@ -50,56 +50,38 @@ export function Login() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-4 py-10 relative overflow-hidden" style={{ backgroundColor: '#06060c' }}>
+    <div className="min-h-screen flex flex-col items-center justify-center px-5 py-10 relative overflow-hidden" style={{ backgroundColor: '#06060c' }}>
 
-      {/* Aurora background */}
+      {/* Single soft aurora */}
       <div className="fixed inset-0 pointer-events-none" style={{
-        background: 'radial-gradient(ellipse 100% 60% at 20% 0%, rgba(147,51,234,0.18) 0%, transparent 60%), radial-gradient(ellipse 80% 50% at 80% 100%, rgba(212,0,122,0.15) 0%, transparent 60%)',
-      }} />
-      <div className="fixed inset-0 pointer-events-none" style={{
-        background: 'radial-gradient(ellipse 60% 40% at 50% 50%, rgba(212,0,122,0.06) 0%, transparent 70%)',
+        background: 'radial-gradient(ellipse 70% 50% at 50% 0%, rgba(212,0,122,0.14) 0%, transparent 65%)',
       }} />
 
-      {/* Subtle grid */}
-      <div className="fixed inset-0 pointer-events-none opacity-[0.03]" style={{
-        backgroundImage: 'linear-gradient(rgba(255,255,255,0.5) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.5) 1px, transparent 1px)',
-        backgroundSize: '48px 48px',
-      }} />
+      <div className="relative w-full max-w-[360px]">
 
-      <div className="relative w-full max-w-[380px]">
-
-        {/* Logo */}
-        <div className="flex flex-col items-center mb-10">
-          <div className="relative mb-5">
-            {/* Outer glow ring */}
-            <div className="absolute inset-0 rounded-2xl blur-xl opacity-60" style={{
+        {/* Brand */}
+        <div className="flex flex-col items-center mb-8">
+          <div
+            className="w-12 h-12 rounded-2xl flex items-center justify-center mb-4"
+            style={{
               background: 'linear-gradient(135deg, #D4007A, #9333ea)',
-              transform: 'scale(1.3)',
-            }} />
-            <div
-              className="relative w-16 h-16 rounded-2xl flex items-center justify-center"
-              style={{ background: 'linear-gradient(135deg, #D4007A 0%, #9333ea 100%)' }}
-            >
-              {/* PNP lettermark */}
-              <span className="font-black text-white tracking-tighter" style={{ fontSize: '22px', letterSpacing: '-0.05em' }}>
-                PNP
-              </span>
-            </div>
+              boxShadow: '0 8px 28px rgba(212,0,122,0.35)',
+            }}
+          >
+            <span className="font-bold text-white text-[15px] tracking-tight">PNP</span>
           </div>
-          <h1 className="text-[22px] font-bold text-white tracking-tight mb-1">Team Hub</h1>
-          <p className="text-[13px] font-medium" style={{ color: '#6666888' }}>
-            Internal workspace · Members only
+          <h1 className="text-[20px] font-semibold text-white tracking-tight">Team Hub</h1>
+          <p className="text-[13px] mt-1" style={{ color: '#66668a' }}>
+            Internal workspace
           </p>
         </div>
 
         {/* Card */}
         <div
-          className="rounded-2xl p-6"
+          className="rounded-2xl p-5"
           style={{
-            background: 'rgba(255,255,255,0.04)',
-            border: '1px solid rgba(255,255,255,0.08)',
-            backdropFilter: 'blur(20px)',
-            boxShadow: '0 0 0 1px rgba(212,0,122,0.08) inset, 0 24px 48px rgba(0,0,0,0.4)',
+            background: 'rgba(255,255,255,0.03)',
+            border: '1px solid rgba(255,255,255,0.07)',
           }}
         >
 
@@ -249,8 +231,8 @@ export function Login() {
 
         </div>
 
-        <p className="text-center text-xs mt-6" style={{ color: '#33334a' }}>
-          PNPtv · Internal only
+        <p className="text-center text-xs mt-6" style={{ color: '#44446a' }}>
+          PNPtv · Members only
         </p>
       </div>
     </div>
