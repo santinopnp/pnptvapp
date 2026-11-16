@@ -18,7 +18,6 @@ const livekitService    = require('../../../services/livekitService');
 const mainStageConsentService = require('../../../services/mainStageConsentService');
 const EntitlementAccessService = require('../../../services/entitlementAccessService');
 const mainStageGateService = require('../../../services/mainStageGateService');
-const adUnlockService      = require('../../../services/adUnlockService');
 // RoomServiceClient is accessed via livekitService.getRoomClient() — no local import needed.
 
 // ── Media source allowlist / SSRF guard ───────────────────────────────────────
@@ -641,61 +640,13 @@ const viewerToken = asyncHandler(async (req, res) => {
 /**
  * GET /api/main-stage/free-viewer-token
  * Session-auth only. Issues a Main Stage viewer-only token (no publish) to
- * free-tier users. Two paths:
- *
- * 1. Ad-unlock bypass (checked first): user has an active rewarded-ad unlock
- *    for 'mainstage_extend'. Token TTL is clamped to the unlock expiry so it
- *    can't outlive the 30-min ad grant. Returns { viaAdUnlock: true,
- *    unlockExpiresAt }.
- *
- * 2. Open access: free viewers can watch anytime. Returns a 3h token.
- *    (The old time-gated windows via mainStageGateService were removed; the
- *    service file is still in-tree but no longer invoked here.)
+ * free-tier users. Open access — free viewers can watch anytime (3h token).
+ * (The old time-gated windows via mainStageGateService were removed; the
+ * service file is still in-tree but no longer invoked here.)
  */
 const freeViewerToken = asyncHandler(async (req, res) => {
   const userId = req.user?.id;
 
-  // ── Path 1: ad-unlock bypass ────────────────────────────────────────────
-  try {
-    const adUnlockExpiresAt = await adUnlockService.getActiveUnlockExpiresAt(
-      userId,
-      'mainstage_extend',
-    );
-    if (adUnlockExpiresAt) {
-      const expiresMs   = new Date(adUnlockExpiresAt).getTime();
-      const remainingMs = expiresMs - Date.now();
-      // Even < 5 min remaining is worth a token (better UX than instant 403).
-      const ttlSeconds  = Math.max(30, Math.floor(remainingMs / 1000));
-      const viewerId    = `free_${crypto.randomBytes(6).toString('hex')}`;
-      const lkToken     = await livekitService.generateToken(
-        ROOM_NAME,
-        viewerId,
-        'Viewer (Free)',
-        false,
-        { canPublishVideo: false, canPublishAudio: false, canPublishData: false, ttlSeconds },
-      );
-      logger.info('[MainStage] free-viewer token issued via ad-unlock', {
-        ip: req.ip, userId, ttlSeconds, unlockExpiresAt: adUnlockExpiresAt,
-      });
-      return res.json({
-        success:         true,
-        token:           lkToken,
-        livekitUrl:      livekitService.LIVEKIT_WS_URL,
-        roomName:        ROOM_NAME,
-        identity:        viewerId,
-        viaAdUnlock:     true,
-        unlockExpiresAt: new Date(adUnlockExpiresAt).toISOString(),
-      });
-    }
-  } catch (adErr) {
-    // Non-fatal — if adUnlockService is down, fall through to the open-access
-    // path so free viewers still get their standard 3h token.
-    logger.warn('[MainStage] free-viewer-token: adUnlockService check failed', {
-      error: adErr.message, userId,
-    });
-  }
-
-  // ── Path 2: open access — free users can watch anytime ──
   const ttlSeconds = 3 * 60 * 60; // 3h token for free viewers
   const viewerId   = `free_${crypto.randomBytes(6).toString('hex')}`;
   const lkToken    = await livekitService.generateToken(
@@ -709,12 +660,11 @@ const freeViewerToken = asyncHandler(async (req, res) => {
     ip: req.ip, userId, ttlSeconds,
   });
   return res.json({
-    success:     true,
-    token:       lkToken,
-    livekitUrl:  livekitService.LIVEKIT_WS_URL,
-    roomName:    ROOM_NAME,
-    identity:    viewerId,
-    viaAdUnlock: false,
+    success:    true,
+    token:      lkToken,
+    livekitUrl: livekitService.LIVEKIT_WS_URL,
+    roomName:   ROOM_NAME,
+    identity:   viewerId,
   });
 });
 

@@ -275,20 +275,7 @@ async function initializeQueues() {
   });
 
   // lifetime100-rescue retired 2026-10-20 (NowPayments removed)
-
-  // Ads-endpoint health check — every hour at :50 (posts to #ops-ads-monitor only on failure)
-  await cronQueue.add('ads-health-check', {}, {
-    repeat: { pattern: '50 * * * *', tz: 'UTC' },
-    attempts: 1, removeOnFail: false,
-    jobId: 'cron-ads-health-check',
-  });
-
-  // Monetization daily report — 07:00 UTC (posts summary to #ops-ads-monitor)
-  await cronQueue.add('monetization-daily-report', {}, {
-    repeat: { pattern: '0 7 * * *', tz: 'UTC' },
-    attempts: 1, removeOnFail: false,
-    jobId: 'cron-monetization-daily-report',
-  });
+  // ads-health-check + monetization-daily-report retired (third-party ad networks removed)
 
   // Policy scanner (off-platform payments, scams, contact sharing, blasts) — every 5 min
   await cronQueue.add('policy-scan', {}, {

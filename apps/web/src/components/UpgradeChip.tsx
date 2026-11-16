@@ -1,5 +1,4 @@
 import { Link } from "react-router-dom";
-import { trackAdEvent } from "@/components/AdSlot";
 
 interface Props {
   slot: string;
@@ -7,13 +6,10 @@ interface Props {
 }
 
 /**
- * Tiny pill that sits alongside an AdSlot with a "remove ads with PRIME" CTA.
- * Shown to free-tier and anonymous visitors when the server flags
- * ux.showUpgradeChip=true. Emits upgrade_shown on mount and upgrade_click on
- * tap so we can attribute Prime conversions to specific slot placements.
- *
- * Styling is intentionally minimal — a monochrome pill that reads as chrome,
- * not another ad. Two lines max on the narrowest mobile viewport.
+ * Tiny pill PRIME upgrade CTA. Previously sat alongside third-party ad slots;
+ * retained as a reusable PNPtv-owned promotional surface. Styling is
+ * intentionally minimal — a monochrome pill that reads as chrome. Two lines
+ * max on the narrowest mobile viewport.
  */
 export function UpgradeChip({ slot, className }: Props) {
   return (
@@ -25,20 +21,13 @@ export function UpgradeChip({ slot, className }: Props) {
         color: "#FF6B9D",
         fontFamily: "'Roboto Mono', monospace",
       }}
-      ref={(el) => {
-        if (el && !el.dataset.tracked) {
-          el.dataset.tracked = "1";
-          trackAdEvent(slot, "upgrade_shown", { surface: "chip" });
-        }
-      }}
     >
-      <span aria-hidden="true">✕</span>
+      <span aria-hidden="true">★</span>
       <Link
-        to={`/subscribe?ref=ad-${encodeURIComponent(slot)}`}
-        onClick={() => trackAdEvent(slot, "upgrade_click", { surface: "chip" })}
+        to={`/subscribe?ref=upgrade-chip-${encodeURIComponent(slot)}`}
         style={{ color: "inherit", textDecoration: "none" }}
       >
-        Sin ads con PRIME
+        Upgrade to PRIME
       </Link>
     </div>
   );

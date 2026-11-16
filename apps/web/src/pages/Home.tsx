@@ -12,8 +12,6 @@ import { NearbyWidget } from "@/components/NearbyWidget";
 import { useI18n } from "@/lib/i18n";
 import { AppShell, RightRail, SuggestedCreatorRow, SuggestedFollowRow, ContextHintCard, useForYou } from "@/components/Layout";
 import { CrystalCreatorsRow } from "@/components/crystal/CrystalCreatorsRow";
-import { AdSlot } from "@/components/AdSlot";
-import { PrimeRewardCard } from "@/components/PrimeRewardCard";
 import { CRYSTAL_UI_ENABLED, getCryptoGuideStatus } from "@/lib/api";
 import { WalletActivationBanner } from "@/components/WalletActivationBanner";
 import { WelcomeOfferBanner } from "@/components/WelcomeOfferBanner";
@@ -167,14 +165,11 @@ export default function Home() {
           },
         ]}
       />
-      <PrimeRewardCard className="mt-2" />
-      <div className="flex justify-center pt-2"><AdSlot slot="sidebar_desktop" /></div>
     </>
   );
 
   return (
     <AppShell rightRail={homeRail}>
-    <div className="hidden md:flex justify-center py-2 bg-black/20"><AdSlot slot="members_leaderboard" /></div>
     <div className="max-w-5xl mx-auto px-4 py-6">
       <Helmet>
         <title>{t.home.pageTitle}</title>
@@ -515,7 +510,6 @@ export default function Home() {
       {/* View content */}
       {viewMode === "feed" ? (
         <>
-        <div className="my-2 flex justify-center"><AdSlot slot="feed_native" /></div>
         {hangoutFilter ? (
           /* Hangout-scoped feed */
           <SocialFeedTabs
@@ -548,14 +542,9 @@ export default function Home() {
             hashtagFilter={hashtagFilter}
           />
         )}
-        <div className="my-4 flex justify-center"><AdSlot slot="feed_recommendation" /></div>
-        <div className="my-2 flex justify-center"><AdSlot slot="multi_format" /></div>
         </>
       ) : (
         <>
-        {/* Anuncios de la vista de hangouts. Los del feed viven en la rama de
-            arriba, asi que esta vista no monetizaba nada propio. */}
-        <div className="my-2 flex justify-center"><AdSlot slot="feed_native" /></div>
         <Suspense
           fallback={
             <div className="flex items-center justify-center py-16">
@@ -565,7 +554,6 @@ export default function Home() {
         >
           <ChatEmbedded embeddedMode />
         </Suspense>
-        <div className="my-4 flex justify-center"><AdSlot slot="multi_format" /></div>
         </>
       )}
       </>}

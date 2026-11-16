@@ -34,7 +34,6 @@ import { NowPlayingChip } from "@/components/mainstage/NowPlayingChip";
 import { FullscreenToggle } from "@/components/mainstage/FullscreenToggle";
 import { AdminDrawer, AdminPanelContent, type ModeId } from "@/components/mainstage/AdminDrawer";
 
-import { AdSlot } from "@/components/AdSlot";
 import { BuyTokensModal } from "@/components/BuyTokensModal";
 import { WalletPayCard, TIP_PRESETS_USD, TIP_PRESETS_RUSH } from "@/components/payments/PayInWalletChips";
 import { BookCallModal } from "@/components/creators/BookCallModal";
@@ -2414,7 +2413,6 @@ export default function MainStage() {
                     paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom, 0px))",
                   }}
                 >
-                  <AdSlot slot="instant_message" />
                   <button
                     type="button"
                     onClick={() => navigate("/subscribe")}
@@ -2533,7 +2531,6 @@ export default function MainStage() {
                 borderTop: "1px solid rgba(255,255,255,0.08)",
               }}
             >
-              <AdSlot slot="instant_message" />
               <button
                 type="button"
                 onClick={() => navigate("/subscribe")}

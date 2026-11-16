@@ -1,30 +1,27 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { trackAdEvent } from "@/components/AdSlot";
 
 interface Props {
-  /** Slot id that triggered the modal (used for attribution). */
+  /** Slot id (or surface id) that triggered the modal. Used in ref= param. */
   slot: string;
   /** 'popunder_replacement' — offered on the click that would open a popunder.
    *  'interstitial' — offered after N impressions in a session. */
   mode: "popunder_replacement" | "interstitial";
-  /** Called on dismiss. For popunder_replacement, the AdSlot falls back to
-   *  the actual popunder if the user explicitly says "no thanks". */
+  /** Called on dismiss. */
   onDismiss: (reason: "closed" | "fallback_popunder") => void;
 }
 
 /**
- * Full-screen upsell shown INSTEAD of a popunder or after N impressions.
- * Copy leads with desire (feedback_marketing_copy_desire_first): "keep the
- * experience clean" rather than "your card was declined". Two CTAs:
- * primary = subscribe (monthly), secondary = see all plans. No payment brand
- * names in copy (feedback_payment_brand_names_hidden).
+ * Full-screen PRIME upsell. Copy leads with desire
+ * (feedback_marketing_copy_desire_first): "keep the experience clean" rather
+ * than "your card was declined". Two CTAs: primary = subscribe (monthly),
+ * secondary = see all plans. No payment brand names in copy
+ * (feedback_payment_brand_names_hidden).
  */
 export function UpgradeModal({ slot, mode, onDismiss }: Props) {
   const navigate = useNavigate();
 
   useEffect(() => {
-    trackAdEvent(slot, "upgrade_shown", { surface: mode });
     // Lock body scroll while modal is up
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -32,11 +29,9 @@ export function UpgradeModal({ slot, mode, onDismiss }: Props) {
   }, [slot, mode]);
 
   const goToPrime = () => {
-    trackAdEvent(slot, "upgrade_click", { surface: mode, plan: "monthly" });
     navigate(`/subscribe?ref=upgrade-${mode}-${encodeURIComponent(slot)}&plan=monthly`);
   };
   const goToMonthly = () => {
-    trackAdEvent(slot, "upgrade_click", { surface: mode, plan: "plans" });
     navigate(`/subscribe?ref=upgrade-${mode}-${encodeURIComponent(slot)}`);
   };
   const dismissSoft = () => onDismiss("closed");
