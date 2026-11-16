@@ -805,6 +805,13 @@ const magicLinkConfirm = async (req, res) => {
       req.session.save((err) => (err ? reject(err) : resolve()))
     );
 
+    // Claim any orphan checkout payments made before this login
+    if (user.email) {
+      const { claimPendingCheckoutPayments: claimForMagic } = require('../../../services/privyCheckoutService');
+      claimForMagic(String(user.id), user.email)
+        .catch(err => logger.error('[magic-link] claim failed', { userId: user.id, error: err.message }));
+    }
+
     provisionAllServices(user);
     logger.info(`[magic-link] sign-in: user ${user.id}`);
 
@@ -1924,6 +1931,13 @@ const oidcTokenExchange = async (req, res) => {
 
     // 8. Provision all services (Matrix, default follows) — fire-and-forget
     provisionAllServices(user);
+
+    // Claim any orphan checkout payments made before this login
+    if (user.email) {
+      const { claimPendingCheckoutPayments: claimForOidc } = require('../../../services/privyCheckoutService');
+      claimForOidc(String(user.id), user.email)
+        .catch(err => logger.error('[oidc] claim failed', { userId: user.id, error: err.message }));
+    }
 
     // 9. Sync Authentik groups based on PNPtv role/tier — fire-and-forget
     try {
@@ -4063,20 +4077,43 @@ const googleLoginCallback = async (req, res) => {
       userRow = byGoogleId.rows[0];
     }
 
-    // 2. Find by email — link google_id if missing
+    // 2. Find by email — link google_id only if safe (no prior login OR email already verified)
     if (!userRow) {
       const byEmail = await query(
         'SELECT * FROM users WHERE lower(email) = $1 LIMIT 1',
         [googleEmail]
       ).catch(() => ({ rows: [] }));
       if (byEmail.rows[0]) {
-        userRow = byEmail.rows[0];
-        query('UPDATE users SET google_id = $1, updated_at = NOW() WHERE id = $2', [googleId, userRow.id]).catch(() => {});
+        const candidate = byEmail.rows[0];
+        // Only auto-link if:
+        //   a) email is already verified on that account, OR
+        //   b) the account has never logged in (newly created, no session history)
+        // This prevents an attacker from claiming a Telegram user's account by
+        // creating a Google account with the same email.
+        const safeToLink = candidate.email_verified || !candidate.last_login_at;
+        if (safeToLink) {
+          userRow = candidate;
+          query('UPDATE users SET google_id = $1, updated_at = NOW() WHERE id = $2',
+            [googleId, candidate.id]).catch(() => {});
+        } else {
+          // Email exists but account isn't verified — create a new separate account.
+          // The user can merge accounts later via Settings.
+          userRow = null;
+        }
       }
     }
 
     // 3. Create new user
     if (!userRow) {
+      // IP ban check — mirrors the OIDC new-user creation guard
+      const googleIp = req.ip || req.headers['x-forwarded-for']?.split(',')[0]?.trim() || '';
+      if (googleIp) {
+        const ipBanned = await PlatformBanService.isIpBanned(googleIp).catch(() => false);
+        if (ipBanned) {
+          return redirectToCanonicalAuthError(res);
+        }
+      }
+
       const firstName = (googleUser.given_name || googleUser.name?.split(' ')[0] || 'User').slice(0, 100);
       const username = `G${Date.now().toString(36).toUpperCase()}`;
       const created = await query(
@@ -4109,6 +4146,13 @@ const googleLoginCallback = async (req, res) => {
       `UPDATE users SET last_login_at = NOW(), last_login_method = 'google', updated_at = NOW() WHERE id = $1`,
       [userRow.id]
     ).catch(() => {});
+
+    // Claim any orphan checkout payments made before this login
+    if (userRow.email) {
+      const { claimPendingCheckoutPayments: claimForGoogle } = require('../../../services/privyCheckoutService');
+      claimForGoogle(String(userRow.id), userRow.email)
+        .catch(err => logger.error('[google-auth] claim failed', { userId: userRow.id, error: err.message }));
+    }
 
     // Provision Matrix, default follows, etc.
     provisionAllServices(userRow);
