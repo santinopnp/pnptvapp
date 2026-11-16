@@ -1370,6 +1370,19 @@ async function generateGifFromVideo(directusFileId, durationSec = null) {
 // ── Shape for API ───────────────────────────────────────────────────────────
 
 function shapeForApi(row, channel, extra = {}) {
+  // For Bunny-backed rows, always generate a FRESH signed playback URL so the
+  // stored URL's expires= timestamp (4h TTL) never leaks past its window.
+  // Thumbnail stays unsigned — Bunny's pull zone allows it unsigned even with
+  // token auth enabled.
+  let resolvedVideoUrl;
+  let resolvedThumbnailUrl = row.thumbnail_url;
+  if (row.bunny_guid) {
+    try {
+      const bunny = require('./bunnyStreamService');
+      resolvedVideoUrl = bunny.getPlaybackUrl(row.bunny_guid);
+      resolvedThumbnailUrl = bunny.getThumbnailUrl(row.bunny_guid) || row.thumbnail_url;
+    } catch { /* fall through to stored URL */ }
+  }
   return {
     id: row.id,
     channel_id: row.channel_id,
@@ -1378,11 +1391,12 @@ function shapeForApi(row, channel, extra = {}) {
     tags: row.tags || [],
     duration_sec: row.duration_sec,
     filesize_bytes: row.filesize_bytes ? Number(row.filesize_bytes) : null,
-    thumbnail_url: row.thumbnail_url,
+    thumbnail_url: resolvedThumbnailUrl,
     gif_url: row.gif_url,
-    video_url: row.mux_playback_id
-      ? `https://stream.mux.com/${row.mux_playback_id}.m3u8`
-      : (row.video_url || directusFileUrl(row.directus_file_id)),
+    video_url: resolvedVideoUrl
+      || (row.mux_playback_id
+        ? `https://stream.mux.com/${row.mux_playback_id}.m3u8`
+        : (row.video_url || directusFileUrl(row.directus_file_id))),
     mux_playback_id: row.mux_playback_id || null,
     mux_status: row.mux_status || null,
     status: row.status,
@@ -1680,4 +1694,5 @@ module.exports = {
   getMuxThumbnails,
   handleMuxWebhook,
   backfillCreatorPromoPosts,
+  shapeForApi,
 };

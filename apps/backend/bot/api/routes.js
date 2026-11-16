@@ -24523,9 +24523,9 @@ app.post('/api/webapp/creators/me/replay/bunny-finish', authenticateUser, asyncH
   // (that one is block-scoped and not accessible here).
   const bunnyUploadInitLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
-    max: 5,
+    max: 20,
     keyGenerator: (req) => String(req.session?.user?.id || req.ip),
-    skip: (req) => req.session?.user?.role === 'admin',
+    skip: (req) => ['admin', 'superadmin'].includes(req.session?.user?.role || ''),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Upload rate limit reached — try again in an hour' },
@@ -24809,9 +24809,11 @@ app.post('/api/webapp/creators/me/replay/bunny-finish', authenticateUser, asyncH
             Number(bunnyVideo.length) > 0 ? Math.round(Number(bunnyVideo.length)) : null,
             session.fileSize,
             session.guid,
-            process.env.BUNNY_STREAM_LIBRARY_ID ? BigInt(process.env.BUNNY_STREAM_LIBRARY_ID) : null,
-            bunny.getPlaybackUrl(session.guid),
-            bunny.getThumbnailUrl(session.guid),
+            process.env.BUNNY_STREAM_LIBRARY_ID ? Number(process.env.BUNNY_STREAM_LIBRARY_ID) : null,
+            // Store the UNSIGNED CDN path — shapeForApi signs it fresh on every
+            // response so playback never hits a stale expires= timestamp.
+            `https://${process.env.BUNNY_STREAM_CDN_HOSTNAME}/${session.guid}/playlist.m3u8`,
+            `https://${process.env.BUNNY_STREAM_CDN_HOSTNAME}/${session.guid}/thumbnail.jpg`,
             videoStatus,
             shouldPostToFeed,
           ]
@@ -24849,27 +24851,13 @@ app.post('/api/webapp/creators/me/replay/bunny-finish', authenticateUser, asyncH
         status: videoStatus,
       });
 
-      // Return the row shaped into the standard API format
+      // Shape via the canonical helper so video_url/thumbnail_url are re-signed
+      // against the current clock (stored DB URLs are intentionally unsigned).
+      const channelVideoServiceForShape = require('../../services/channelVideoService');
       const videoOut = {
-        id: newRow.id,
-        channel_id: newRow.channel_id,
-        title: newRow.title,
-        description: newRow.description,
-        tags: newRow.tags || [],
-        duration_sec: newRow.duration_sec,
-        filesize_bytes: newRow.filesize_bytes ? Number(newRow.filesize_bytes) : null,
-        thumbnail_url: newRow.thumbnail_url,
-        gif_url: newRow.gif_url || null,
-        video_url: newRow.video_url,
+        ...channelVideoServiceForShape.shapeForApi(newRow),
         bunny_guid: newRow.bunny_guid,
         bunny_library_id: newRow.bunny_library_id ? Number(newRow.bunny_library_id) : null,
-        status: newRow.status,
-        promo_post_id: newRow.promo_post_id ? Number(newRow.promo_post_id) : null,
-        is_featured: newRow.is_featured ?? false,
-        post_to_feed: newRow.post_to_feed ?? true,
-        ai_generated_meta: newRow.ai_generated_meta || {},
-        created_at: newRow.created_at,
-        updated_at: newRow.updated_at,
       };
 
       return res.status(201).json({ status: 'ready', video: videoOut });
