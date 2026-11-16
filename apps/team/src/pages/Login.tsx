@@ -1,6 +1,6 @@
 import { useState, useEffect, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Mail, Loader2, ArrowRight, MessageCircle } from 'lucide-react';
+import { Mail, Loader2, ArrowRight, MessageCircle, Lock } from 'lucide-react';
 import { auth, ApiError } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -219,7 +219,7 @@ export function Login() {
                 className="w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-4"
                 style={{ backgroundColor: 'rgba(225,29,72,0.12)' }}
               >
-                <span className="text-2xl">🔒</span>
+                <Lock className="w-7 h-7" style={{ color: '#D4007A' }} />
               </div>
               <h2 className="text-lg font-semibold text-white mb-2">Access restricted</h2>
               <p className="text-sm mb-5" style={{ color: '#8888aa' }}>

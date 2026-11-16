@@ -2,16 +2,21 @@ import { NavLink, useMatch } from 'react-router-dom';
 import { LayoutDashboard, Bot, MessageSquare, Mail, CheckSquare } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getRoleConfig, canAccessApprovals } from '../lib/roles';
+import { useDmUnread } from '../hooks/useDmUnread';
 
 interface NavItem {
   to: string;
   icon: React.ReactNode;
   label: string;
   matchPattern?: string;
+  badge?: number;
 }
 
 export function BottomNav() {
   const { user } = useAuth();
+  // P2-10: unread DM count
+  const { totalUnread } = useDmUnread();
+
   if (!user) return null;
 
   const roleConfig = getRoleConfig(user.role);
@@ -38,6 +43,7 @@ export function BottomNav() {
       icon: <Mail className="w-5 h-5" />,
       label: 'DMs',
       matchPattern: '/dms',
+      badge: totalUnread,
     },
   ];
 
@@ -80,16 +86,24 @@ function BottomNavItem({
   return (
     <NavLink
       to={item.to}
-      aria-label={item.label}
+      aria-label={item.badge ? `${item.label} (${item.badge} unread)` : item.label}
       aria-current={isActive ? 'page' : undefined}
       className="flex flex-col items-center justify-center gap-0.5 flex-1 min-h-[56px] py-2 transition-opacity"
       style={{ WebkitTapHighlightColor: 'transparent' }}
     >
+      {/* Icon with optional unread dot badge */}
       <span
+        className="relative transition-colors duration-150"
         style={{ color: isActive ? accentColor : '#8888aa' }}
-        className="transition-colors duration-150"
       >
         {item.icon}
+        {!!item.badge && item.badge > 0 && (
+          <span
+            className="absolute -top-1 -right-1 w-2 h-2 rounded-full"
+            style={{ backgroundColor: '#e11d48' }}
+            aria-hidden="true"
+          />
+        )}
       </span>
       <span
         className="text-[10px] font-medium leading-none transition-colors duration-150"

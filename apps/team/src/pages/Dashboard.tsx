@@ -133,7 +133,14 @@ export function Dashboard() {
     }
   }, [initialUser]);
 
-  if (!user) return null;
+  // P1-3: show loading spinner instead of blank frame while user is null
+  if (!user) {
+    return (
+      <div className="min-h-screen flex items-center justify-center" style={{ backgroundColor: '#0a0a0f' }}>
+        <Loader2 className="w-8 h-8 animate-spin" style={{ color: '#D4007A' }} />
+      </div>
+    );
+  }
 
   const roleConfig = getRoleConfig(user.role);
   const stats = user.stats ?? {};
@@ -296,10 +303,20 @@ export function Dashboard() {
           </div>
         </div>
 
-        {/* Stats */}
+        {/* Stats — P1-4: skeleton cards, P2-21: '…' while loading vs '—' for absent */}
         {loading ? (
-          <div className="flex justify-center py-6">
-            <Loader2 className="w-6 h-6 animate-spin" style={{ color: '#D4007A' }} />
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-6">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div
+                key={i}
+                className="rounded-xl border animate-pulse"
+                style={{
+                  height: '72px',
+                  backgroundColor: '#1a1a24',
+                  borderColor: '#2a2a3a',
+                }}
+              />
+            ))}
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-6">

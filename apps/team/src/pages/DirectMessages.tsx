@@ -219,6 +219,7 @@ export function DirectMessages() {
                 setNewThreadUserId(SANTINO_ID);
               }}
               className="p-1.5 rounded-lg hover:bg-white/5 transition-colors"
+              aria-label="New direct message"
               title="New DM"
             >
               <Plus className="w-4 h-4" style={{ color: '#D4007A' }} />
@@ -257,17 +258,50 @@ export function DirectMessages() {
           </button>
 
           <div className="flex-1 overflow-y-auto">
+            {/* P1-5: skeleton rows instead of spinner */}
             {threadsLoading && (
-              <div className="flex justify-center py-8">
-                <Loader2 className="w-5 h-5 animate-spin" style={{ color: '#D4007A' }} />
+              <div className="space-y-1 p-2">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="flex items-center gap-3 px-3 py-3">
+                    <div
+                      className="w-9 h-9 rounded-full flex-shrink-0 animate-pulse"
+                      style={{ backgroundColor: '#2a2a3a' }}
+                    />
+                    <div className="flex-1 space-y-1.5">
+                      <div
+                        className="h-3 rounded animate-pulse"
+                        style={{ backgroundColor: '#2a2a3a', width: '60%' }}
+                      />
+                      <div
+                        className="h-2.5 rounded animate-pulse"
+                        style={{ backgroundColor: '#1a1a24', width: '80%' }}
+                      />
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
+            {/* P1-6: empty state with CTA button navigating to Santino DM */}
             {!threadsLoading && threads.length === 0 && (
-              <p className="text-center text-xs py-8" style={{ color: '#8888aa' }}>
-                No conversations yet.
-                <br />
-                Start by DMing Santino.
-              </p>
+              <div className="flex flex-col items-center py-8 px-4 gap-3">
+                <p className="text-center text-xs" style={{ color: '#8888aa' }}>
+                  No conversations yet.
+                </p>
+                <button
+                  onClick={() => {
+                    setNewThreadUserId(SANTINO_ID);
+                    setActiveThread(null);
+                    setShowNewThread(true);
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-medium transition-all hover:opacity-90"
+                  style={{
+                    background: 'linear-gradient(135deg, #D4007A, #9333ea)',
+                    color: 'white',
+                  }}
+                >
+                  Message Santino
+                </button>
+              </div>
             )}
             {threads.map((thread) => (
               <button
@@ -542,7 +576,8 @@ export function DirectMessages() {
               </div>
             </>
           ) : (
-            <div className="flex flex-col items-center justify-center flex-1">
+            // P2-16: TopBar always at the top of the layout column, not inside the centered div
+            <div className="flex flex-col flex-1 min-w-0">
               <TopBar />
               <div className="flex flex-col items-center justify-center flex-1">
                 <div

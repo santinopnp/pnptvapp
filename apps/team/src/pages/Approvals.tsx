@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { CheckCircle, XCircle, Clock, Loader2, FileText } from 'lucide-react';
 import { approvals } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -51,13 +51,15 @@ function PayloadPreview({ payload }: { payload: Record<string, unknown> }) {
 function ApprovalCard({
   approval,
   isAdmin,
+  canAct,
   onApprove,
   onReject,
 }: {
   approval: Approval;
   isAdmin: boolean;
-  onApprove: (id: string) => void;
-  onReject: (id: string) => void;
+  canAct: boolean;
+  onApprove: (id: string, note: string) => void;
+  onReject: (id: string, note: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [note, setNote] = useState('');
@@ -122,10 +124,10 @@ function ApprovalCard({
         </button>
       </div>
 
-      {/* Admin actions */}
-      {isAdmin && approval.status === 'pending' && (
+      {/* Admin / viewer actions */}
+      {approval.status === 'pending' && (
         <div className="border-t px-4 py-3" style={{ borderColor: '#2a2a3a' }}>
-          {action ? (
+          {action && canAct ? (
             <div className="space-y-2">
               <input
                 type="text"
@@ -143,8 +145,9 @@ function ApprovalCard({
               <div className="flex gap-2">
                 <button
                   onClick={() => {
-                    if (action === 'approve') onApprove(approval.id);
-                    else onReject(approval.id);
+                    // P1-2: pass note value into the handler
+                    if (action === 'approve') onApprove(approval.id, note);
+                    else onReject(approval.id, note);
                     setAction(null);
                   }}
                   className="flex-1 py-2 rounded-xl text-sm font-medium transition-all hover:opacity-90"
@@ -170,8 +173,9 @@ function ApprovalCard({
           ) : (
             <div className="flex gap-2">
               <button
-                onClick={() => setAction('approve')}
-                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-sm font-medium transition-all hover:opacity-90"
+                onClick={() => canAct && setAction('approve')}
+                disabled={!canAct}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-sm font-medium transition-all hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   backgroundColor: 'rgba(5,150,105,0.12)',
                   border: '1px solid rgba(5,150,105,0.3)',
@@ -182,8 +186,9 @@ function ApprovalCard({
                 Approve
               </button>
               <button
-                onClick={() => setAction('reject')}
-                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-sm font-medium transition-all hover:opacity-90"
+                onClick={() => canAct && setAction('reject')}
+                disabled={!canAct}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-sm font-medium transition-all hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   backgroundColor: 'rgba(225,29,72,0.1)',
                   border: '1px solid rgba(225,29,72,0.3)',
@@ -218,9 +223,13 @@ export function Approvals() {
   const [error, setError] = useState<string | null>(null);
 
   const isAdmin = user?.role === 'admin';
+  // P2-17: only admins can act; marketing/social can view
+  const canAct = isAdmin;
 
-  async function load() {
+  // P1-7 / P1-8: extracted load function used by retry + poll
+  const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const data = await approvals.list();
       setItems(data);
@@ -229,28 +238,35 @@ export function Approvals() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
-  async function handleApprove(id: string) {
+  // P1-8: auto-poll every 30 seconds
+  useEffect(() => {
+    const interval = setInterval(load, 30_000);
+    return () => clearInterval(interval);
+  }, [load]);
+
+  // P1-2: handlers now accept and forward the note
+  async function handleApprove(id: string, note: string) {
     try {
-      await approvals.approve(id);
+      await approvals.approve(id, note || undefined);
       setItems((prev) =>
-        prev.map((a) => (a.id === id ? { ...a, status: 'approved' } : a))
+        prev.map((a) => (a.id === id ? { ...a, status: 'approved', note: note || a.note } : a))
       );
     } catch {
       setError('Failed to approve.');
     }
   }
 
-  async function handleReject(id: string) {
+  async function handleReject(id: string, note: string) {
     try {
-      await approvals.reject(id);
+      await approvals.reject(id, note || undefined);
       setItems((prev) =>
-        prev.map((a) => (a.id === id ? { ...a, status: 'rejected' } : a))
+        prev.map((a) => (a.id === id ? { ...a, status: 'rejected', note: note || a.note } : a))
       );
     } catch {
       setError('Failed to reject.');
@@ -265,6 +281,21 @@ export function Approvals() {
       <TopBar title="Approvals" back="/dashboard" />
 
       <main className="max-w-2xl mx-auto px-4 py-6">
+        {/* P2-17: info banner for non-admin viewers */}
+        {!isAdmin && (
+          <div
+            className="flex items-start gap-2 rounded-xl px-4 py-3 mb-4 text-sm"
+            style={{
+              backgroundColor: 'rgba(212,0,122,0.07)',
+              border: '1px solid rgba(212,0,122,0.2)',
+              color: '#8888aa',
+            }}
+          >
+            <FileText className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: '#D4007A' }} />
+            <span>You can view pending items. Only admins can approve or reject.</span>
+          </div>
+        )}
+
         {/* Filter tabs */}
         <div
           className="flex rounded-xl p-1 mb-5"
@@ -297,13 +328,27 @@ export function Approvals() {
           </div>
         )}
 
+        {/* P1-7: error state with retry button */}
         {error && (
-          <p className="text-center text-sm py-4" style={{ color: '#e11d48' }}>
-            {error}
-          </p>
+          <div className="flex flex-col items-center py-6 gap-3">
+            <p className="text-sm" style={{ color: '#e11d48' }}>
+              {error}
+            </p>
+            <button
+              onClick={load}
+              className="px-4 py-2 rounded-xl text-sm font-medium transition-all hover:opacity-90"
+              style={{
+                backgroundColor: 'rgba(225,29,72,0.12)',
+                border: '1px solid rgba(225,29,72,0.3)',
+                color: '#e11d48',
+              }}
+            >
+              Try again
+            </button>
+          </div>
         )}
 
-        {!loading && filtered.length === 0 && (
+        {!loading && !error && filtered.length === 0 && (
           <div className="flex flex-col items-center justify-center py-12">
             <FileText className="w-10 h-10 mb-3" style={{ color: '#2a2a3a' }} />
             <p className="text-base font-medium" style={{ color: '#8888aa' }}>
@@ -318,6 +363,7 @@ export function Approvals() {
               key={item.id}
               approval={item}
               isAdmin={isAdmin}
+              canAct={canAct}
               onApprove={handleApprove}
               onReject={handleReject}
             />

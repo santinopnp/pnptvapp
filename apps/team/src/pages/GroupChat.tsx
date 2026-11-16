@@ -21,12 +21,42 @@ function formatTime(iso: string) {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
+// P2-14: date separator helper
+function getDateLabel(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const yesterday = new Date(today.getTime() - 86_400_000);
+  const msgDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+
+  if (msgDay.getTime() === today.getTime()) return 'Today';
+  if (msgDay.getTime() === yesterday.getTime()) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+function isSameDay(a: string, b: string): boolean {
+  const da = new Date(a);
+  const db = new Date(b);
+  return (
+    da.getFullYear() === db.getFullYear() &&
+    da.getMonth() === db.getMonth() &&
+    da.getDate() === db.getDate()
+  );
+}
+
 export function GroupChat() {
   const { slug } = useParams<{ slug: string }>();
   const { user } = useAuth();
   const navigate = useNavigate();
   const role = user?.role ?? 'cs';
   const isAdmin = role === 'admin';
+
+  // P1-1: redirect non-admins away from /groups/admin
+  useEffect(() => {
+    if (slug === 'admin' && !isAdmin) {
+      navigate(`/groups/${getRoleConfig(role).slug}`, { replace: true });
+    }
+  }, [slug, isAdmin, role, navigate]);
 
   const currentSlug = slug ?? getRoleConfig(role).slug;
   const [messages, setMessages] = useState<GroupMessage[]>([]);
@@ -40,8 +70,14 @@ export function GroupChat() {
 
   const fetchMessages = useCallback(async () => {
     try {
-      const data = await groups.getMessages(currentSlug);
-      setMessages(data);
+      const fetched = await groups.getMessages(currentSlug);
+      // P1-9: deduplicate by id when merging polled messages
+      setMessages((prev) => {
+        const ids = new Set(prev.map((m) => m.id));
+        const newOnes = fetched.filter((m) => !ids.has(m.id));
+        if (newOnes.length === 0) return prev;
+        return [...prev, ...newOnes];
+      });
       setError(null);
     } catch {
       setError('Could not load messages.');
@@ -124,6 +160,7 @@ export function GroupChat() {
               <button
                 key={r}
                 onClick={() => navigate(`/groups/${cfg.slug}`)}
+                aria-label={`Switch to #${cfg.slug} channel`}
                 className="flex items-center gap-2.5 px-3 py-2.5 w-full text-left transition-colors hover:bg-white/5"
                 style={{
                   backgroundColor: isActive ? `${cfg.color}15` : undefined,
@@ -174,9 +211,21 @@ export function GroupChat() {
             const isMe = msg.sender_id === user?.id;
             const showHeader =
               i === 0 || messages[i - 1].sender_id !== msg.sender_id;
+            // P2-14: show date separator when calendar day changes
+            const showDateSep =
+              i === 0 || !isSameDay(messages[i - 1].created_at, msg.created_at);
 
             return (
-              <div key={msg.id} className={`flex gap-3 ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
+              <div key={msg.id}>
+                {showDateSep && (
+                  <div
+                    className="text-center text-xs py-2"
+                    style={{ color: '#8888aa' }}
+                  >
+                    {getDateLabel(msg.created_at)}
+                  </div>
+                )}
+              <div className={`flex gap-3 ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
                 {!isMe && showHeader && (
                   <Avatar
                     src={msg.sender_avatar}
@@ -219,6 +268,7 @@ export function GroupChat() {
                     {msg.content}
                   </div>
                 </div>
+              </div>
               </div>
             );
           })}

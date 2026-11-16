@@ -71,7 +71,18 @@ export function AgentChat() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY(role), JSON.stringify(messages));
+    // P2-11: filter out error messages before persisting
+    const ERROR_PATTERN = /^(something went wrong|i.?m having trouble|unable to|failed to)/i;
+    const safe = messages.filter(
+      (m) => !(m.role === 'assistant' && ERROR_PATTERN.test(m.content))
+    );
+    // P2-18: guard against localStorage size blow-up — keep last 50 messages
+    const trimmed = safe.length > 50 ? safe.slice(safe.length - 50) : safe;
+    try {
+      localStorage.setItem(STORAGE_KEY(role), JSON.stringify(trimmed));
+    } catch {
+      // QuotaExceededError — silently ignore; next message may fit after trimming
+    }
   }, [messages, role]);
 
   useEffect(() => {
@@ -200,7 +211,11 @@ export function AgentChat() {
               {getSuggestions(role).map((s) => (
                 <button
                   key={s}
-                  onClick={() => setInput(s)}
+                  onClick={() => {
+                    setInput(s);
+                    // P2-12: focus the textarea after setting suggestion
+                    textareaRef.current?.focus();
+                  }}
                   className="px-3 py-1.5 rounded-full text-xs border transition-all hover:border-opacity-60"
                   style={{
                     borderColor: `${roleConfig.color}44`,
@@ -217,7 +232,7 @@ export function AgentChat() {
 
         {messages.map((msg, i) => (
           <div
-            key={i}
+            key={msg.created_at + '-' + i}
             className={`flex gap-3 ${msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}
           >
             {msg.role === 'assistant' ? (
