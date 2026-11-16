@@ -14,6 +14,7 @@ const router  = express.Router();
 
 const authGuard   = require('../middleware/authGuard');
 const teamService = require('../../../services/teamService');
+const teamDmService = require('../../../services/teamDmService');
 const teamAgentService = require('../../../services/teamAgentService');
 const logger = require('../../../utils/logger');
 
@@ -315,6 +316,60 @@ router.post('/agent', async (req, res) => {
   } catch (err) {
     logger.error('POST /api/team/agent', { error: err.message });
     return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Direct Messages (team-only, isolated from main-app direct_messages)
+// ─────────────────────────────────────────────────────────────────────────────
+
+// All DM routes require the caller to be an active team member
+async function requireTeamMember(req, res, next) {
+  try {
+    const userId = String(req.user?.id || req.session?.user?.id);
+    const member = await teamService.getMember(userId);
+    if (!member || !member.is_active) {
+      return res.status(403).json({ success: false, error: 'Active team membership required.' });
+    }
+    return next();
+  } catch (err) {
+    logger.error('requireTeamMember error', { error: err.message });
+    return res.status(500).json({ success: false, error: 'Internal error' });
+  }
+}
+
+router.get('/dm/threads', requireTeamMember, async (req, res) => {
+  try {
+    const userId = String(req.user?.id || req.session?.user?.id);
+    const threads = await teamDmService.listThreads(userId);
+    return res.json({ success: true, threads });
+  } catch (err) {
+    logger.error('GET /api/team/dm/threads', { error: err.message });
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/dm/:otherUserId', requireTeamMember, async (req, res) => {
+  try {
+    const userId = String(req.user?.id || req.session?.user?.id);
+    const { thread_id, messages } = await teamDmService.getMessages(userId, req.params.otherUserId);
+    return res.json({ success: true, thread_id, messages });
+  } catch (err) {
+    const code = err.statusCode || 500;
+    if (code === 500) logger.error('GET /api/team/dm/:otherUserId', { error: err.message });
+    return res.status(code).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/dm/:otherUserId', requireTeamMember, async (req, res) => {
+  try {
+    const userId = String(req.user?.id || req.session?.user?.id);
+    const message = await teamDmService.postMessage(userId, req.params.otherUserId, req.body?.content);
+    return res.status(201).json({ success: true, message });
+  } catch (err) {
+    const code = err.statusCode || 500;
+    if (code === 500) logger.error('POST /api/team/dm/:otherUserId', { error: err.message });
+    return res.status(code).json({ success: false, error: err.message });
   }
 });
 

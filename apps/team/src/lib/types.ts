@@ -60,7 +60,8 @@ export interface DMThread {
   other_user_id: string;
   other_user_name: string;
   other_user_avatar: string | null;
-  last_message: string;
+  other_user_role: TeamRole;
+  last_message: string | null;
   last_message_at: string;
   unread_count: number;
 }
@@ -70,8 +71,10 @@ export interface DMMessage {
   sender_id: string;
   sender_name: string;
   sender_avatar: string | null;
+  sender_role: TeamRole;
   content: string;
   created_at: string;
+  read_at: string | null;
 }
 
 export interface Approval {

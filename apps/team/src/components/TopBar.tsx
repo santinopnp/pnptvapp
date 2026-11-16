@@ -4,6 +4,7 @@ import { LogOut, ChevronLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { RoleBadge } from './RoleBadge';
 import { Avatar } from './Avatar';
+import { RolePreviewPicker } from './RolePreviewPicker';
 
 interface TopBarProps {
   title?: string;
@@ -19,9 +20,9 @@ export function TopBar({ title, back, actions }: TopBarProps) {
     <header
       className="flex items-center justify-between px-4 py-3 border-b sticky top-0 z-40"
       style={{
-        backgroundColor: 'rgba(10,10,15,0.95)',
-        backdropFilter: 'blur(12px)',
-        borderColor: '#2a2a3a',
+        background: 'rgba(10,6,12,0.95)',
+        backdropFilter: 'blur(20px)',
+        borderColor: 'rgba(255,255,255,0.08)',
       }}
     >
       <div className="flex items-center gap-3 min-w-0">
@@ -61,6 +62,7 @@ export function TopBar({ title, back, actions }: TopBarProps) {
         {actions}
         {user && (
           <>
+            <RolePreviewPicker />
             <RoleBadge role={user.role} size="sm" />
             <Avatar
               src={user.avatar_url}
