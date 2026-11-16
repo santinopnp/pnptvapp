@@ -1431,8 +1431,13 @@ export function LandingPage() {
             >
               <p className="font-semibold mb-1">Check your email.</p>
               <p className="text-[11px] leading-relaxed" style={{ color: "rgba(134,239,172,0.85)" }}>
-                We sent a sign-in link to <strong>{magicSentTo}</strong>. It expires
-                in 15 minutes and can only be used once.
+                If <strong>{magicSentTo}</strong> is linked to a PNPtv! account,
+                you'll receive a sign-in link shortly. It expires in 15 minutes
+                and can only be used once.
+              </p>
+              <p className="text-[11px] leading-relaxed mt-1" style={{ color: "rgba(134,239,172,0.7)" }}>
+                Nothing arrived? Your account may use a different email, or try
+                signing in with Telegram instead.
               </p>
               <button
                 type="button"
