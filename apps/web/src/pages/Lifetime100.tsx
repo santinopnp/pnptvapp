@@ -927,22 +927,24 @@ function HeroView({ s, available, availabilityLoading, lang, onLangChange, onOpe
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
-                gap: 2,
+                gap: 4,
                 width: "100%",
-                padding: "12px 18px",
-                borderRadius: 12,
-                border: "1px solid rgba(255,255,255,0.10)",
-                background: "rgba(255,255,255,0.03)",
-                color: "#d6d6dc",
-                fontSize: 13,
-                fontWeight: 600,
+                padding: "16px 20px",
+                borderRadius: 14,
+                border: "1px solid rgba(255,153,51,0.35)",
+                background: "rgba(255,153,51,0.07)",
+                color: "#FFB454",
+                fontSize: 15,
+                fontWeight: 700,
                 cursor: "pointer",
                 textDecoration: "none",
                 boxSizing: "border-box",
+                minHeight: 56,
+                justifyContent: "center",
               }}
             >
               <span>{s.remitleyCta}</span>
-              <span style={{ fontSize: 11, color: "#8E8E93", fontWeight: 400 }}>{s.remitleyHint}</span>
+              <span style={{ fontSize: 12, color: "rgba(255,180,84,0.65)", fontWeight: 400 }}>{s.remitleyHint}</span>
             </a>
           )}
 
