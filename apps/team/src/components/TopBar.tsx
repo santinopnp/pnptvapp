@@ -28,7 +28,8 @@ export function TopBar({ title, back, actions }: TopBarProps) {
         {back && (
           <button
             onClick={() => navigate(back)}
-            className="p-1.5 rounded-lg transition-colors hover:bg-white/5 flex-shrink-0"
+            aria-label="Go back"
+            className="p-2.5 rounded-lg transition-colors hover:bg-white/5 flex-shrink-0 -ml-1"
           >
             <ChevronLeft className="w-5 h-5" style={{ color: '#8888aa' }} />
           </button>
@@ -69,8 +70,8 @@ export function TopBar({ title, back, actions }: TopBarProps) {
             />
             <button
               onClick={logout}
-              className="p-1.5 rounded-lg transition-colors hover:bg-white/5"
-              title="Sign out"
+              aria-label="Sign out"
+              className="p-2.5 rounded-lg transition-colors hover:bg-white/5"
             >
               <LogOut className="w-4 h-4" style={{ color: '#8888aa' }} />
             </button>

@@ -66,6 +66,7 @@ export function AgentChat() {
 
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -134,27 +135,46 @@ export function AgentChat() {
   }
 
   function clearHistory() {
-    if (confirm('Clear conversation history?')) {
-      setMessages([]);
-    }
+    setMessages([]);
+    localStorage.removeItem(STORAGE_KEY(role));
+    setConfirmClear(false);
   }
 
   const greeting = messages.length === 0;
 
   return (
-    <div className="flex flex-col h-screen" style={{ backgroundColor: '#0a0a0f' }}>
+    <div className="flex flex-col h-full" style={{ backgroundColor: '#0a0a0f' }}>
       <TopBar
         title={`${roleConfig.icon} ${roleConfig.label} Agent`}
         back="/dashboard"
         actions={
           messages.length > 0 ? (
-            <button
-              onClick={clearHistory}
-              className="text-xs px-2 py-1 rounded-lg transition-colors hover:bg-white/5"
-              style={{ color: '#8888aa' }}
-            >
-              Clear
-            </button>
+            confirmClear ? (
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={clearHistory}
+                  className="text-xs px-2.5 py-1.5 rounded-lg font-medium transition-colors"
+                  style={{ backgroundColor: 'rgba(225,29,72,0.15)', color: '#e11d48' }}
+                >
+                  Clear
+                </button>
+                <button
+                  onClick={() => setConfirmClear(false)}
+                  className="text-xs px-2.5 py-1.5 rounded-lg transition-colors hover:bg-white/5"
+                  style={{ color: '#8888aa' }}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setConfirmClear(true)}
+                className="text-xs px-2.5 py-1.5 rounded-lg transition-colors hover:bg-white/5"
+                style={{ color: '#8888aa' }}
+              >
+                Clear
+              </button>
+            )
           ) : undefined
         }
       />
@@ -302,7 +322,8 @@ export function AgentChat() {
           <button
             onClick={sendMessage}
             disabled={!input.trim() || sending}
-            className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 transition-all disabled:opacity-30"
+            aria-label="Send message"
+            className="w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 transition-all disabled:opacity-30"
             style={{
               background: input.trim()
                 ? `linear-gradient(135deg, ${roleConfig.color}, #9333ea)`

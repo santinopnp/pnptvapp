@@ -101,7 +101,7 @@ export function GroupChat() {
     : getRoleConfig(role);
 
   return (
-    <div className="flex h-screen" style={{ backgroundColor: '#0a0a0f' }}>
+    <div className="flex h-full" style={{ backgroundColor: '#0a0a0f' }}>
       {/* Admin sidebar: group switcher */}
       {isAdmin && (
         <aside
@@ -261,7 +261,8 @@ export function GroupChat() {
             <button
               onClick={sendMessage}
               disabled={!input.trim() || sending}
-              className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 transition-all disabled:opacity-30"
+              aria-label="Send message"
+              className="w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 transition-all disabled:opacity-30"
               style={{
                 background: input.trim()
                   ? `linear-gradient(135deg, ${channelRoleConfig.color}, #9333ea)`

@@ -39,15 +39,25 @@ export function DirectMessages() {
   const [messages, setMessages] = useState<DMMessage[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [input, setInput] = useState('');
+  const [sendError, setSendError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [newThreadUserId, setNewThreadUserId] = useState<string | null>(userId ?? null);
   const [newThreadInput, setNewThreadInput] = useState('');
+  const [newThreadError, setNewThreadError] = useState<string | null>(null);
   const [showNewThread, setShowNewThread] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
+
+  // Reactive mobile breakpoint — avoids stale snapshot from window.innerWidth at mount time
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth < 640);
+  useEffect(() => {
+    const mql = window.matchMedia('(max-width: 639px)');
+    const handler = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    mql.addEventListener('change', handler);
+    return () => mql.removeEventListener('change', handler);
+  }, []);
 
   // Load threads
   const loadThreads = useCallback(async () => {
@@ -114,13 +124,20 @@ export function DirectMessages() {
     const content = input.trim();
     if (!content || sending || !activeThread) return;
     setSending(true);
+    setSendError(null);
     setInput('');
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
     try {
       const msg = await dms.sendMessage(activeThread.id, content);
       setMessages((prev) => [...prev, msg]);
     } catch {
-      // ignore
+      // Restore the failed message text so the user can retry
+      setInput(content);
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+        textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 120)}px`;
+      }
+      setSendError('Failed to send. Tap Send to retry.');
     } finally {
       setSending(false);
     }
@@ -130,6 +147,7 @@ export function DirectMessages() {
     const content = newThreadInput.trim();
     if (!content || !newThreadUserId || sending) return;
     setSending(true);
+    setNewThreadError(null);
     try {
       const { thread_id } = await dms.startThread(newThreadUserId, content);
       await loadThreads();
@@ -145,9 +163,11 @@ export function DirectMessages() {
         navigate(`/dms`, { replace: true });
       }
     } catch (err) {
-      if (err instanceof ApiError) {
-        // show inline? ignore for now
-      }
+      const msg =
+        err instanceof ApiError
+          ? err.message || 'Failed to send message.'
+          : 'Something went wrong. Please try again.';
+      setNewThreadError(msg);
     } finally {
       setSending(false);
     }
@@ -174,7 +194,7 @@ export function DirectMessages() {
   const showThread = !!activeThread || showNewThread;
 
   return (
-    <div className="flex h-screen" style={{ backgroundColor: '#0a0a0f' }}>
+    <div className="flex h-full" style={{ backgroundColor: '#0a0a0f' }}>
       {/* Thread list (always on desktop, conditional on mobile) */}
       {(!isMobile || showList) && (
         <aside
@@ -336,13 +356,28 @@ export function DirectMessages() {
                 <p className="text-xs mb-6" style={{ color: '#8888aa' }}>
                   @pnptvoficial · Founder
                 </p>
+                {newThreadError && (
+                  <p
+                    className="text-xs mb-3 text-center max-w-sm"
+                    style={{ color: '#e11d48' }}
+                    role="alert"
+                  >
+                    {newThreadError}
+                  </p>
+                )}
                 <div
                   className="w-full max-w-sm rounded-2xl border p-1"
-                  style={{ backgroundColor: '#1a1a24', borderColor: '#2a2a3a' }}
+                  style={{
+                    backgroundColor: '#1a1a24',
+                    borderColor: newThreadError ? '#e11d4866' : '#2a2a3a',
+                  }}
                 >
                   <textarea
                     value={newThreadInput}
-                    onChange={(e) => setNewThreadInput(e.target.value)}
+                    onChange={(e) => {
+                      setNewThreadInput(e.target.value);
+                      if (newThreadError) setNewThreadError(null);
+                    }}
                     onKeyDown={handleKeyDown}
                     placeholder="Write a message..."
                     rows={3}
@@ -456,18 +491,30 @@ export function DirectMessages() {
                   borderColor: '#2a2a3a',
                 }}
               >
+                {sendError && (
+                  <p
+                    className="text-xs mb-2 px-1"
+                    style={{ color: '#e11d48' }}
+                    role="alert"
+                  >
+                    {sendError}
+                  </p>
+                )}
                 <div
                   className="flex items-end gap-2 rounded-2xl border px-3 py-2"
                   style={{
                     backgroundColor: '#1a1a24',
-                    borderColor: input ? '#D4007A66' : '#2a2a3a',
+                    borderColor: sendError ? '#e11d4866' : input ? '#D4007A66' : '#2a2a3a',
                     transition: 'border-color 0.2s',
                   }}
                 >
                   <textarea
                     ref={textareaRef}
                     value={input}
-                    onChange={handleInput}
+                    onChange={(e) => {
+                      handleInput(e);
+                      if (sendError) setSendError(null);
+                    }}
                     onKeyDown={handleKeyDown}
                     placeholder={`Message ${activeThread.other_user_name}...`}
                     rows={1}
@@ -477,7 +524,8 @@ export function DirectMessages() {
                   <button
                     onClick={sendMessage}
                     disabled={!input.trim() || sending}
-                    className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 transition-all disabled:opacity-30"
+                    aria-label="Send message"
+                    className="w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 transition-all disabled:opacity-30"
                     style={{
                       background: input.trim()
                         ? 'linear-gradient(135deg, #D4007A, #9333ea)'
