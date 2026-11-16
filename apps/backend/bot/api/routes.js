@@ -1070,6 +1070,7 @@ app.use(conditionalMiddleware(cors({
     'https://app.pnptv.app',
     'https://pnptv.app',
     'https://www.pnptv.app',
+    'https://team.pnptv.app',
     'https://t.me',
     ...(process.env.NODE_ENV !== 'production' ? ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:3000'] : [])
   ],
