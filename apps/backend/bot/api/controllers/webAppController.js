@@ -4096,9 +4096,11 @@ const googleLoginCallback = async (req, res) => {
           query('UPDATE users SET google_id = $1, updated_at = NOW() WHERE id = $2',
             [googleId, candidate.id]).catch(() => {});
         } else {
-          // Email exists but account isn't verified — create a new separate account.
-          // The user can merge accounts later via Settings.
-          userRow = null;
+          // Email exists but it's not safe to auto-link (prior logins, unverified).
+          // Cannot create a new account with the same email (unique constraint).
+          // Return a clear error so the user logs in via their original method.
+          logger.warn('Google OAuth: email already exists, unsafe to link', { email: googleEmail });
+          return res.redirect(`https://pnptv.app/login?error=email_exists`);
         }
       }
     }
@@ -4117,8 +4119,8 @@ const googleLoginCallback = async (req, res) => {
       const firstName = (googleUser.given_name || googleUser.name?.split(' ')[0] || 'User').slice(0, 100);
       const username = `G${Date.now().toString(36).toUpperCase()}`;
       const created = await query(
-        `INSERT INTO users (email, first_name, google_id, username, tier, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, 'free', NOW(), NOW())
+        `INSERT INTO users (id, email, first_name, google_id, username, tier, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, 'free', NOW(), NOW())
          RETURNING *`,
         [googleEmail, firstName, googleId, username]
       );
