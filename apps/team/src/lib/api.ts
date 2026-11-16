@@ -58,7 +58,7 @@ export const auth = {
 
 // Team
 export const team = {
-  me: (): Promise<TeamMember> => request('/api/team/me'),
+  me: (): Promise<TeamMember> => request<TeamMember>('/api/team/me'),
 
   agentChat: (messages: AgentMessage[], role: string): Promise<{ reply: string; tool_result?: AgentMessage['tool_result'] }> =>
     request('/api/team/agent', {

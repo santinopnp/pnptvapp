@@ -50,8 +50,21 @@ async function requireTeamAdmin(req, res, next) {
 router.get('/me', async (req, res) => {
   try {
     const userId = String(req.user?.id || req.session?.user?.id);
-    const member = await teamService.getMember(userId);
-    return res.json({ success: true, member: member || null });
+    const { query } = require('../../../config/postgres');
+    const { rows } = await query(
+      `SELECT tm.id, tm.user_id, tm.role, tm.is_active, tm.notes,
+              u.username,
+              COALESCE(NULLIF(TRIM(u.first_name || ' ' || COALESCE(u.last_name, '')), ''), u.username) AS display_name,
+              u.photo_file_id AS avatar_url,
+              u.email
+         FROM team_members tm
+         LEFT JOIN users u ON u.id::text = tm.user_id
+        WHERE tm.user_id = $1 AND tm.is_active = true
+        LIMIT 1`,
+      [userId]
+    );
+    if (!rows[0]) return res.status(403).json({ success: false, error: 'NO_TEAM_ROLE' });
+    return res.json(rows[0]);
   } catch (err) {
     logger.error('GET /api/team/me', { error: err.message });
     return res.status(500).json({ success: false, error: err.message });
