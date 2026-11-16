@@ -3811,6 +3811,7 @@ const oidcCallbackLimiter = rateLimit({
 const OIDC_ALLOWED_RETURN_HOSTS = new Set([
   'pnptv.app',
   'app.pnptv.app',
+  'team.pnptv.app',
 ]);
 
 function sanitizeOidcReturnTo(raw) {

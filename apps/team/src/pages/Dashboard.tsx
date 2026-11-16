@@ -266,10 +266,12 @@ export function Dashboard() {
             color: '#0d9488',
           },
         ];
+      default:
+        return [];
     }
   }
 
-  const statCards = getStats();
+  const statCards = getStats() ?? [];
 
   return (
     <div className="min-h-screen" style={{ backgroundColor: '#0a0a0f' }}>
