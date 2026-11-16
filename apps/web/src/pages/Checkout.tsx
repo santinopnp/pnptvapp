@@ -4,6 +4,7 @@ import {
   PrivyProvider,
   usePrivy,
   useLoginWithEmail,
+  useLoginWithOAuth,
   useDepositFunds,
   useWallets,
 } from "@privy-io/react-auth";
@@ -648,6 +649,15 @@ async function checkPnptvAccount(email: string): Promise<boolean | null> {
 function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail }: AccountStepProps) {
   const { ready, authenticated, user } = usePrivy();
   const { sendCode, loginWithCode, state } = useLoginWithEmail();
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleError, setGoogleError] = useState<string | null>(null);
+  const { initOAuth } = useLoginWithOAuth({
+    onComplete: () => { setGoogleLoading(false); setGoogleError(null); },
+    onError: () => {
+      setGoogleLoading(false);
+      setGoogleError("Google sign-in failed. Use your email below.");
+    },
+  });
 
   const [email, setEmail] = useState(initialEmail);
   const [code, setCode] = useState("");
@@ -822,6 +832,40 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail 
             : "We'll send your access confirmation here"}
         </p>
       </div>
+
+      {!needsCode && (
+        <>
+          {/* Google OAuth — fastest path; Privy handles the popup internally */}
+          <button
+            type="button"
+            onClick={() => { setGoogleLoading(true); setGoogleError(null); initOAuth({ provider: "google" }); }}
+            disabled={googleLoading}
+            className="w-full h-12 rounded-xl font-semibold text-sm flex items-center justify-center gap-3 transition-all duration-150 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-white"
+            style={{ background: "#fff", color: "#1f1f1f", border: "1px solid #dadce0" }}
+            aria-label="Continue with Google"
+          >
+            {googleLoading ? (
+              <div className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+                <path fill="#4285F4" d="M44.5 20H24v8.5h11.7C34.2 33.6 29.7 37 24 37c-7.2 0-13-5.8-13-13s5.8-13 13-13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5 12.7 2.5 3.5 11.7 3.5 23S12.7 43.5 24 43.5c10.7 0 20-7.8 20-20.5 0-1.4-.1-2.7-.5-4z"/>
+                <path fill="#34A853" d="M6.3 14.7l7 5.1C15.1 16 19.2 13 24 13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5c-7.5 0-14 4.3-17.7 10.7z"/>
+                <path fill="#FBBC05" d="M24 43.5c5.4 0 10.3-1.8 14.1-5L31 32.8c-2 1.4-4.5 2.2-7 2.2-5.6 0-10.4-3.8-12.1-9l-6.9 5.3C7.8 39 15.4 43.5 24 43.5z"/>
+                <path fill="#EA4335" d="M44.5 20H24v8.5h11.7c-.8 2.4-2.4 4.5-4.5 5.8l6.9 5.4c4-3.8 6.4-9.4 6.4-15.7 0-1.4-.1-2.7-.5-4z"/>
+              </svg>
+            )}
+            <span>{googleLoading ? "Connecting…" : "Continue with Google"}</span>
+          </button>
+          {googleError && (
+            <p className="text-xs text-pnp-error text-center -mt-1">{googleError}</p>
+          )}
+          <div className="flex items-center gap-3">
+            <div className="flex-1 h-px bg-pnp-border" />
+            <span className="text-xs text-pnp-textSecondary">or use email</span>
+            <div className="flex-1 h-px bg-pnp-border" />
+          </div>
+        </>
+      )}
 
       {!needsCode ? (
         <form onSubmit={handleSendCode} className="space-y-3" noValidate>
