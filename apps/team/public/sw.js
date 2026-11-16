@@ -1,5 +1,5 @@
-// v2 — bump version to force reinstall and bust old index.html cache
-const CACHE_NAME = 'pnptv-team-v2';
+// v3 — PWA install icons + branded assets
+const CACHE_NAME = 'pnptv-team-v3';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll([])));
