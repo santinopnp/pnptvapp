@@ -47,8 +47,12 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { VideoPlayer } from "@/components/VideoPlayer";
 import { MediaLightbox } from "@/components/hangouts/MediaLightbox";
 
-const CAROUSEL_VIDEO_RE = /\.(mp4|webm|mov|m4v)(\?|$)/i;
-function isCarouselVideo(url: string) { return CAROUSEL_VIDEO_RE.test(url); }
+const CAROUSEL_VIDEO_RE = /\.(mp4|webm|mov|m4v|m3u8)(\?|$)/i;
+function isCarouselVideo(url: string) {
+  return CAROUSEL_VIDEO_RE.test(url)
+    || /\/b-cdn\.net\//.test(url)
+    || /stream\.mux\.com\//.test(url);
+}
 
 function MediaCarouselImages({ urls, showWatermark, onImageClick }: { urls: string[]; showWatermark: boolean; onImageClick?: (url: string) => void }) {
   const [active, setActive] = useState(0);
@@ -80,7 +84,7 @@ function MediaCarouselImages({ urls, showWatermark, onImageClick }: { urls: stri
           <div key={i} className="w-full flex-shrink-0 snap-center">
             {isCarouselVideo(url) ? (
               // Videos: reserve height via maxHeight — they vary in aspect ratio
-              <video
+              <VideoPlayer
                 src={url}
                 controls
                 controlsList="nodownload"
@@ -768,7 +772,7 @@ export default function PostCard({
           aria-label="Exclusive content locked"
         >
             {post.is_video_exclusive && post.preview_gif_url && (
-              <video
+              <VideoPlayer
                 src={post.preview_gif_url}
                 autoPlay
                 muted

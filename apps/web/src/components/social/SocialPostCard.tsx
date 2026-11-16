@@ -98,8 +98,14 @@ const LazyBuyTokensModal = lazy(() =>
   import("@/components/BuyTokensModal").then((m) => ({ default: m.BuyTokensModal }))
 );
 
-const CAROUSEL_VIDEO_RE = /\.(mp4|webm|mov|m4v)(\?|$)/i;
-function isCarouselVideo(url: string) { return CAROUSEL_VIDEO_RE.test(url); }
+const CAROUSEL_VIDEO_RE = /\.(mp4|webm|mov|m4v|m3u8)(\?|$)/i;
+function isCarouselVideo(url: string) {
+  return CAROUSEL_VIDEO_RE.test(url)
+    // Bunny Stream HLS: playback URL may not end in .m3u8 if query precedes.
+    || /\/b-cdn\.net\//.test(url)
+    // Mux HLS stream URLs.
+    || /stream\.mux\.com\//.test(url);
+}
 
 function MediaCarouselImages({ urls, showWatermark, onImageClick }: { urls: string[]; showWatermark: boolean; onImageClick?: (url: string) => void }) {
   const [active, setActive] = useState(0);
@@ -127,7 +133,7 @@ function MediaCarouselImages({ urls, showWatermark, onImageClick }: { urls: stri
         {urls.map((url, i) => (
           <div key={i} className="w-full flex-shrink-0 snap-center">
             {isCarouselVideo(url) ? (
-              <video
+              <VideoPlayer
                 src={url}
                 controls
                 controlsList="nodownload"
@@ -1463,7 +1469,7 @@ export default function SocialPostCard({
                   style={{ background: "rgba(0,0,0,0.55)", border: "1px solid rgba(255,255,255,0.08)" }}
                 >
                   {post.is_video_exclusive && previewSrc && (
-                    <video
+                    <VideoPlayer
                       src={previewSrc}
                       autoPlay
                       muted
