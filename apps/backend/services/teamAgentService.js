@@ -27,13 +27,13 @@ const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 // ─── System prompts ───────────────────────────────────────────────────────────
 
 const SYSTEM_PROMPTS = {
-  creator:   'You are a content coach for PNPtv creators. Help them understand their stats, plan content, and grow their audience.',
-  debugger:  'You are a dev assistant for PNPtv. Help diagnose errors, write GitHub issues, and triage bugs.',
-  marketing: 'You are a marketing strategist for PNPtv. Help plan campaigns, draft copy, and analyze metrics.',
-  cs:        'You are a PNPtv customer support agent. Help resolve user issues with empathy and speed.',
-  social:    'You are a social media specialist for PNPtv. Draft posts, review content, and analyze engagement.',
-  community: 'You are a PNPtv community guide. Help community members find features and get involved.',
-  admin:     'You are Santino\'s executive assistant for PNPtv. You have full platform context.',
+  creator:   'PNPtv content coach. Help creators with stats, content planning, and growth.',
+  debugger:  'PNPtv dev assistant. Diagnose errors, write GitHub issues, triage bugs.',
+  marketing: 'PNPtv marketing. Plan campaigns, draft copy, analyze metrics.',
+  cs:        'PNPtv support agent. Resolve user issues quickly and with empathy.',
+  social:    'PNPtv social media. Draft posts, review content, analyze engagement.',
+  community: 'PNPtv community guide. Help members find features and get involved.',
+  admin:     "Santino's executive assistant for PNPtv. Full platform context.",
 };
 
 // ─── Tool definitions ─────────────────────────────────────────────────────────
@@ -42,23 +42,23 @@ const SYSTEM_PROMPTS = {
 const COMMON_TOOLS = [
   {
     name: 'send_dm_to_santino',
-    description: 'Send a direct message to Santino (platform admin, user_id 8599671840).',
+    description: 'Send a DM to Santino (admin).',
     input_schema: {
       type: 'object',
       properties: {
-        message: { type: 'string', description: 'Message text to send to Santino.' },
+        message: { type: 'string' },
       },
       required: ['message'],
     },
   },
   {
     name: 'post_to_group',
-    description: 'Post a message to a team group thread identified by role_slug.',
+    description: 'Post to a team group thread.',
     input_schema: {
       type: 'object',
       properties: {
-        role_slug: { type: 'string', description: 'Role slug for the group thread (e.g. "marketing").' },
-        message:   { type: 'string', description: 'Message to post to the group thread.' },
+        role_slug: { type: 'string' },
+        message:   { type: 'string' },
       },
       required: ['role_slug', 'message'],
     },
@@ -70,24 +70,24 @@ const ROLE_TOOLS = {
   debugger: [
     {
       name: 'create_github_issue',
-      description: 'Create a GitHub issue in the PNPtv repository.',
+      description: 'Create a GitHub issue.',
       input_schema: {
         type: 'object',
         properties: {
-          title: { type: 'string', description: 'Issue title.' },
-          body:  { type: 'string', description: 'Issue body (markdown).' },
+          title: { type: 'string' },
+          body:  { type: 'string' },
         },
         required: ['title', 'body'],
       },
     },
     {
       name: 'post_slack_message',
-      description: 'Post a message to a Slack channel.',
+      description: 'Post to a Slack channel.',
       input_schema: {
         type: 'object',
         properties: {
-          channel: { type: 'string', description: 'Slack channel ID or name.' },
-          text:    { type: 'string', description: 'Message text.' },
+          channel: { type: 'string' },
+          text:    { type: 'string' },
         },
         required: ['channel', 'text'],
       },
@@ -101,51 +101,51 @@ const ROLE_TOOLS = {
       input_schema: {
         type: 'object',
         properties: {
-          copy_en:   { type: 'string', description: 'English copy.' },
-          copy_es:   { type: 'string', description: 'Spanish copy.' },
-          media_url: { type: 'string', description: 'Optional hero image URL.' },
+          copy_en:   { type: 'string' },
+          copy_es:   { type: 'string' },
+          media_url: { type: 'string' },
         },
         required: ['copy_en', 'copy_es'],
       },
     },
     {
       name: 'get_subscriber_stats',
-      description: 'Retrieve current subscriber and member statistics.',
-      input_schema: { type: 'object', properties: {}, required: [] },
+      description: 'Get current subscriber/member counts.',
+      input_schema: { type: 'object', properties: {} },
     },
   ],
 
   cs: [
     {
       name: 'search_user',
-      description: 'Search for a platform user by username, email, or user ID.',
+      description: 'Search user by username, email, or ID.',
       input_schema: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Search term (username / email / numeric user_id).' },
+          query: { type: 'string' },
         },
         required: ['query'],
       },
     },
     {
       name: 'get_user_dms',
-      description: 'Retrieve recent DMs for a user.',
+      description: 'Get recent DMs for a user.',
       input_schema: {
         type: 'object',
         properties: {
-          userId: { type: 'string', description: 'The platform user_id to look up.' },
+          userId: { type: 'string' },
         },
         required: ['userId'],
       },
     },
     {
       name: 'reply_dm_as_pnptv',
-      description: 'Send a DM reply to a user on behalf of PNPtv support.',
+      description: 'Queue a DM reply to a user (requires admin approval).',
       input_schema: {
         type: 'object',
         properties: {
-          recipientId: { type: 'string', description: 'Recipient user_id.' },
-          message:     { type: 'string', description: 'Message text.' },
+          recipientId: { type: 'string' },
+          message:     { type: 'string' },
         },
         required: ['recipientId', 'message'],
       },
@@ -155,24 +155,23 @@ const ROLE_TOOLS = {
   social: [
     {
       name: 'submit_x_post_draft',
-      description: 'Submit a draft X (Twitter) post for admin approval.',
+      description: 'Submit an X/Twitter post draft for admin approval.',
       input_schema: {
         type: 'object',
         properties: {
-          text: { type: 'string', description: 'Post text (max 280 chars).' },
+          text: { type: 'string' },
         },
         required: ['text'],
       },
     },
     {
       name: 'list_library_videos',
-      description: 'List videos from the social media content library.',
+      description: 'List videos from the social content library.',
       input_schema: {
         type: 'object',
         properties: {
-          limit: { type: 'number', description: 'Max number of videos to return (default 10).' },
+          limit: { type: 'number' },
         },
-        required: [],
       },
     },
   ],
@@ -180,22 +179,22 @@ const ROLE_TOOLS = {
   creator: [
     {
       name: 'get_my_stats',
-      description: 'Get content and earnings stats for the requesting creator.',
+      description: 'Get content and earnings stats for this creator.',
       input_schema: {
         type: 'object',
         properties: {
-          userId: { type: 'string', description: 'Creator user_id.' },
+          userId: { type: 'string' },
         },
         required: ['userId'],
       },
     },
     {
       name: 'list_my_content',
-      description: 'List content (posts/videos) owned by the requesting creator.',
+      description: 'List this creator\'s posts/videos.',
       input_schema: {
         type: 'object',
         properties: {
-          userId: { type: 'string', description: 'Creator user_id.' },
+          userId: { type: 'string' },
         },
         required: ['userId'],
       },
@@ -314,11 +313,13 @@ async function executeTool(toolName, toolInput, callerUserId) {
   if (toolName === 'search_user') {
     const term = String(toolInput.query || '').trim();
     const { rows } = await query(
-      `SELECT id, username, display_name, email, subscription_tier, is_active
+      `SELECT id, username,
+              COALESCE(NULLIF(TRIM(first_name || ' ' || COALESCE(last_name, '')), ''), username) AS display_name,
+              email, subscription_status, is_active
          FROM users
         WHERE (LOWER(username) LIKE LOWER($1)
                OR LOWER(email) = LOWER($2)
-               OR id = $3)
+               OR id::text = $3)
           AND is_deleted = false
         LIMIT 5`,
       [`%${term}%`, term, /^\d+$/.test(term) ? term : '0']
@@ -393,6 +394,16 @@ async function executeTool(toolName, toolInput, callerUserId) {
 
 // ─── Main agent runner ────────────────────────────────────────────────────────
 
+// Keep only the most recent N messages to cap input token growth.
+// Must start with a 'user' message — if trimming lands on 'assistant', drop one more.
+const HISTORY_LIMIT = 10;
+function trimHistory(messages) {
+  const trimmed = messages.length > HISTORY_LIMIT
+    ? messages.slice(-HISTORY_LIMIT)
+    : messages;
+  return trimmed[0]?.role === 'assistant' ? trimmed.slice(1) : trimmed;
+}
+
 /**
  * Run one conversational turn for a role-based agent.
  *
@@ -406,11 +417,11 @@ async function runAgentTurn(role, messages, userId) {
   const tools = getToolsForRole(role);
 
   const response = await client.messages.create({
-    model:      'claude-sonnet-4-6',
-    max_tokens: 1024,
+    model:      'claude-haiku-4-5-20251001',
+    max_tokens: 512,
     system:     systemPrompt,
     tools,
-    messages,
+    messages:   trimHistory(messages),
   });
 
   const toolResults = [];
