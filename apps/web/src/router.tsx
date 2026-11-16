@@ -389,6 +389,7 @@ const ComplianceQueue = lazy(() => import("@/pages/admin/ComplianceQueue"));
 const AdminInviteLinks = lazy(() => import("@/pages/admin/InviteLinks"));
 const AdminManualActivations = lazy(() => import("@/pages/admin/ManualActivations"));
 const ReferralAdmin = lazy(() => import("@/pages/admin/ReferralAdmin"));
+const AdminTeamHub = lazy(() => import("@/pages/admin/TeamHub"));
 // Eager import so stale cached HTML can't miss a lazy chunk during the flash
 // sale window — the Lifetime100 page is the critical conversion surface and
 // MUST load reliably even for users with 2-hour-old tabs.
@@ -1235,6 +1236,14 @@ export const router = createBrowserRouter([
         element: (
           <ModuleLoader>
             <ReferralAdmin />
+          </ModuleLoader>
+        ),
+      },
+      {
+        path: "team-hub",
+        element: (
+          <ModuleLoader>
+            <AdminTeamHub />
           </ModuleLoader>
         ),
       },
