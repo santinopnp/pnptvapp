@@ -401,7 +401,9 @@ function trimHistory(messages) {
   const trimmed = messages.length > HISTORY_LIMIT
     ? messages.slice(-HISTORY_LIMIT)
     : messages;
-  return trimmed[0]?.role === 'assistant' ? trimmed.slice(1) : trimmed;
+  const sliced = trimmed[0]?.role === 'assistant' ? trimmed.slice(1) : trimmed;
+  // Strip UI-only fields — Anthropic only accepts { role, content }
+  return sliced.map(({ role, content }) => ({ role, content }));
 }
 
 /**
