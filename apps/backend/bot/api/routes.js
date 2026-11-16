@@ -21503,6 +21503,7 @@ app.get('/api/webapp/stage-tv/status', requireSessionAuth, (req, res) => {
   }));
 
   // POST /api/webapp/admin/prime-videos/upload — multipart video upload
+  // DEPRECATED: use POST /api/webapp/videos/upload/* which routes to Bunny Stream.
   // Forwards file to Directus, creates prime_videos row, mirrors to social_posts.
   // diskStorage keeps the file on disk so Node never holds a large Buffer in
   // memory; we stream it to Directus and unlink on every exit path.
@@ -24499,6 +24500,435 @@ app.post('/api/webapp/creators/me/replay/bunny-finish', authenticateUser, asyncH
 }));
 
 // ── Fin subida a Bunny ───────────────────────────────────────────────────────
+
+// ── Unified Bunny Stream upload path (PRIME + creator channels) ───────────────
+//
+// Four-endpoint contract:
+//   POST /api/webapp/videos/upload/init   — create Bunny video + TUS session
+//   POST /api/webapp/videos/upload/chunk  — proxy a TUS PATCH chunk
+//   POST /api/webapp/videos/upload/finish — poll readiness, write channel_videos row
+//   POST /api/webapp/videos/upload/status — poll without creating DB row (safe re-entry)
+//
+// Redis session key: pnpapp:bunny-upload:<sessionId>  (7h TTL)
+// PRIME channel id: 209 (is_system=true, slug='pnptv-prime') — admin-only gate.
+
+{
+  const bunnyUploadChunkMulter = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 12 * 1024 * 1024 }, // 10 MB chunks + 20% headroom
+  });
+
+  // Mirror of the channelVideoLimiter defined in the channel-video block above
+  // (that one is block-scoped and not accessible here).
+  const bunnyUploadInitLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 5,
+    keyGenerator: (req) => String(req.session?.user?.id || req.ip),
+    skip: (req) => req.session?.user?.role === 'admin',
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Upload rate limit reached — try again in an hour' },
+  });
+
+  const ALLOWED_VIDEO_EXTS_BUNNY = new Set(['.mp4', '.mov', '.webm', '.mkv', '.avi', '.m4v', '.wmv', '.flv', '.ts']);
+  const MAX_BUNNY_FILESIZE = 20 * 1024 * 1024 * 1024; // 20 GB
+  const BUNNY_UPLOAD_SESSION_TTL = 7 * 60 * 60; // 7 hours in seconds
+  const PRIME_CHANNEL_ID = 209;
+
+  // ── POST /api/webapp/videos/upload/init ───────────────────────────────────
+  app.post(
+    '/api/webapp/videos/upload/init',
+    requireSessionAuth,
+    bunnyUploadInitLimiter,
+    asyncHandler(async (req, res) => {
+      const { channelId: rawChannelId, title, fileSize: rawFileSize, fileName } = req.body;
+      const channelId = parseInt(rawChannelId, 10);
+      const fileSize = Number(rawFileSize);
+      const userId = String(req.session.user.id);
+      const isAdmin = ['admin', 'superadmin'].includes(req.session.user.role || '');
+
+      // ── Input validation ─────────────────────────────────────────────────
+      if (!Number.isFinite(channelId)) {
+        return res.status(400).json({ success: false, error: 'channelId must be a valid integer' });
+      }
+      if (!title || typeof title !== 'string' || !title.trim()) {
+        return res.status(400).json({ success: false, error: 'title is required' });
+      }
+      if (!fileName || typeof fileName !== 'string' || fileName.length > 512) {
+        return res.status(400).json({ success: false, error: 'fileName must be a non-empty string under 512 characters' });
+      }
+      const fileExt = path.extname(fileName).toLowerCase();
+      if (!ALLOWED_VIDEO_EXTS_BUNNY.has(fileExt)) {
+        return res.status(400).json({ success: false, error: `File type not allowed: ${fileExt || '(none)'}` });
+      }
+      if (!fileSize || fileSize < 1) {
+        return res.status(400).json({ success: false, error: 'fileSize must be greater than 0' });
+      }
+      if (fileSize > MAX_BUNNY_FILESIZE) {
+        return res.status(400).json({ success: false, error: 'File too large (max 20 GB)' });
+      }
+
+      // ── PRIME channel: admin-only ─────────────────────────────────────────
+      if (channelId === PRIME_CHANNEL_ID && !isAdmin) {
+        return res.status(403).json({ success: false, error: 'Admin access required to upload to the PRIME channel', code: 'ADMIN_REQUIRED' });
+      }
+
+      // ── Ownership / collaborator gate ─────────────────────────────────────
+      const channelVideoService = require('../../services/channelVideoService');
+      try {
+        await channelVideoService.loadOwnedChannel(String(channelId), userId, isAdmin);
+      } catch (ownerErr) {
+        return res.status(ownerErr.status || 403).json({
+          success: false,
+          error: ownerErr.message || 'Access denied',
+          code: ownerErr.code || 'FORBIDDEN',
+        });
+      }
+
+      // ── Storage quota gate (non-admins only) ─────────────────────────────
+      if (!isAdmin) {
+        try {
+          await channelVideoService.assertStorageCapacity(userId, fileSize);
+        } catch (quotaErr) {
+          if (quotaErr.code === 'STORAGE_QUOTA_EXCEEDED') {
+            return res.status(413).json({ success: false, error: quotaErr.message, code: quotaErr.code, ...quotaErr.details });
+          }
+          throw quotaErr;
+        }
+      }
+
+      // ── 2257 compliance gate (non-admins, active creators only) ──────────
+      if (!isAdmin) {
+        const IdentityVerificationService = require('../../services/identityVerificationService');
+        const { rows: compRows } = await query(
+          'SELECT creator_status, identity_verified, identity_verification_required_by FROM users WHERE id = $1',
+          [userId]
+        );
+        const creatorRow = compRows[0];
+        if (creatorRow?.creator_status === 'active' && !IdentityVerificationService.is2257Compliant(creatorRow)) {
+          return res.status(403).json({
+            success: false,
+            error: 'identity_verification_required',
+            message: 'Complete identity verification (18 U.S.C. § 2257) before uploading channel videos.',
+          });
+        }
+      }
+
+      // ── Bunny configured? ─────────────────────────────────────────────────
+      const bunny = require('../../services/bunnyStreamService');
+      if (!bunny.isConfigured()) {
+        return res.status(503).json({ success: false, error: 'Bunny Stream is not configured', code: 'BUNNY_NOT_CONFIGURED' });
+      }
+
+      // ── Create Bunny video object + TUS session ───────────────────────────
+      let guid;
+      try {
+        const video = await bunny.createVideo(String(title).trim().slice(0, 200));
+        guid = video.guid;
+        const tusUrl = await bunny.initTusUpload(guid, fileSize);
+
+        // ── Store session in Redis ────────────────────────────────────────
+        const uploadSessionId = require('crypto').randomBytes(16).toString('hex');
+        const sessionPayload = JSON.stringify({
+          guid,
+          tusUrl,
+          channelId,
+          uploaderId: userId,
+          title: String(title).trim().slice(0, 200),
+          fileSize,
+          fileName,
+          createdAt: Date.now(),
+        });
+        await getRedis().set(
+          `pnpapp:bunny-upload:${uploadSessionId}`,
+          sessionPayload,
+          'EX',
+          BUNNY_UPLOAD_SESSION_TTL
+        );
+
+        logger.info('[bunny-upload] session created', { uploadSessionId, guid, channelId, userId, fileSize });
+
+        return res.json({
+          success: true,
+          uploadSessionId,
+          videoGuid: guid,
+          chunkSize: 10 * 1024 * 1024,
+        });
+      } catch (err) {
+        // Clean up orphaned Bunny video if TUS init failed after createVideo succeeded
+        if (guid) {
+          try {
+            const bunny2 = require('../../services/bunnyStreamService');
+            await bunny2.deleteVideo(guid);
+          } catch (delErr) {
+            logger.error('[bunny-upload] init: failed to delete orphaned Bunny video', { guid, error: delErr.message });
+          }
+        }
+        const status = err.status || 500;
+        return res.status(status).json({ success: false, error: err.message, code: err.code });
+      }
+    })
+  );
+
+  // ── POST /api/webapp/videos/upload/chunk ──────────────────────────────────
+  app.post(
+    '/api/webapp/videos/upload/chunk',
+    requireSessionAuth,
+    bunnyUploadChunkMulter.single('chunk'),
+    asyncHandler(async (req, res) => {
+      const { uploadSessionId, offset: rawOffset } = req.body;
+      const userId = String(req.session.user.id);
+      const isAdmin = ['admin', 'superadmin'].includes(req.session.user.role || '');
+
+      if (!uploadSessionId) {
+        return res.status(400).json({ success: false, error: 'uploadSessionId is required' });
+      }
+      if (!req.file) {
+        return res.status(400).json({ success: false, error: 'chunk file is required' });
+      }
+
+      const offset = parseInt(rawOffset, 10);
+      if (!Number.isFinite(offset) || offset < 0) {
+        return res.status(400).json({ success: false, error: 'offset must be a non-negative integer' });
+      }
+
+      // Load Redis session
+      const sessionRaw = await getRedis().get(`pnpapp:bunny-upload:${uploadSessionId}`);
+      if (!sessionRaw) {
+        return res.status(410).json({ success: false, error: 'Upload session expired or not found — please re-initialise the upload', code: 'SESSION_EXPIRED' });
+      }
+
+      let session;
+      try {
+        session = JSON.parse(sessionRaw);
+      } catch {
+        return res.status(500).json({ success: false, error: 'Corrupt upload session', code: 'SESSION_CORRUPT' });
+      }
+
+      // Ownership check
+      if (String(session.uploaderId) !== userId && !isAdmin) {
+        return res.status(403).json({ success: false, error: 'Forbidden', code: 'FORBIDDEN' });
+      }
+
+      const bunny = require('../../services/bunnyStreamService');
+      try {
+        const newOffset = await bunny.patchTusChunk(session.tusUrl, req.file.buffer, offset, session.guid);
+        return res.json({
+          success: true,
+          uploadedOffset: newOffset,
+          complete: newOffset >= session.fileSize,
+        });
+      } catch (err) {
+        return res.status(err.status || 502).json({ success: false, error: err.message, code: err.code });
+      }
+    })
+  );
+
+  // ── POST /api/webapp/videos/upload/finish ─────────────────────────────────
+  app.post(
+    '/api/webapp/videos/upload/finish',
+    requireSessionAuth,
+    asyncHandler(async (req, res) => {
+      const { uploadSessionId, description, tags, postToFeed, publish } = req.body;
+      const userId = String(req.session.user.id);
+      const isAdmin = ['admin', 'superadmin'].includes(req.session.user.role || '');
+
+      if (!uploadSessionId) {
+        return res.status(400).json({ success: false, error: 'uploadSessionId is required' });
+      }
+
+      // Load Redis session
+      const sessionRaw = await getRedis().get(`pnpapp:bunny-upload:${uploadSessionId}`);
+      if (!sessionRaw) {
+        return res.status(410).json({ success: false, error: 'Upload session expired or not found — please re-initialise the upload', code: 'SESSION_EXPIRED' });
+      }
+
+      let session;
+      try {
+        session = JSON.parse(sessionRaw);
+      } catch {
+        return res.status(500).json({ success: false, error: 'Corrupt upload session', code: 'SESSION_CORRUPT' });
+      }
+
+      // Ownership check
+      if (String(session.uploaderId) !== userId && !isAdmin) {
+        return res.status(403).json({ success: false, error: 'Forbidden', code: 'FORBIDDEN' });
+      }
+
+      const bunny = require('../../services/bunnyStreamService');
+
+      // Poll Bunny for transcoding status
+      let bunnyVideo;
+      try {
+        bunnyVideo = await bunny.getVideo(session.guid);
+      } catch (err) {
+        return res.status(err.status || 502).json({ success: false, error: err.message, code: err.code });
+      }
+
+      if (bunny.hasFailed(bunnyVideo)) {
+        // Transcoding failed — clean up and report
+        try {
+          await bunny.deleteVideo(session.guid);
+        } catch (delErr) {
+          logger.error('[bunny-upload] finish: failed to delete failed Bunny video', { guid: session.guid, error: delErr.message });
+        }
+        await getRedis().del(`pnpapp:bunny-upload:${uploadSessionId}`).catch(() => {});
+        return res.status(500).json({ success: false, status: 'failed', error: 'bunny_transcoding_failed', code: 'BUNNY_TRANSCODE_FAILED' });
+      }
+
+      if (!bunny.isReady(bunnyVideo)) {
+        // Still processing — do NOT create DB row yet; frontend should poll /status
+        return res.json({ status: 'processing', videoGuid: session.guid, retryAfterMs: 5000 });
+      }
+
+      // Bunny is ready — create channel_videos row
+      const shouldPublish = publish === true || publish === 'true';
+      const shouldPostToFeed = postToFeed !== false && postToFeed !== 'false';
+      const cleanTags = Array.isArray(tags)
+        ? tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean).slice(0, 8)
+        : [];
+      const cleanDescription = description ? String(description).trim().slice(0, 5000) : null;
+      const videoStatus = shouldPublish ? 'published' : 'processing';
+
+      let newRow;
+      try {
+        const { rows } = await query(
+          `INSERT INTO channel_videos
+             (channel_id, uploader_id, title, description, tags, duration_sec,
+              filesize_bytes, bunny_guid, bunny_library_id, video_url, thumbnail_url,
+              status, post_to_feed)
+           VALUES ($1, $2, $3, $4, $5::text[], $6, $7, $8, $9, $10, $11, $12, $13)
+           RETURNING *`,
+          [
+            session.channelId,
+            session.uploaderId,
+            session.title,
+            cleanDescription,
+            cleanTags,
+            Number(bunnyVideo.length) > 0 ? Math.round(Number(bunnyVideo.length)) : null,
+            session.fileSize,
+            session.guid,
+            process.env.BUNNY_STREAM_LIBRARY_ID ? BigInt(process.env.BUNNY_STREAM_LIBRARY_ID) : null,
+            bunny.getPlaybackUrl(session.guid),
+            bunny.getThumbnailUrl(session.guid),
+            videoStatus,
+            shouldPostToFeed,
+          ]
+        );
+        newRow = rows[0];
+      } catch (dbErr) {
+        logger.error('[bunny-upload] finish: DB insert failed', { guid: session.guid, error: dbErr.message });
+        return res.status(500).json({ success: false, error: 'Failed to record video', code: 'DB_INSERT_FAILED' });
+      }
+
+      // Delete Redis session key — upload is complete
+      await getRedis().del(`pnpapp:bunny-upload:${uploadSessionId}`).catch(() => {});
+
+      // If requested, run full publish logic (GIF, promo post, broadcast)
+      if (shouldPublish) {
+        const channelVideoService = require('../../services/channelVideoService');
+        setImmediate(async () => {
+          try {
+            await channelVideoService.publishVideo({ videoId: newRow.id, userId, isAdmin });
+          } catch (pubErr) {
+            logger.error('[bunny-upload] finish: publishVideo failed (non-fatal)', {
+              videoId: newRow.id,
+              guid: session.guid,
+              error: pubErr.message,
+            });
+          }
+        });
+      }
+
+      logger.info('[bunny-upload] finish: video created', {
+        videoId: newRow.id,
+        guid: session.guid,
+        channelId: session.channelId,
+        uploaderId: session.uploaderId,
+        status: videoStatus,
+      });
+
+      // Return the row shaped into the standard API format
+      const videoOut = {
+        id: newRow.id,
+        channel_id: newRow.channel_id,
+        title: newRow.title,
+        description: newRow.description,
+        tags: newRow.tags || [],
+        duration_sec: newRow.duration_sec,
+        filesize_bytes: newRow.filesize_bytes ? Number(newRow.filesize_bytes) : null,
+        thumbnail_url: newRow.thumbnail_url,
+        gif_url: newRow.gif_url || null,
+        video_url: newRow.video_url,
+        bunny_guid: newRow.bunny_guid,
+        bunny_library_id: newRow.bunny_library_id ? Number(newRow.bunny_library_id) : null,
+        status: newRow.status,
+        promo_post_id: newRow.promo_post_id ? Number(newRow.promo_post_id) : null,
+        is_featured: newRow.is_featured ?? false,
+        post_to_feed: newRow.post_to_feed ?? true,
+        ai_generated_meta: newRow.ai_generated_meta || {},
+        created_at: newRow.created_at,
+        updated_at: newRow.updated_at,
+      };
+
+      return res.status(201).json({ status: 'ready', video: videoOut });
+    })
+  );
+
+  // ── POST /api/webapp/videos/upload/status ─────────────────────────────────
+  // Safe polling endpoint — reads Redis session + Bunny status.
+  // Does NOT create a DB row; use /finish for that.
+  app.post(
+    '/api/webapp/videos/upload/status',
+    requireSessionAuth,
+    asyncHandler(async (req, res) => {
+      const { uploadSessionId } = req.body;
+      const userId = String(req.session.user.id);
+      const isAdmin = ['admin', 'superadmin'].includes(req.session.user.role || '');
+
+      if (!uploadSessionId) {
+        return res.status(400).json({ success: false, error: 'uploadSessionId is required' });
+      }
+
+      const sessionRaw = await getRedis().get(`pnpapp:bunny-upload:${uploadSessionId}`);
+      if (!sessionRaw) {
+        return res.status(410).json({ success: false, error: 'Upload session expired or not found', code: 'SESSION_EXPIRED' });
+      }
+
+      let session;
+      try {
+        session = JSON.parse(sessionRaw);
+      } catch {
+        return res.status(500).json({ success: false, error: 'Corrupt upload session', code: 'SESSION_CORRUPT' });
+      }
+
+      if (String(session.uploaderId) !== userId && !isAdmin) {
+        return res.status(403).json({ success: false, error: 'Forbidden', code: 'FORBIDDEN' });
+      }
+
+      const bunny = require('../../services/bunnyStreamService');
+      let bunnyVideo;
+      try {
+        bunnyVideo = await bunny.getVideo(session.guid);
+      } catch (err) {
+        return res.status(err.status || 502).json({ success: false, error: err.message, code: err.code });
+      }
+
+      const isReady = bunny.isReady(bunnyVideo);
+      const hasFailed = bunny.hasFailed(bunnyVideo);
+
+      return res.json({
+        success: true,
+        status: hasFailed ? 'failed' : (isReady ? 'ready' : 'processing'),
+        videoGuid: session.guid,
+        bunnyStatus: bunnyVideo.status,
+        retryAfterMs: isReady || hasFailed ? null : 5000,
+      });
+    })
+  );
+}
+
+// ── End unified Bunny upload ──────────────────────────────────────────────────
 
 // ── CC Auto-transcription + translation ──────────────────────────────────────
 const ccAudioUpload = multer({
