@@ -41,9 +41,11 @@ async function listMembers(role) {
   if (role) {
     const { rows } = await query(
       `SELECT tm.id, tm.user_id, tm.role, tm.assigned_by, tm.assigned_at, tm.is_active, tm.notes,
-              u.username, u.display_name, u.avatar_url
+              u.username,
+              COALESCE(NULLIF(TRIM(u.first_name || ' ' || COALESCE(u.last_name, '')), ''), u.username) AS display_name,
+              u.photo_file_id AS avatar_url
          FROM team_members tm
-         LEFT JOIN users u ON u.id = tm.user_id
+         LEFT JOIN users u ON u.id::text = tm.user_id
         WHERE tm.role = $1
         ORDER BY tm.assigned_at DESC`,
       [role]
@@ -53,9 +55,11 @@ async function listMembers(role) {
 
   const { rows } = await query(
     `SELECT tm.id, tm.user_id, tm.role, tm.assigned_by, tm.assigned_at, tm.is_active, tm.notes,
-            u.username, u.display_name, u.avatar_url
+            u.username,
+            COALESCE(NULLIF(TRIM(u.first_name || ' ' || COALESCE(u.last_name, '')), ''), u.username) AS display_name,
+            u.photo_file_id AS avatar_url
        FROM team_members tm
-       LEFT JOIN users u ON u.id = tm.user_id
+       LEFT JOIN users u ON u.id::text = tm.user_id
       ORDER BY tm.assigned_at DESC`
   );
   return rows;
@@ -140,9 +144,11 @@ async function getGroupMessages(threadId, limit = 50, before) {
     const { rows } = await query(
       `SELECT gm.id, gm.thread_id, gm.sender_id, gm.content, gm.media_url,
               gm.created_at, gm.edited_at,
-              u.username, u.display_name, u.avatar_url
+              u.username,
+              COALESCE(NULLIF(TRIM(u.first_name || ' ' || COALESCE(u.last_name, '')), ''), u.username) AS display_name,
+              u.photo_file_id AS avatar_url
          FROM team_group_messages gm
-         LEFT JOIN users u ON u.id = gm.sender_id
+         LEFT JOIN users u ON u.id::text = gm.sender_id
         WHERE gm.thread_id = $1
           AND gm.created_at < $2
         ORDER BY gm.created_at DESC
@@ -155,9 +161,11 @@ async function getGroupMessages(threadId, limit = 50, before) {
   const { rows } = await query(
     `SELECT gm.id, gm.thread_id, gm.sender_id, gm.content, gm.media_url,
             gm.created_at, gm.edited_at,
-            u.username, u.display_name, u.avatar_url
+            u.username,
+            COALESCE(NULLIF(TRIM(u.first_name || ' ' || COALESCE(u.last_name, '')), ''), u.username) AS display_name,
+            u.photo_file_id AS avatar_url
        FROM team_group_messages gm
-       LEFT JOIN users u ON u.id = gm.sender_id
+       LEFT JOIN users u ON u.id::text = gm.sender_id
       WHERE gm.thread_id = $1
       ORDER BY gm.created_at DESC
       LIMIT $2`,
@@ -195,9 +203,10 @@ async function getApprovals(status = 'pending') {
   const { rows } = await query(
     `SELECT a.id, a.type, a.payload, a.submitted_by, a.status,
             a.reviewed_by, a.reviewed_at, a.review_note, a.created_at,
-            u.username AS submitter_username, u.display_name AS submitter_display_name
+            u.username AS submitter_username,
+            COALESCE(NULLIF(TRIM(u.first_name || ' ' || COALESCE(u.last_name, '')), ''), u.username) AS submitter_display_name
        FROM team_approvals a
-       LEFT JOIN users u ON u.id = a.submitted_by
+       LEFT JOIN users u ON u.id::text = a.submitted_by
       WHERE a.status = $1
       ORDER BY a.created_at DESC`,
     [status]
