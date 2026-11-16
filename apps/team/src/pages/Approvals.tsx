@@ -29,7 +29,7 @@ function PayloadPreview({ payload }: { payload: Record<string, unknown> }) {
   return (
     <div
       className="rounded-lg px-3 py-2 text-xs font-mono space-y-0.5 mt-2"
-      style={{ backgroundColor: '#0a0a0f', border: '1px solid #2a2a3a' }}
+      style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}
     >
       {keys.map((k) => (
         <div key={k} className="flex gap-2">
@@ -70,7 +70,7 @@ function ApprovalCard({
   return (
     <div
       className="rounded-2xl border overflow-hidden"
-      style={{ backgroundColor: '#111118', borderColor: '#2a2a3a' }}
+      style={{ background: 'rgba(255,255,255,0.04)', borderColor: 'rgba(255,255,255,0.08)' }}
     >
       <div className="p-4">
         <div className="flex items-start justify-between gap-3 mb-3">
@@ -126,7 +126,7 @@ function ApprovalCard({
 
       {/* Admin / viewer actions */}
       {approval.status === 'pending' && (
-        <div className="border-t px-4 py-3" style={{ borderColor: '#2a2a3a' }}>
+        <div className="border-t px-4 py-3" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
           {action && canAct ? (
             <div className="space-y-2">
               <input
@@ -136,8 +136,8 @@ function ApprovalCard({
                 placeholder={`Note for ${action === 'approve' ? 'approval' : 'rejection'} (optional)`}
                 className="w-full px-3 py-2 rounded-lg text-sm outline-none"
                 style={{
-                  backgroundColor: '#1a1a24',
-                  border: '1px solid #2a2a3a',
+                  background: 'rgba(255,255,255,0.05)',
+                  border: '1px solid rgba(255,255,255,0.1)',
                   color: '#f0f0f5',
                 }}
                 autoFocus
@@ -206,7 +206,7 @@ function ApprovalCard({
       {approval.note && (
         <div
           className="border-t px-4 py-2 text-xs"
-          style={{ borderColor: '#2a2a3a', color: '#8888aa' }}
+          style={{ borderColor: 'rgba(255,255,255,0.08)', color: '#8888aa' }}
         >
           Note: {approval.note}
         </div>
@@ -277,7 +277,7 @@ export function Approvals() {
   const pendingCount = items.filter((a) => a.status === 'pending').length;
 
   return (
-    <div className="min-h-screen" style={{ backgroundColor: '#0a0a0f' }}>
+    <div className="min-h-screen" style={{ backgroundColor: '#06060c' }}>
       <TopBar title="Approvals" back="/dashboard" />
 
       <main className="max-w-2xl mx-auto px-4 py-6">
@@ -299,7 +299,7 @@ export function Approvals() {
         {/* Filter tabs */}
         <div
           className="flex rounded-xl p-1 mb-5"
-          style={{ backgroundColor: '#111118', border: '1px solid #2a2a3a' }}
+          style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}
         >
           {(['pending', 'all'] as const).map((f) => (
             <button
@@ -350,7 +350,7 @@ export function Approvals() {
 
         {!loading && !error && filtered.length === 0 && (
           <div className="flex flex-col items-center justify-center py-12">
-            <FileText className="w-10 h-10 mb-3" style={{ color: '#2a2a3a' }} />
+            <FileText className="w-10 h-10 mb-3" style={{ color: 'rgba(255,255,255,0.1)' }} />
             <p className="text-base font-medium" style={{ color: '#8888aa' }}>
               {filter === 'pending' ? 'No pending approvals' : 'No approvals yet'}
             </p>

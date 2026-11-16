@@ -137,19 +137,19 @@ export function GroupChat() {
     : getRoleConfig(role);
 
   return (
-    <div className="flex h-full" style={{ backgroundColor: '#0a0a0f' }}>
+    <div className="flex h-full" style={{ backgroundColor: '#06060c' }}>
       {/* Admin sidebar: group switcher */}
       {isAdmin && (
         <aside
           className="w-16 sm:w-48 flex-shrink-0 border-r flex flex-col overflow-y-auto"
           style={{
-            backgroundColor: '#111118',
-            borderColor: '#2a2a3a',
+            backgroundColor: 'rgba(255,255,255,0.03)',
+            borderColor: 'rgba(255,255,255,0.08)',
           }}
         >
           <div
             className="px-3 py-3 text-xs font-semibold tracking-wide uppercase border-b hidden sm:block"
-            style={{ color: '#8888aa', borderColor: '#2a2a3a' }}
+            style={{ color: '#44446a', borderColor: 'rgba(255,255,255,0.08)' }}
           >
             Channels
           </div>
@@ -161,11 +161,13 @@ export function GroupChat() {
                 key={r}
                 onClick={() => navigate(`/groups/${cfg.slug}`)}
                 aria-label={`Switch to #${cfg.slug} channel`}
-                className="flex items-center gap-2.5 px-3 py-2.5 w-full text-left transition-colors hover:bg-white/5"
+                className="flex items-center gap-2.5 px-3 py-2.5 w-full text-left transition-colors"
                 style={{
-                  backgroundColor: isActive ? `${cfg.color}15` : undefined,
+                  backgroundColor: isActive ? `${cfg.color}12` : undefined,
                   borderLeft: isActive ? `2px solid ${cfg.color}` : '2px solid transparent',
                 }}
+                onMouseEnter={(e) => { if (!isActive) (e.currentTarget as HTMLButtonElement).style.backgroundColor = 'rgba(255,255,255,0.04)'; }}
+                onMouseLeave={(e) => { if (!isActive) (e.currentTarget as HTMLButtonElement).style.backgroundColor = ''; }}
               >
                 <span className="text-base flex-shrink-0">{cfg.icon}</span>
                 <span
@@ -197,7 +199,10 @@ export function GroupChat() {
 
           {!loading && messages.length === 0 && (
             <div className="flex flex-col items-center justify-center py-12 text-center">
-              <span className="text-4xl mb-3">{channelRoleConfig.icon}</span>
+              <span
+                className="text-4xl mb-3 flex items-center justify-center w-16 h-16 rounded-2xl"
+                style={{ backgroundColor: `${channelRoleConfig.color}15`, border: `1px solid ${channelRoleConfig.color}25` }}
+              >{channelRoleConfig.icon}</span>
               <h3 className="text-base font-semibold text-white mb-1">
                 #{currentSlug}
               </h3>
@@ -218,11 +223,10 @@ export function GroupChat() {
             return (
               <div key={msg.id}>
                 {showDateSep && (
-                  <div
-                    className="text-center text-xs py-2"
-                    style={{ color: '#8888aa' }}
-                  >
-                    {getDateLabel(msg.created_at)}
+                  <div className="flex items-center gap-3 py-2">
+                    <div className="flex-1 h-px" style={{ background: 'rgba(255,255,255,0.06)' }} />
+                    <span className="text-xs font-medium" style={{ color: '#44446a' }}>{getDateLabel(msg.created_at)}</span>
+                    <div className="flex-1 h-px" style={{ background: 'rgba(255,255,255,0.06)' }} />
                   </div>
                 )}
               <div className={`flex gap-3 ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
@@ -258,9 +262,9 @@ export function GroupChat() {
                             borderBottomRightRadius: '4px',
                           }
                         : {
-                            backgroundColor: '#1a1a24',
-                            color: '#f0f0f5',
-                            border: '1px solid #2a2a3a',
+                            background: 'rgba(255,255,255,0.06)',
+                            border: '1px solid rgba(255,255,255,0.08)',
+                            color: '#e8e8f0',
                             borderBottomLeftRadius: '4px',
                           }
                     }
@@ -285,16 +289,16 @@ export function GroupChat() {
         <div
           className="px-4 py-3 border-t"
           style={{
-            backgroundColor: 'rgba(10,10,15,0.95)',
-            backdropFilter: 'blur(12px)',
-            borderColor: '#2a2a3a',
+            background: 'rgba(10,6,12,0.95)',
+            backdropFilter: 'blur(20px)',
+            borderColor: 'rgba(255,255,255,0.08)',
           }}
         >
           <div
             className="flex items-end gap-2 rounded-2xl border px-3 py-2"
             style={{
-              backgroundColor: '#1a1a24',
-              borderColor: input ? channelRoleConfig.color + '66' : '#2a2a3a',
+              background: 'rgba(255,255,255,0.05)',
+              borderColor: input ? channelRoleConfig.color + '66' : 'rgba(255,255,255,0.1)',
               transition: 'border-color 0.2s',
             }}
           >

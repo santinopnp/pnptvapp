@@ -194,14 +194,14 @@ export function DirectMessages() {
   const showThread = !!activeThread || showNewThread;
 
   return (
-    <div className="flex h-full" style={{ backgroundColor: '#0a0a0f' }}>
+    <div className="flex h-full" style={{ backgroundColor: '#06060c' }}>
       {/* Thread list (always on desktop, conditional on mobile) */}
       {(!isMobile || showList) && (
         <aside
           className={`${isMobile ? 'w-full' : 'w-72'} flex-shrink-0 flex flex-col border-r`}
-          style={{ backgroundColor: '#111118', borderColor: '#2a2a3a' }}
+          style={{ backgroundColor: 'rgba(255,255,255,0.02)', borderColor: 'rgba(255,255,255,0.08)' }}
         >
-          <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: '#2a2a3a' }}>
+          <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
             <div className="flex items-center gap-2">
               {isMobile && (
                 <button onClick={() => navigate('/dashboard')} className="p-1">
@@ -239,7 +239,7 @@ export function DirectMessages() {
               }
             }}
             className="flex items-center gap-3 px-4 py-3 border-b transition-colors hover:bg-white/5"
-            style={{ borderColor: '#2a2a3a' }}
+            style={{ borderColor: 'rgba(255,255,255,0.08)' }}
           >
             <div
               className="w-8 h-8 rounded-full flex items-center justify-center"
@@ -307,10 +307,10 @@ export function DirectMessages() {
               <button
                 key={thread.id}
                 onClick={() => openThread(thread)}
-                className="w-full flex items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-white/5"
+                className="w-full flex items-center gap-3 px-4 py-3 text-left transition-all hover:bg-white/5"
                 style={{
                   backgroundColor:
-                    activeThread?.id === thread.id ? 'rgba(212,0,122,0.08)' : undefined,
+                    activeThread?.id === thread.id ? 'rgba(212,0,122,0.1)' : undefined,
                   borderLeft:
                     activeThread?.id === thread.id
                       ? '2px solid #D4007A'
@@ -364,7 +364,7 @@ export function DirectMessages() {
             <>
               <div
                 className="flex items-center gap-3 px-4 py-3 border-b"
-                style={{ borderColor: '#2a2a3a', backgroundColor: '#111118' }}
+                style={{ borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.03)' }}
               >
                 <button
                   onClick={() => {
@@ -402,8 +402,8 @@ export function DirectMessages() {
                 <div
                   className="w-full max-w-sm rounded-2xl border p-1"
                   style={{
-                    backgroundColor: '#1a1a24',
-                    borderColor: newThreadError ? '#e11d4866' : '#2a2a3a',
+                    background: 'rgba(255,255,255,0.05)',
+                    borderColor: newThreadError ? '#e11d4866' : 'rgba(255,255,255,0.1)',
                   }}
                 >
                   <textarea
@@ -447,7 +447,7 @@ export function DirectMessages() {
               {/* Thread header */}
               <div
                 className="flex items-center gap-3 px-4 py-3 border-b"
-                style={{ borderColor: '#2a2a3a', backgroundColor: '#111118' }}
+                style={{ borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.03)' }}
               >
                 {isMobile && (
                   <button onClick={() => setActiveThread(null)} className="p-1">
@@ -497,9 +497,9 @@ export function DirectMessages() {
                                   borderBottomRightRadius: '4px',
                                 }
                               : {
-                                  backgroundColor: '#1a1a24',
-                                  color: '#f0f0f5',
-                                  border: '1px solid #2a2a3a',
+                                  background: 'rgba(255,255,255,0.06)',
+                                  color: '#e8e8f0',
+                                  border: '1px solid rgba(255,255,255,0.08)',
                                   borderBottomLeftRadius: '4px',
                                 }
                           }
@@ -520,9 +520,9 @@ export function DirectMessages() {
               <div
                 className="px-4 py-3 border-t"
                 style={{
-                  backgroundColor: 'rgba(10,10,15,0.95)',
-                  backdropFilter: 'blur(12px)',
-                  borderColor: '#2a2a3a',
+                  background: 'rgba(10,6,12,0.95)',
+                  backdropFilter: 'blur(20px)',
+                  borderColor: 'rgba(255,255,255,0.08)',
                 }}
               >
                 {sendError && (
@@ -537,8 +537,8 @@ export function DirectMessages() {
                 <div
                   className="flex items-end gap-2 rounded-2xl border px-3 py-2"
                   style={{
-                    backgroundColor: '#1a1a24',
-                    borderColor: sendError ? '#e11d4866' : input ? '#D4007A66' : '#2a2a3a',
+                    background: 'rgba(255,255,255,0.05)',
+                    borderColor: sendError ? '#e11d4866' : input ? '#D4007A66' : 'rgba(255,255,255,0.1)',
                     transition: 'border-color 0.2s',
                   }}
                 >

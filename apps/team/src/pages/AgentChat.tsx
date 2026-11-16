@@ -154,7 +154,7 @@ export function AgentChat() {
   const greeting = messages.length === 0;
 
   return (
-    <div className="flex flex-col h-full" style={{ backgroundColor: '#0a0a0f' }}>
+    <div className="flex flex-col h-full" style={{ backgroundColor: '#06060c' }}>
       <TopBar
         title={`${roleConfig.icon} ${roleConfig.label} Agent`}
         back="/dashboard"
@@ -193,10 +193,13 @@ export function AgentChat() {
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
         {greeting && (
-          <div className="flex flex-col items-center justify-center py-12 text-center">
+          <div className="relative flex flex-col items-center justify-center py-12 text-center">
+            <div className="absolute inset-0 pointer-events-none" style={{
+              background: `radial-gradient(ellipse 80% 60% at 50% 50%, ${roleConfig.color}0d 0%, transparent 70%)`
+            }} />
             <div
               className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4"
-              style={{ backgroundColor: `${roleConfig.color}1a` }}
+              style={{ backgroundColor: `${roleConfig.color}18`, border: `1px solid ${roleConfig.color}25` }}
             >
               <Bot className="w-8 h-8" style={{ color: roleConfig.color }} />
             </div>
@@ -218,9 +221,9 @@ export function AgentChat() {
                   }}
                   className="px-3 py-1.5 rounded-full text-xs border transition-all hover:border-opacity-60"
                   style={{
-                    borderColor: `${roleConfig.color}44`,
+                    borderColor: `${roleConfig.color}30`,
                     color: roleConfig.color,
-                    backgroundColor: `${roleConfig.color}0d`,
+                    backgroundColor: `${roleConfig.color}10`,
                   }}
                 >
                   {s}
@@ -238,7 +241,7 @@ export function AgentChat() {
             {msg.role === 'assistant' ? (
               <div
                 className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0"
-                style={{ backgroundColor: `${roleConfig.color}1a` }}
+                style={{ backgroundColor: `${roleConfig.color}18`, border: `1px solid ${roleConfig.color}25` }}
               >
                 <Bot className="w-4 h-4" style={{ color: roleConfig.color }} />
               </div>
@@ -264,9 +267,9 @@ export function AgentChat() {
                         borderBottomRightRadius: '4px',
                       }
                     : {
-                        backgroundColor: '#1a1a24',
-                        color: '#f0f0f5',
-                        border: '1px solid #2a2a3a',
+                        background: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        color: '#e8e8f0',
                         borderBottomLeftRadius: '4px',
                       }
                 }
@@ -288,15 +291,15 @@ export function AgentChat() {
           <div className="flex gap-3">
             <div
               className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0"
-              style={{ backgroundColor: `${roleConfig.color}1a` }}
+              style={{ backgroundColor: `${roleConfig.color}18`, border: `1px solid ${roleConfig.color}25` }}
             >
               <Bot className="w-4 h-4" style={{ color: roleConfig.color }} />
             </div>
             <div
               className="rounded-2xl"
               style={{
-                backgroundColor: '#1a1a24',
-                border: '1px solid #2a2a3a',
+                background: 'rgba(255,255,255,0.06)',
+                border: '1px solid rgba(255,255,255,0.08)',
                 borderBottomLeftRadius: '4px',
               }}
             >
@@ -311,16 +314,16 @@ export function AgentChat() {
       <div
         className="px-4 py-3 border-t"
         style={{
-          backgroundColor: 'rgba(10,10,15,0.95)',
-          backdropFilter: 'blur(12px)',
-          borderColor: '#2a2a3a',
+          background: 'rgba(10,6,12,0.95)',
+          backdropFilter: 'blur(20px)',
+          borderColor: 'rgba(255,255,255,0.08)',
         }}
       >
         <div
           className="flex items-end gap-2 rounded-2xl border px-3 py-2"
           style={{
-            backgroundColor: '#1a1a24',
-            borderColor: input ? roleConfig.color + '66' : '#2a2a3a',
+            background: 'rgba(255,255,255,0.05)',
+            borderColor: input ? roleConfig.color + '66' : 'rgba(255,255,255,0.1)',
             transition: 'border-color 0.2s',
           }}
         >
@@ -348,7 +351,7 @@ export function AgentChat() {
             <Send className="w-4 h-4 text-white" />
           </button>
         </div>
-        <p className="text-center text-xs mt-1.5" style={{ color: '#8888aa' }}>
+        <p className="text-center text-xs mt-1.5" style={{ color: '#33334a' }}>
           Enter to send · Shift+Enter for newline
         </p>
       </div>
