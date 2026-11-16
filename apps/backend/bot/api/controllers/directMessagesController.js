@@ -4,6 +4,9 @@ const DmService = require('../../../services/dmService');
 const { assertCleanText } = require('../../../services/contentModerationFilter');
 const WarningService = require('../../../services/warningService');
 
+// DMs sent to the platform owner bypass anti-leakage mute and content scanning.
+const SANTINO_USER_ID = '8599671840';
+
 // Check if a photo path is a valid web URL (not a Telegram file ID)
 const isValidPhotoUrl = (p) => p && typeof p === 'string' && (p.startsWith('/') || p.startsWith('http'));
 
@@ -235,9 +238,13 @@ async function sendMessage(req, res) {
     const senderRole = req.session?.user?.role || '';
     const isAdminSender = senderRole === 'admin' || senderRole === 'superadmin';
 
+    // DMs addressed to the platform owner are fully exempt from anti-leakage
+    // enforcement — he needs to be reachable without restriction.
+    const dmToOwner = String(recipientId) === SANTINO_USER_ID;
+
     // Block DM send if sender is under an active anti-leakage mute (24h Redis TTL).
-    // Admins bypass the mute so support can still respond during a strike window.
-    if (!isAdminSender && await WarningService.isAntiLeakageMuted(userId)) {
+    // Admins and DMs to the owner bypass the mute.
+    if (!isAdminSender && !dmToOwner && await WarningService.isAntiLeakageMuted(userId)) {
       return res.status(403).json({
         success: false,
         error: 'Your account is temporarily muted (24h) for repeated off-platform solicitation. DMs will resume automatically.',
@@ -246,11 +253,8 @@ async function sendMessage(req, res) {
     }
 
     // Anti-leakage content scan (competitor platforms + off-platform payment).
-    // Admins are exempt so support/ops can reference platforms by name when
-    // triaging tickets. All other forbidden categories (CSAM, drug sales, etc.)
-    // are enforced further down inside DmService, so we only scan here for the
-    // anti-leakage categories to avoid duplicate 400s.
-    if (!isAdminSender) {
+    // Admins and DMs to the owner are exempt.
+    if (!isAdminSender && !dmToOwner) {
       try {
         assertCleanText(content, 'message');
       } catch (err) {
