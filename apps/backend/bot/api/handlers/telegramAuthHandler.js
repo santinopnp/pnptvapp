@@ -372,6 +372,13 @@ const handleTelegramAuth = async (req, res) => {
 
     logger.info(`User ${user.id} authenticated successfully, terms accepted: ${user.terms_accepted}`);
 
+    // Claim any orphan checkout payments made before this login (fire-and-forget)
+    if (user.email) {
+      const { claimPendingCheckoutPayments } = require('../../../services/privyCheckoutService');
+      claimPendingCheckoutPayments(String(user.id), user.email)
+        .catch(err => logger.error('[tg-auth] claim failed', { userId: user.id, error: err.message }));
+    }
+
     // ASYNC: Provision all services in background (don't block login)
     setImmediate(async () => {
       // 0. Authentik credential delivery — send login credentials to new users

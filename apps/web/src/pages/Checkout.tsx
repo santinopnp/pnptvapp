@@ -618,6 +618,10 @@ function TokenPackageStep({ packages, loading, initialPkgId, onSelect }: TokenPa
 interface AccountStepProps {
   onDone: () => void;
   onEmailCapture: (email: string) => void;
+  /** Email pre-filled from the user's existing PNPtv session profile */
+  initialEmail?: string;
+  /** When set, renders a "Logged in as" confirmation banner at the top */
+  loggedInEmail?: string | null;
 }
 
 // Returns true (account exists), false (confirmed no account), or null (network/server error — uncertain).
@@ -641,15 +645,16 @@ async function checkPnptvAccount(email: string): Promise<boolean | null> {
   }
 }
 
-function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
+function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail }: AccountStepProps) {
   const { ready, authenticated, user } = usePrivy();
   const { sendCode, loginWithCode, state } = useLoginWithEmail();
 
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(initialEmail);
   const [code, setCode] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const [noAccountEmail, setNoAccountEmail] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [loggedInBannerDismissed, setLoggedInBannerDismissed] = useState(false);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const accountCheckedRef = useRef(false);
 
@@ -770,8 +775,34 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
     );
   }
 
+  const isPreFilled = !!initialEmail && email === initialEmail && !needsCode;
+
   return (
     <div className="space-y-5">
+      {/* "Logged in as" confirmation banner — shown when session email is known */}
+      {loggedInEmail && !loggedInBannerDismissed && !needsCode && (
+        <div
+          className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-xs"
+          style={{ background: "rgba(212,0,122,0.07)", border: "1px solid rgba(212,0,122,0.20)" }}
+          role="status"
+        >
+          <span className="text-pnp-textSecondary min-w-0">
+            Logged in as{" "}
+            <span className="font-semibold text-pnp-textPrimary truncate">{loggedInEmail}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setLoggedInBannerDismissed(true)}
+            className="flex-shrink-0 text-pnp-textSecondary hover:text-pnp-textPrimary transition-colors"
+            aria-label="Dismiss"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      )}
+
       <div className="text-center mb-2">
         <div
           className="w-12 h-12 rounded-xl flex items-center justify-center mx-auto mb-3"
@@ -804,7 +835,14 @@ function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
             required
             className="w-full h-12 px-4 rounded-xl border border-pnp-controlBorder text-pnp-textPrimary text-sm bg-pnp-surface placeholder:text-pnp-textSecondary/50 focus:outline-none focus:ring-2 focus:ring-pnp-accent transition-all"
             aria-label="Email address"
+            aria-describedby={isPreFilled ? "account-step-prefill-hint" : undefined}
           />
+          {/* "Using your account email" hint when email is pre-filled from session */}
+          {isPreFilled && (
+            <p id="account-step-prefill-hint" className="text-xs text-pnp-textSecondary px-1">
+              Using your account email
+            </p>
+          )}
           {localError && (
             <div className="flex items-start gap-2 text-xs text-pnp-error" role="alert">
               <AlertTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" aria-hidden="true" />
@@ -1381,10 +1419,16 @@ function CheckoutInner() {
   const [geoCountry, setGeoCountry] = useState<string | null>(null);
   const [geoRate, setGeoRate] = useState<number | null>(null);
 
-  // Pre-fetch the user's email so the crypto info modal can display it
+  // Pre-fetch the user's email so the crypto info modal can display it,
+  // and pre-fill the AccountStep email input for returning users.
   useEffect(() => {
     getProfile()
-      .then((r) => { if (r.profile?.email) setProfileEmail(r.profile.email); })
+      .then((r) => {
+        if (r.profile?.email) {
+          setProfileEmail(r.profile.email);
+          setEmail(r.profile.email); // pre-fill the email input
+        }
+      })
       .catch(() => {});
   }, []);
 
@@ -1809,6 +1853,8 @@ function CheckoutInner() {
             <AccountStep
               onDone={() => setStep("pay")}
               onEmailCapture={setEmail}
+              initialEmail={profileEmail ?? ""}
+              loggedInEmail={profileEmail}
             />
           )}
 
