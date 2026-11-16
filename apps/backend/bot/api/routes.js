@@ -76,6 +76,9 @@ const courtesyInviteRoutes = require('./routes/courtesyInviteRoutes');
 // Admin invite links — Colombia Socio program
 const inviteLinkRoutes = require('./routes/inviteLinkRoutes');
 
+// Team Hub — multi-role volunteer platform
+const teamRouter = require('./routes/team');
+
 // Main Stage — 24/7 LiveKit room
 const mainStageController = require('./controllers/mainStageController');
 
@@ -21140,6 +21143,9 @@ contentFeedSyncController.startContentFeedSync();
 // POST /api/courtesy-invites/:code/redeem — redeem (any authenticated user)
 // ==========================================
 app.use('/api/courtesy-invites', courtesyInviteRoutes);
+
+// Team Hub routes
+app.use('/api/team', teamRouter);
 
 // Admin invite links — Colombia Socio program
 // GET  /api/invite/:code              — validate (public)
