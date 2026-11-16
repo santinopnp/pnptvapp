@@ -71,41 +71,89 @@ export const team = {
 // Groups
 export const groups = {
   getMessages: (slug: string): Promise<GroupMessage[]> =>
-    request(`/api/team/groups/${slug}/messages`),
+    request<{ success: boolean; messages: GroupMessage[] }>(`/api/team/groups/${slug}/messages`).then(
+      (r) => r.messages ?? []
+    ),
 
   postMessage: (slug: string, content: string): Promise<GroupMessage> =>
-    request(`/api/team/groups/${slug}/messages`, {
+    request<{ success: boolean; message: GroupMessage }>(`/api/team/groups/${slug}/messages`, {
       method: 'POST',
       body: JSON.stringify({ content }),
-    }),
+    }).then((r) => r.message),
 };
+
+// Raw API shapes for DM endpoints (camelCase from backend)
+interface RawDMThread {
+  userId: string;
+  partnerId?: string;
+  username: string | null;
+  firstName: string;
+  photoUrl: string | null;
+  lastMessage: string;
+  lastMessageAt: string;
+  unreadCount: number;
+}
+interface RawDMMessage {
+  id: string;
+  senderId: string;
+  recipientId: string;
+  content: string | null;
+  createdAt?: string;
+  created_at?: string;
+}
+
+const normalizeThread = (t: RawDMThread): DMThread => ({
+  id: t.userId ?? t.partnerId ?? '',
+  other_user_id: t.userId ?? t.partnerId ?? '',
+  other_user_name: t.firstName || t.username || 'Unknown',
+  other_user_avatar: t.photoUrl ?? null,
+  last_message: t.lastMessage ?? '',
+  last_message_at: t.lastMessageAt ?? '',
+  unread_count: t.unreadCount ?? 0,
+});
+
+const normalizeMessage = (m: RawDMMessage): DMMessage => ({
+  id: m.id,
+  sender_id: m.senderId,
+  sender_name: '',
+  sender_avatar: null,
+  content: m.content ?? '',
+  created_at: m.createdAt ?? m.created_at ?? new Date().toISOString(),
+});
 
 // DMs (shared with main app DB)
 export const dms = {
   getThreads: (): Promise<DMThread[]> =>
-    request('/api/webapp/dm/threads'),
+    request<{ success: boolean; threads: RawDMThread[] }>('/api/webapp/dm/threads').then(
+      (r) => (r.threads ?? []).map(normalizeThread)
+    ),
 
-  getMessages: (threadId: string): Promise<DMMessage[]> =>
-    request(`/api/webapp/dm/${threadId}`),
+  getMessages: (partnerId: string): Promise<DMMessage[]> =>
+    request<{ success: boolean; messages: RawDMMessage[] }>(`/api/webapp/dm/conversation/${partnerId}`).then(
+      (r) => (r.messages ?? []).map(normalizeMessage)
+    ),
 
-  sendMessage: (threadId: string, content: string): Promise<DMMessage> =>
-    request(`/api/webapp/dm/${threadId}`, {
+  sendMessage: (partnerId: string, content: string): Promise<DMMessage> =>
+    request<{ success: boolean; message: RawDMMessage }>('/api/webapp/messages/send', {
       method: 'POST',
-      body: JSON.stringify({ content }),
-    }),
+      body: JSON.stringify({ recipientId: partnerId, content }),
+    }).then((r) => normalizeMessage(r.message)),
 
   startThread: (userId: string, content: string): Promise<{ thread_id: string; message: DMMessage }> =>
-    request('/api/webapp/dm', {
+    request<{ success: boolean; message: RawDMMessage }>('/api/webapp/messages/send', {
       method: 'POST',
-      body: JSON.stringify({ recipient_id: userId, content }),
-    }),
+      body: JSON.stringify({ recipientId: userId, content }),
+    }).then((r) => ({
+      thread_id: userId,
+      message: normalizeMessage(r.message),
+    })),
 };
 
 // Approvals
 export const approvals = {
   list: (): Promise<Approval[]> =>
     request<{ success: boolean; approvals: Approval[] }>('/api/team/approvals').then(
-      (r) => r.approvals
+      (r) => r.approvals ?? []
     ),
 
   approve: (id: string, note?: string): Promise<void> =>
