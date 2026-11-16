@@ -639,15 +639,22 @@ const magicLinkStart = async (req, res) => {
     if (result.rows.length > 0) {
       const user = result.rows[0];
       const token = crypto.randomBytes(32).toString('base64url');
+      const rawReturnTo = typeof req.body?.return_to === 'string' ? req.body.return_to : '';
+      const safeReturnTo = sanitizeReturnTo(rawReturnTo);
       const redis = getRedis();
       await redis.set(
         `${MAGIC_LINK_PREFIX}${token}`,
-        JSON.stringify({ userId: user.id, email: rawEmail }),
+        JSON.stringify({ userId: user.id, email: rawEmail, returnTo: safeReturnTo }),
         'EX',
         MAGIC_LINK_TTL
       );
 
-      const link = `${APP_ORIGIN()}/api/webapp/auth/magic/verify?token=${encodeURIComponent(token)}`;
+      const verifyUrl = new URL(`${APP_ORIGIN()}/api/webapp/auth/magic/verify`);
+      verifyUrl.searchParams.set('token', token);
+      if (safeReturnTo && safeReturnTo !== '/') {
+        verifyUrl.searchParams.set('return_to', safeReturnTo);
+      }
+      const link = verifyUrl.toString();
       const lang = (user.language || 'en').toLowerCase().startsWith('es') ? 'es' : 'en';
       const subject = lang === 'es' ? 'Tu enlace de inicio de sesión PNPtv!' : 'Your PNPtv! sign-in link';
       const greeting = lang === 'es'
@@ -714,6 +721,14 @@ const magicLinkVerify = async (req, res) => {
     const raw = await redis.get(`${MAGIC_LINK_PREFIX}${token}`);
     if (!raw) return fail('expired');
 
+    // Also thread the return_to from the query string into the hidden form so
+    // magicLinkConfirm can redirect there after session creation.
+    const rawReturnToGet = typeof req.query?.return_to === 'string' ? req.query.return_to : '';
+    const safeReturnToGet = sanitizeReturnTo(rawReturnToGet);
+    const returnToInput = (safeReturnToGet && safeReturnToGet !== '/')
+      ? `<input type="hidden" name="return_to" value="${safeReturnToGet.replace(/"/g, '&quot;')}">`
+      : '';
+
     const safeToken = token.replace(/[^A-Za-z0-9_\-]/g, '');
     res.set('Cache-Control', 'no-store');
     res.set('X-Robots-Tag', 'noindex, nofollow');
@@ -736,7 +751,7 @@ button{padding:14px 32px;background:linear-gradient(135deg,#D4007A,#E69138);colo
 <div class="spin"></div>
 <p>Signing you in to PNPtv!…</p>
 <form id="f" method="POST" action="/api/webapp/auth/magic/verify">
-<input type="hidden" name="token" value="${safeToken}">
+<input type="hidden" name="token" value="${safeToken}">${returnToInput}
 <noscript><p>JavaScript is disabled. Tap the button to continue.</p><button type="submit">Continue sign-in</button></noscript>
 </form>
 <script>document.getElementById('f').submit();</script>
@@ -792,7 +807,16 @@ const magicLinkConfirm = async (req, res) => {
 
     provisionAllServices(user);
     logger.info(`[magic-link] sign-in: user ${user.id}`);
-    return res.redirect(`${APP_URL}/login?magic_verified=1&returnTo=%2F`);
+
+    // Determine where to send the user after sign-in.
+    // Priority: returnTo stored in token payload > return_to in POST body > default.
+    const postBodyReturnTo = typeof req.body?.return_to === 'string' ? req.body.return_to : '';
+    const confirmedReturnTo = payload.returnTo || sanitizeReturnTo(postBodyReturnTo);
+    if (isExternalReturnTo(confirmedReturnTo)) {
+      return res.redirect(confirmedReturnTo);
+    }
+    const relativeReturnTo = (confirmedReturnTo && confirmedReturnTo !== '/') ? confirmedReturnTo : '/';
+    return res.redirect(`${APP_URL}/login?magic_verified=1&returnTo=${encodeURIComponent(relativeReturnTo)}`);
   } catch (error) {
     logger.error('[magic-link] confirm error', error);
     return fail('server_error');
@@ -3902,10 +3926,37 @@ const addRecoveryEmail = async (req, res) => {
 };
 
 // ── Google OAuth helpers ─────────────────────────────────────────────────────
+const GOOGLE_ALLOWED_RETURN_HOSTS = new Set([
+  'pnptv.app',
+  'app.pnptv.app',
+  'team.pnptv.app',
+]);
+
 function sanitizeReturnTo(url) {
   if (!url || typeof url !== 'string') return '/';
   if (url.startsWith('/') && !url.startsWith('//')) return url;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return '/';
+    if (GOOGLE_ALLOWED_RETURN_HOSTS.has(parsed.hostname)) {
+      // Allow query string — this is an internal subdomain
+      return url;
+    }
+  } catch {
+    // fall through
+  }
   return '/';
+}
+
+function isExternalReturnTo(url) {
+  if (!url || typeof url !== 'string') return false;
+  if (url.startsWith('/')) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && GOOGLE_ALLOWED_RETURN_HOSTS.has(parsed.hostname);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -4064,7 +4115,12 @@ const googleLoginCallback = async (req, res) => {
 
     logger.info('Google OAuth login success', { userId: userRow.id });
 
-    // Route through post-login flow so email-less users get the add-email step
+    // Route through post-login flow so email-less users get the add-email step.
+    // Exception: if the original returnTo is an external subdomain (e.g. team.pnptv.app),
+    // redirect there directly — the session cookie is .pnptv.app-scoped so it carries over.
+    if (isExternalReturnTo(returnTo)) {
+      return res.redirect(returnTo);
+    }
     const addEmailFlag = userRow.email ? '' : '&add_email=1';
     return res.redirect(`https://pnptv.app/login?post_login=google${addEmailFlag}&returnTo=${encodeURIComponent(sanitizeReturnTo(returnTo))}`);
   } catch (error) {

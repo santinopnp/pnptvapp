@@ -18,6 +18,9 @@ const { assertCleanText } = require('./contentModerationFilter');
 const WarningService = require('./warningService');
 const logger = require('../utils/logger');
 
+// DMs addressed to the platform owner bypass anti-leakage entirely.
+const SANTINO_USER_ID = '8599671840';
+
 /**
  * @param {object} p
  * @param {string} p.userId
@@ -28,7 +31,8 @@ const logger = require('../utils/logger');
  * @returns {Promise<{ ok: true } | { ok: false, status: number, body: object }>}
  */
 async function checkOutgoingText({ userId, text, sourceType, sourceRef = null, isAdmin = false }) {
-  if (isAdmin || !text) return { ok: true };
+  // Owner DMs: no restrictions — sourceRef is recipientId for 'dm' sourceType.
+  if (isAdmin || !text || (sourceType === 'dm' && String(sourceRef) === SANTINO_USER_ID)) return { ok: true };
 
   if (await WarningService.isAntiLeakageMuted(userId)) {
     return {

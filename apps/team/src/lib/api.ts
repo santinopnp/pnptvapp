@@ -43,13 +43,14 @@ async function request<T>(
 // Auth
 export const auth = {
   magicLinkStart: (email: string) =>
-    request('/api/webapp/auth/magic-link/start', {
+    request('/api/webapp/auth/magic/start', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, return_to: 'https://team.pnptv.app?auth=success' }),
     }),
 
   googleStart: () => {
-    window.location.href = '/api/webapp/auth/google/start';
+    const returnTo = encodeURIComponent('https://team.pnptv.app?auth=success');
+    window.location.href = `/api/webapp/auth/google/start?returnTo=${returnTo}`;
   },
 
   logout: () =>
@@ -58,7 +59,7 @@ export const auth = {
 
 // Team
 export const team = {
-  me: (): Promise<TeamMember> => request('/api/team/me'),
+  me: (): Promise<TeamMember> => request<TeamMember>('/api/team/me'),
 
   agentChat: (messages: AgentMessage[], role: string): Promise<{ reply: string; tool_result?: AgentMessage['tool_result'] }> =>
     request('/api/team/agent', {
@@ -103,18 +104,20 @@ export const dms = {
 // Approvals
 export const approvals = {
   list: (): Promise<Approval[]> =>
-    request('/api/team/approvals'),
+    request<{ success: boolean; approvals: Approval[] }>('/api/team/approvals').then(
+      (r) => r.approvals
+    ),
 
   approve: (id: string, note?: string): Promise<void> =>
-    request(`/api/team/approvals/${id}/approve`, {
-      method: 'POST',
-      body: JSON.stringify({ note }),
+    request(`/api/team/approvals/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'approved', note }),
     }),
 
   reject: (id: string, note?: string): Promise<void> =>
-    request(`/api/team/approvals/${id}/reject`, {
-      method: 'POST',
-      body: JSON.stringify({ note }),
+    request(`/api/team/approvals/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'rejected', note }),
     }),
 };
 
