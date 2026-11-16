@@ -244,6 +244,7 @@ export default function PrimeChannel() {
             accessType="prime"
             pricePerMonth={null}
             creatorUsername="santino"
+            isAdminContext={true}
             onPublished={(video) => {
               setItems((prev) => [video, ...prev]);
               setDrafts((prev) => ({ ...prev, [video.id]: buildDraft(video) }));

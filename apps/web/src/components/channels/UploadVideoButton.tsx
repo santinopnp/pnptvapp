@@ -22,11 +22,13 @@ interface Props {
   onPublished?: (video: ChannelVideo) => void;
   /** Style preset. "pill" (default), "compact" (icon-only), "fab" (floating). */
   variant?: "pill" | "compact" | "fab";
+  /** Admin context: skip quota check, allow upload to any channelId. */
+  isAdminContext?: boolean;
 }
 
 export function UploadVideoButton({
   channelId, channelName, channelSlug, accessType, pricePerMonth, creatorUsername,
-  onPublished, variant = "pill",
+  onPublished, variant = "pill", isAdminContext = false,
 }: Props) {
   const [open, setOpen] = useState(false);
 
@@ -68,6 +70,7 @@ export function UploadVideoButton({
           creatorUsername={creatorUsername}
           onClose={() => setOpen(false)}
           onPublished={onPublished}
+          isAdminContext={isAdminContext}
         />
       )}
     </>

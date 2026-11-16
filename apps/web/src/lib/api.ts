@@ -10280,6 +10280,104 @@ export function uploadAdminPrimeVideo(
   });
 }
 
+// ── Bunny Stream unified upload (browser → Bunny via backend relay) ──────────
+
+export interface BunnyUploadInit {
+  success: boolean;
+  uploadSessionId: string;
+  videoGuid: string;
+  chunkSize: number;
+}
+
+export function initBunnyUpload(args: {
+  channelId: number;
+  title: string;
+  fileSize: number;
+  fileName: string;
+}): Promise<BunnyUploadInit> {
+  return request("/api/webapp/videos/upload/init", {
+    method: "POST",
+    body: JSON.stringify(args),
+  });
+}
+
+export function uploadBunnyChunk(args: {
+  uploadSessionId: string;
+  offset: number;
+  chunk: Blob;
+  onProgress?: (loaded: number) => void;
+}): Promise<{ success: boolean; uploadedOffset: number; complete: boolean }> {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData();
+    fd.append("uploadSessionId", args.uploadSessionId);
+    fd.append("offset", String(args.offset));
+    fd.append("chunk", args.chunk, "chunk.bin");
+
+    const xhr = new XMLHttpRequest();
+    xhr.withCredentials = true;
+
+    if (args.onProgress) {
+      const cb = args.onProgress;
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) cb(e.loaded); };
+    }
+
+    xhr.onload = () => {
+      try {
+        const body = JSON.parse(xhr.responseText || "{}");
+        if (xhr.status >= 200 && xhr.status < 300 && body.success) {
+          resolve(body);
+        } else {
+          const err = new Error(body.error || `Chunk upload failed (${xhr.status})`);
+          (err as Error & { status?: number }).status = xhr.status;
+          reject(err);
+        }
+      } catch {
+        const err = new Error(`Chunk upload failed (${xhr.status})`);
+        (err as Error & { status?: number }).status = xhr.status;
+        reject(err);
+      }
+    };
+    xhr.onerror = () => reject(new Error("Network error during chunk upload"));
+    xhr.ontimeout = () => reject(new Error("Chunk upload timed out"));
+    xhr.timeout = 30 * 60 * 1000;
+
+    xhr.open("POST", `${API_BASE}/api/webapp/videos/upload/chunk`, true);
+    xhr.send(fd);
+  });
+}
+
+export function finishBunnyUpload(args: {
+  uploadSessionId: string;
+  description?: string;
+  tags?: string[];
+  postToFeed?: boolean;
+  publish?: boolean;
+}): Promise<{
+  status: "processing" | "ready" | "failed";
+  video?: ChannelVideo;
+  videoGuid?: string;
+  retryAfterMs?: number;
+  error?: string;
+}> {
+  return request("/api/webapp/videos/upload/finish", {
+    method: "POST",
+    body: JSON.stringify(args),
+  });
+}
+
+export function pollBunnyUpload(uploadSessionId: string): Promise<{
+  status: "processing" | "ready" | "failed";
+  video?: ChannelVideo;
+  videoGuid?: string;
+  retryAfterMs?: number;
+  error?: string;
+}> {
+  return request("/api/webapp/videos/upload/status", {
+    method: "POST",
+    body: JSON.stringify({ uploadSessionId }),
+  });
+}
+
 // ── Channel video upload (universal — every creator's channel) ──────────────
 
 export interface ChannelVideo {
