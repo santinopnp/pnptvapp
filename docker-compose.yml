@@ -516,6 +516,34 @@ services:
       start_period: 10s
 
   # ===========================================
+  # BLOCK I-2 - Team Hub PWA
+  # Static SPA served by nginx, proxied via NPM.
+  # nginx.conf lives alongside the app source at
+  # apps/team/nginx.conf (not in infrastructure/configs).
+  # ===========================================
+
+  pnptv-team:
+    image: nginx:alpine
+    container_name: pnptv-team
+    restart: unless-stopped
+    volumes:
+      - ./apps/team/dist:/usr/share/nginx/html:ro
+      - ./apps/team/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - pnptvapp_net
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128m
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ===========================================
   # BLOCK J - Backend Bot + API (Node.js)
   # Dedicated PostgreSQL + Redis for bot/API
   # pg-pnptv has WAL-G continuous backup:
