@@ -17,7 +17,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate } from "react-router-dom";
 import clsx from "clsx";
 import { useFloatingCall } from "@/context/FloatingCallContext";
 import { useI18n } from "@/lib/i18n";
@@ -140,7 +139,6 @@ export function BookCallModal({
   skipPackageStep = false,
   performers = [],
 }: BookCallModalProps) {
-  const navigate = useNavigate();
   const t = useI18n();
   const { openCall } = useFloatingCall();
   const { user } = useAuth();
@@ -1508,7 +1506,12 @@ export function BookCallModal({
                 type="button"
                 onClick={() => {
                   onClose();
-                  navigate(`/booking/${encodeURIComponent(String(confirmedBookingId))}/confirm`);
+                  // Hard navigation — this modal mounts outside the <Router>
+                  // tree (BookCallProvider wraps RouterProvider in App.tsx),
+                  // so useNavigate() crashes with "may be used only in the
+                  // context of a <Router>". The confirm page is a terminal
+                  // step; a full reload here is acceptable.
+                  window.location.assign(`/booking/${encodeURIComponent(String(confirmedBookingId))}/confirm`);
                 }}
                 className="w-full min-h-[52px] rounded-2xl text-base font-bold text-white flex items-center justify-center gap-2 transition-opacity hover:opacity-90 active:scale-[0.98]"
                 style={{ background: "linear-gradient(90deg, #D4007A, #E69138)" }}
