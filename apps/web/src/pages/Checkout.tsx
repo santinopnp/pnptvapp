@@ -623,6 +623,9 @@ interface AccountStepProps {
   initialEmail?: string;
   /** When set, renders a "Logged in as" confirmation banner at the top */
   loggedInEmail?: string | null;
+  /** Session's last login method. When "google" we fast-path to Privy's Google
+   * OAuth (one-click, no OTP) instead of auto-sending an email code. */
+  lastLoginMethod?: string | null;
 }
 
 // Returns true (account exists), false (confirmed no account), or null (network/server error — uncertain).
@@ -646,16 +649,21 @@ async function checkPnptvAccount(email: string): Promise<boolean | null> {
   }
 }
 
-function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail }: AccountStepProps) {
+function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail, lastLoginMethod }: AccountStepProps) {
   const { ready, authenticated, user } = usePrivy();
   const { sendCode, loginWithCode, state } = useLoginWithEmail();
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState<string | null>(null);
+  // Hoisted ahead of useLoginWithOAuth because its onError closure sets it.
+  const [googleFastPathFailed, setGoogleFastPathFailed] = useState(false);
   const { initOAuth } = useLoginWithOAuth({
     onComplete: () => { setGoogleLoading(false); setGoogleError(null); },
     onError: () => {
       setGoogleLoading(false);
       setGoogleError("Google sign-in failed. Use your email below.");
+      // If this error came from the Google-session fast-path, trigger the OTP
+      // fallback so the user is never stranded on an unusable button.
+      setGoogleFastPathFailed(true);
     },
   });
 
@@ -699,13 +707,18 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail 
     else onDone();
   }, [ready, authenticated]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auto-send OTP to the PNPtv session email so a logged-in user never types
-  // their email at checkout. Falls through to the manual form on any failure.
-  // If Privy already considers them authenticated, skip to account check.
+  // For Google-login users, surface a one-click "Continue with Google" card
+  // instead of auto-sending an OTP. The browser is already signed into Google
+  // so Privy's OAuth flow returns in ~2s with no inbox step. Non-Google users
+  // get the Phase 1 auto-OTP behavior. If the user dismisses or OAuth fails,
+  // we fall back to the OTP form.
+  const isGoogleSession = lastLoginMethod === "google" && !!initialEmail;
+
   useEffect(() => {
     if (!ready || authenticated) return; // handled by the auth effect above
     if (!initialEmail) return;
     if (accountCheckedRef.current) return;
+    if (isGoogleSession) return; // Google path renders a dedicated CTA; do not auto-OTP.
     accountCheckedRef.current = true;
     (async () => {
       try {
@@ -719,7 +732,27 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail 
         // Otherwise: silently fall back to the manual email form (initialEmail already pre-filled).
       }
     })();
-  }, [ready, authenticated, initialEmail]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, authenticated, initialEmail, isGoogleSession]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // If the Google fast-path fails (popup blocked, cancelled, OAuth error),
+  // fall back to auto-OTP so the user isn't stranded.
+  useEffect(() => {
+    if (!ready || authenticated) return;
+    if (!googleFastPathFailed) return;
+    if (!initialEmail) return;
+    if (accountCheckedRef.current) return;
+    accountCheckedRef.current = true;
+    (async () => {
+      try {
+        await sendCode({ email: initialEmail });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("already_authenticated") || msg.includes("already authenticated")) {
+          void proceedIfAccountExists(initialEmail);
+        }
+      }
+    })();
+  }, [ready, authenticated, initialEmail, googleFastPathFailed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     emailInputRef.current?.focus();
@@ -870,6 +903,71 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail 
   }
 
   const isPreFilled = !!initialEmail && email === initialEmail && !needsCode;
+
+  // Google fast-path — presented ONLY to users whose PNPtv session came from
+  // Google and who haven't yet authenticated to Privy CHECKOUT. One click,
+  // Google silently re-approves, zero OTP. Falls back via setGoogleFastPathFailed.
+  if (isGoogleSession && !googleFastPathFailed && !authenticated && !needsCode) {
+    return (
+      <div className="space-y-5">
+        <div className="text-center mb-2">
+          <div
+            className="w-12 h-12 rounded-xl flex items-center justify-center mx-auto mb-3"
+            style={{ background: "rgba(66,133,244,0.12)", border: "1px solid rgba(66,133,244,0.30)" }}
+          >
+            <svg width="22" height="22" viewBox="0 0 48 48" aria-hidden="true">
+              <path fill="#4285F4" d="M44.5 20H24v8.5h11.7C34.2 33.6 29.7 37 24 37c-7.2 0-13-5.8-13-13s5.8-13 13-13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5 12.7 2.5 3.5 11.7 3.5 23S12.7 43.5 24 43.5c10.7 0 20-7.8 20-20.5 0-1.4-.1-2.7-.5-4z"/>
+              <path fill="#34A853" d="M6.3 14.7l7 5.1C15.1 16 19.2 13 24 13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5c-7.5 0-14 4.3-17.7 10.7z"/>
+              <path fill="#FBBC05" d="M24 43.5c5.4 0 10.3-1.8 14.1-5L31 32.8c-2 1.4-4.5 2.2-7 2.2-5.6 0-10.4-3.8-12.1-9l-6.9 5.3C7.8 39 15.4 43.5 24 43.5z"/>
+              <path fill="#EA4335" d="M44.5 20H24v8.5h11.7c-.8 2.4-2.4 4.5-4.5 5.8l6.9 5.4c4-3.8 6.4-9.4 6.4-15.7 0-1.4-.1-2.7-.5-4z"/>
+            </svg>
+          </div>
+          <h2 className="text-xl font-bold text-pnp-textPrimary mb-1">Continue your checkout</h2>
+          <p className="text-sm text-pnp-textSecondary">
+            Signed in as{" "}
+            <span className="font-semibold text-pnp-textPrimary">{initialEmail}</span>.
+            One click to continue — no code needed.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setGoogleLoading(true);
+            setGoogleError(null);
+            initOAuth({ provider: "google" });
+          }}
+          disabled={googleLoading}
+          className="w-full h-12 rounded-xl font-semibold text-sm flex items-center justify-center gap-3 transition-all duration-150 active:scale-[0.98] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-white"
+          style={{ background: "#fff", color: "#1f1f1f", border: "1px solid #dadce0" }}
+        >
+          {googleLoading ? (
+            <div className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+          ) : (
+            <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+              <path fill="#4285F4" d="M44.5 20H24v8.5h11.7C34.2 33.6 29.7 37 24 37c-7.2 0-13-5.8-13-13s5.8-13 13-13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5 12.7 2.5 3.5 11.7 3.5 23S12.7 43.5 24 43.5c10.7 0 20-7.8 20-20.5 0-1.4-.1-2.7-.5-4z"/>
+              <path fill="#34A853" d="M6.3 14.7l7 5.1C15.1 16 19.2 13 24 13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5c-7.5 0-14 4.3-17.7 10.7z"/>
+              <path fill="#FBBC05" d="M24 43.5c5.4 0 10.3-1.8 14.1-5L31 32.8c-2 1.4-4.5 2.2-7 2.2-5.6 0-10.4-3.8-12.1-9l-6.9 5.3C7.8 39 15.4 43.5 24 43.5z"/>
+              <path fill="#EA4335" d="M44.5 20H24v8.5h11.7c-.8 2.4-2.4 4.5-4.5 5.8l6.9 5.4c4-3.8 6.4-9.4 6.4-15.7 0-1.4-.1-2.7-.5-4z"/>
+            </svg>
+          )}
+          <span>{googleLoading ? "Connecting…" : `Continue as ${initialEmail}`}</span>
+        </button>
+
+        {googleError && (
+          <p className="text-xs text-pnp-error text-center">{googleError}</p>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setGoogleFastPathFailed(true)}
+          className="w-full text-center text-xs text-pnp-textSecondary hover:text-pnp-textPrimary transition-colors"
+        >
+          Use email instead
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -1544,6 +1642,7 @@ function CheckoutInner() {
   const [showCryptoModal, setShowCryptoModal] = useState(false);
   const [pendingPlan, setPendingPlan] = useState<SubscriptionPlan | null>(null);
   const [profileEmail, setProfileEmail] = useState<string | null>(null);
+  const [profileLastLogin, setProfileLastLogin] = useState<string | null>(null);
   const [geoCountry, setGeoCountry] = useState<string | null>(null);
   const [geoRate, setGeoRate] = useState<number | null>(null);
 
@@ -1555,6 +1654,9 @@ function CheckoutInner() {
         if (r.profile?.email) {
           setProfileEmail(r.profile.email);
           setEmail(r.profile.email); // pre-fill the email input
+        }
+        if (r.profile?.lastLoginMethod) {
+          setProfileLastLogin(r.profile.lastLoginMethod);
         }
       })
       .catch(() => {});
@@ -1983,6 +2085,7 @@ function CheckoutInner() {
               onEmailCapture={setEmail}
               initialEmail={profileEmail ?? ""}
               loggedInEmail={profileEmail}
+              lastLoginMethod={profileLastLogin}
             />
           )}
 

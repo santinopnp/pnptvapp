@@ -1464,6 +1464,9 @@ export interface UserProfile {
   contentDisclaimer?: boolean;
   autoShareToX?: boolean;
   hasTelegram?: boolean;
+  /** Last successful login method. Lets the checkout page short-circuit OTP
+   * for users who signed in via Google. */
+  lastLoginMethod?: "google" | "telegram" | "magic_link" | "oidc" | "passkey" | "email" | "deep_link" | "telegram_handoff" | string | null;
   display_name?: string;
   // Creator fields
   creatorStatus?: string;
