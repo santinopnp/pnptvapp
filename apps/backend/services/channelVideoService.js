@@ -1372,9 +1372,10 @@ async function generateGifFromVideo(directusFileId, durationSec = null) {
 
 function shapeForApi(row, channel, extra = {}) {
   // For Bunny-backed rows, always generate a FRESH signed playback URL so the
-  // stored URL's expires= timestamp (4h TTL) never leaks past its window.
-  // Thumbnail stays unsigned — Bunny's pull zone allows it unsigned even with
-  // token auth enabled.
+  // stored URL's expires= timestamp (4h TTL) never leaks past its window. The
+  // Bunny library has token auth enabled on BOTH playlist and thumbnail —
+  // getThumbnailUrl signs the thumb when BUNNY_STREAM_TOKEN_KEY is set, else
+  // falls through to the stored URL.
   let resolvedVideoUrl;
   let resolvedThumbnailUrl = row.thumbnail_url;
   if (row.bunny_guid) {
