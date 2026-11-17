@@ -9693,7 +9693,7 @@ app.post('/api/webapp/claim-trial', requireSessionAuth, (_req, res) => {
 });
 
 app.post('/api/webapp/subscribe-visit', requireSessionAuth, asyncHandler(async (req, res) => {
-  if (req.session?.user?.tier === 'prime') return res.json({ ok: true });
+  if ((req.session?.user?.tier || '').toLowerCase() === 'prime') return res.json({ ok: true });
   const userId = req.session.user.id;
   await getRedis().set('pnpapp:subscribe-visit:' + userId, Date.now(), 'EX', 172800);
   // Retarget enqueue disabled 2026-10-04 — the 24h-delayed USDT-BSC yearly50
@@ -12617,7 +12617,7 @@ app.get('/api/webapp/channels/:channelId', softAuth, asyncHandler(async (req, re
           // Fall back to the /stream endpoint when Mux ingest failed so the
           // Directus source (or local /uploads/) still serves.
           video_url: cv.mux_playback_id && cv.mux_status !== 'errored' && cv.mux_status !== 'cancelled'
-            ? `https://stream.mux.com/${cv.mux_playback_id}.m3u8`
+            ? require('../../services/muxService').getPlaybackUrl(cv.mux_playback_id)
             : `/api/webapp/channels/${channelId}/videos/${cv.id}/stream`,
           mux_playback_id: cv.mux_playback_id ?? null,
           mux_status: cv.mux_status ?? null,
@@ -12745,7 +12745,8 @@ app.get('/api/webapp/channels/:channelId/videos/:videoId/stream', softAuth, asyn
     if (muxUsable) {
       // Videos uploaded via Studio Express go through Mux; hand the browser the
       // public HLS URL directly (Mux serves it CDN-cached with CORS).
-      return res.redirect(302, `https://stream.mux.com/${video.mux_playback_id}.m3u8`);
+      const muxService = require('../../services/muxService');
+      return res.redirect(302, muxService.getPlaybackUrl(video.mux_playback_id));
     }
 
     if (video.directus_file_id) {

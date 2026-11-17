@@ -154,7 +154,7 @@ async function reconcileRow(table, row) {
   if (!playbackId) return;
 
   const thumbUrl = muxService.getThumbnailUrl(playbackId, { percentage: 25 });
-  const playUrl = `https://stream.mux.com/${playbackId}.m3u8`;
+  const playUrl = muxService.getPlaybackUrl(playbackId);
   const durationSec = asset.duration ? Math.round(asset.duration) : null;
 
   if (table === 'channel_videos') {

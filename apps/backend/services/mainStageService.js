@@ -1846,7 +1846,7 @@ async function advanceVideo() {
       [pick.fileId]
     );
     if (rows.length && rows[0].mux_playback_id) {
-      publicSrc = `https://stream.mux.com/${rows[0].mux_playback_id}.m3u8`;
+      publicSrc = require('./muxService').getPlaybackUrl(rows[0].mux_playback_id);
     }
   } catch (muxLookupErr) {
     logger.warn('[MainStage] advanceVideo: Mux lookup failed, using Directus fallback', { error: muxLookupErr.message });

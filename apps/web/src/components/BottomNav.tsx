@@ -441,10 +441,11 @@ function YouSheet({ onClose, onSwitchMode }: { onClose: () => void; onSwitchMode
   }, [onClose, logout, navigate]);
 
   const initials = user?.displayName?.charAt(0)?.toUpperCase() || user?.username?.charAt(0)?.toUpperCase() || "?";
-  const tierLabel = user?.tier === "prime" ? (nav.tierPrime || "PRIME") : user?.tier === "member" ? (nav.tierMember || "MEMBER") : (nav.tierFree || "FREE");
-  const tierColor = user?.tier === "prime" ? "#FFB454" : user?.tier === "member" ? "#60A5FA" : "#8A8A8E";
-  const tierBg = user?.tier === "prime" ? "rgba(255,180,84,.12)" : user?.tier === "member" ? "rgba(96,165,250,.1)" : "rgba(255,255,255,.05)";
-  const tierBorder = user?.tier === "prime" ? "rgba(255,180,84,.3)" : user?.tier === "member" ? "rgba(96,165,250,.2)" : "rgba(255,255,255,.1)";
+  const tierRaw = (user?.tier || "free").toLowerCase();
+  const tierLabel = tierRaw === "prime" ? (nav.tierPrime || "PRIME") : tierRaw === "member" ? (nav.tierMember || "MEMBER") : (nav.tierFree || "FREE");
+  const tierColor = tierRaw === "prime" ? "#FFB454" : tierRaw === "member" ? "#60A5FA" : "#8A8A8E";
+  const tierBg = tierRaw === "prime" ? "rgba(255,180,84,.12)" : tierRaw === "member" ? "rgba(96,165,250,.1)" : "rgba(255,255,255,.05)";
+  const tierBorder = tierRaw === "prime" ? "rgba(255,180,84,.3)" : tierRaw === "member" ? "rgba(96,165,250,.2)" : "rgba(255,255,255,.1)";
 
   const menuItems = [
     { icon: "👤", label: nav.youProfileLabel || nav.profile, sub: nav.youProfileSub || "", to: "/profile", color: "#D4007A", bg: "rgba(212,0,122,.12)" },
@@ -472,7 +473,7 @@ function YouSheet({ onClose, onSwitchMode }: { onClose: () => void; onSwitchMode
             <p className="text-[12px] text-pnp-textSecondary truncate">@{user?.username}</p>
             <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full mt-1"
               style={{ background: tierBg, color: tierColor, border: `1px solid ${tierBorder}` }}>
-              {user?.tier === "prime" && "★ "}{tierLabel}
+              {tierRaw === "prime" && "★ "}{tierLabel}
             </span>
           </div>
         </div>

@@ -621,7 +621,7 @@ export default function Subscribe() {
       {renderTierBanner()}
 
       {/* ── Promo deals section — yearly50 + lifetime100 ───────────────── */}
-      {promoPlans.length > 0 && (user?.tier || "free") !== "prime" && (
+      {promoPlans.length > 0 && (user?.tier || "free").toLowerCase() !== "prime" && (
         <div className="mb-5">
           {/* Section header */}
           <div className="flex items-center gap-2 mb-2">

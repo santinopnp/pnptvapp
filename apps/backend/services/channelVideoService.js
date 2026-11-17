@@ -33,6 +33,7 @@ const { getRedis } = require('../config/redis');
 const grokService = require('./grokService');
 const logger = require('../utils/logger');
 const EntitlementAccessService = require('./entitlementAccessService');
+const muxService = require('./muxService');
 
 // Local storage for channel videos — avoids Directus dependency
 const CHANNEL_VIDEOS_DIR = path.join(__dirname, '../../../public/uploads/channels');
@@ -899,7 +900,7 @@ async function publishVideo({ videoId, userId, isAdmin }) {
         video_id: videoId,
         video_directus_id: final.directus_file_id ?? '',
         video_url: final.mux_playback_id
-          ? `https://stream.mux.com/${final.mux_playback_id}.m3u8`
+          ? muxService.getPlaybackUrl(final.mux_playback_id)
           : (final.directus_file_id ? `${directusBase}/assets/${final.directus_file_id}` : ''),
         has_animated_gif: !!(final.gif_url),
       };
@@ -1018,7 +1019,7 @@ async function publishVideo({ videoId, userId, isAdmin }) {
         video_id: videoId,
         video_directus_id: final.directus_file_id ?? '',
         video_url: final.mux_playback_id
-          ? `https://stream.mux.com/${final.mux_playback_id}.m3u8`
+          ? muxService.getPlaybackUrl(final.mux_playback_id)
           : (final.directus_file_id ? `${directusBase2}/assets/${final.directus_file_id}` : ''),
         has_animated_gif: !!gifUrl,
         is_creator_post: true,
@@ -1270,7 +1271,7 @@ async function listChannelVideos({ channelId, viewerId, includeDrafts = false })
     gif_url: row.gif_url,
     video_url: viewerHasAccess
       ? (row.mux_playback_id
-          ? `https://stream.mux.com/${row.mux_playback_id}.m3u8`
+          ? muxService.getPlaybackUrl(row.mux_playback_id)
           : directusFileUrl(row.directus_file_id))
       : null,
     // Null out mux_playback_id for non-entitled viewers too — frontends
@@ -1395,7 +1396,7 @@ function shapeForApi(row, channel, extra = {}) {
     gif_url: row.gif_url,
     video_url: resolvedVideoUrl
       || (row.mux_playback_id
-        ? `https://stream.mux.com/${row.mux_playback_id}.m3u8`
+        ? muxService.getPlaybackUrl(row.mux_playback_id)
         : (row.video_url || directusFileUrl(row.directus_file_id))),
     mux_playback_id: row.mux_playback_id || null,
     mux_status: row.mux_status || null,
@@ -1642,7 +1643,7 @@ async function backfillCreatorPromoPosts({ limit = 10, dryRun = false } = {}) {
         video_id: v.id,
         video_directus_id: v.directus_file_id ?? '',
         video_url: v.mux_playback_id
-          ? `https://stream.mux.com/${v.mux_playback_id}.m3u8`
+          ? muxService.getPlaybackUrl(v.mux_playback_id)
           : (v.directus_file_id ? `${directusBase}/assets/${v.directus_file_id}` : ''),
         has_animated_gif: true,
         is_creator_post: true,

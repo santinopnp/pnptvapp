@@ -250,7 +250,7 @@ async function handleMuxWebhook(event) {
     const playbackId = playback_ids?.[0]?.id;
     if (!playbackId) return 0;
     const thumbUrl = muxService.getThumbnailUrl(playbackId, { percentage: 25 });
-    const playUrl = `https://stream.mux.com/${playbackId}.m3u8`;
+    const playUrl = muxService.getPlaybackUrl(playbackId);
     const durationSecs = duration ? Math.round(duration) : null;
 
     const result = await query(

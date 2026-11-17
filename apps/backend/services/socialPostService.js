@@ -328,9 +328,10 @@ const _hydrateChannelPromoMedia = async (posts) => {
     const directusId = live.directus_file_id || null;
 
     // Playback URL — prefer working Mux HLS, else Directus asset.
+    const muxService = require('./muxService');
     let freshVideoUrl = null;
     if (muxUsable) {
-      freshVideoUrl = `https://stream.mux.com/${live.mux_playback_id}.m3u8`;
+      freshVideoUrl = muxService.getPlaybackUrl(live.mux_playback_id);
     } else if (directusId) {
       freshVideoUrl = `https://cms.pnptv.app/assets/${directusId}`;
     }
@@ -339,7 +340,7 @@ const _hydrateChannelPromoMedia = async (posts) => {
     // (which returns the raw file; frontend <video preload> uses first frame).
     let freshThumbUrl = null;
     if (muxUsable) {
-      freshThumbUrl = `https://image.mux.com/${live.mux_playback_id}/thumbnail.jpg?width=640&fit_mode=smartcrop&percentage=25`;
+      freshThumbUrl = muxService.getThumbnailUrl(live.mux_playback_id, { width: 640, fitMode: 'smartcrop', percentage: 25 });
     } else if (directusId) {
       // Directus thumbnail transformation is available; still points to the
       // asset UUID which is world-readable. Falls through to the raw asset
