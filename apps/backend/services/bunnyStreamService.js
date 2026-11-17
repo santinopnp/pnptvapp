@@ -213,9 +213,21 @@ function getPlaybackUrl(guid, { expirySeconds = PLAYBACK_EXPIRY_SECONDS } = {}) 
   return `https://${CDN_HOST}${path}?token=${token}&expires=${expires}`;
 }
 
-function getThumbnailUrl(guid) {
+function getThumbnailUrl(guid, { expirySeconds = PLAYBACK_EXPIRY_SECONDS } = {}) {
   _assertConfigured();
-  return `https://${CDN_HOST}/${guid}/thumbnail.jpg`;
+  const path = `/${guid}/thumbnail.jpg`;
+  if (!TOKEN_KEY) return `https://${CDN_HOST}${path}`;
+  // Bunny library token auth gates thumbnails too — unsigned returns 403.
+  const expires = Math.floor(Date.now() / 1000) + expirySeconds;
+  const token = crypto
+    .createHash('sha256')
+    .update(`${TOKEN_KEY}${path}${expires}`)
+    .digest('base64')
+    .replace(/\n/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=/g, '');
+  return `https://${CDN_HOST}${path}?token=${token}&expires=${expires}`;
 }
 
 module.exports = {

@@ -12546,6 +12546,7 @@ app.get('/api/webapp/channels/:channelId', softAuth, asyncHandler(async (req, re
                 COALESCE(cv.tagged_creator_ids, '{}') AS tagged_creator_ids,
                 COALESCE(cv.ai_generated_meta, '{}') AS ai_generated_meta,
                 cv.mux_playback_id, cv.mux_status,
+                cv.bunny_guid,
                 (cv.promo_post_id IS NOT NULL AND cv.post_to_feed = false) AS is_mirrored,
                 u.username AS uploader_username,
                 COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), u.username) AS uploader_display_name,
@@ -12587,20 +12588,27 @@ app.get('/api/webapp/channels/:channelId', softAuth, asyncHandler(async (req, re
       // Extract hashtags from description when tags array is empty (mirrored posts)
       const hashtagRe = /#(\w+)/g;
 
+      // Lazy-load bunnyStreamService once so per-video URL signing is cheap.
+      const bunnySvc = require('../../services/bunnyStreamService');
+      const bunnyReady = bunnySvc.isConfigured();
       videos = videosRes.rows.map((cv) => {
         const taggedIds = cv.tagged_creator_ids || [];
         const tags = cv.tags && cv.tags.length > 0
           ? cv.tags
           : [...(cv.description || '').matchAll(hashtagRe)].map((m) => m[1]);
+        const muxUsable = cv.mux_playback_id && cv.mux_status !== 'errored' && cv.mux_status !== 'cancelled';
+        const useBunny = !muxUsable && bunnyReady && cv.bunny_guid;
         return {
           id: cv.id,
           title: cv.title,
           description: cv.description,
           tags,
           duration_sec: cv.duration_sec ?? 0,
-          // Null out thumbnail when it points to the video file itself (UUID matches directus_file_id).
-          // Directus ignores image-transform params on video files and returns raw video/mp4.
+          // Prefer a freshly-signed Bunny thumbnail when this row is Bunny-hosted
+          // (DB may hold an unsigned URL that returns 403 under library token auth).
+          // Null out Directus thumbnail when it points to the video file itself.
           thumbnail_url: (() => {
+            if (useBunny) return bunnySvc.getThumbnailUrl(cv.bunny_guid);
             if (!cv.thumbnail_url) return null;
             if (cv.directus_file_id) {
               const m = cv.thumbnail_url.match(/assets\/([a-f0-9-]{36})/i);
@@ -12611,14 +12619,15 @@ app.get('/api/webapp/channels/:channelId', softAuth, asyncHandler(async (req, re
           gif_url: cv.gif_url,
           directus_file_id: cv.directus_file_id ?? null,
           directus_video_url: cv.directus_file_id ? `${directusBase}/assets/${cv.directus_file_id}` : null,
-          // For Mux-uploaded videos, hand the browser the HLS URL directly —
-          // <video src=".m3u8"> gets picked up by hls.js. A 302 from /stream
-          // does NOT work here (browsers try to play the playlist as mp4).
-          // Fall back to the /stream endpoint when Mux ingest failed so the
-          // Directus source (or local /uploads/) still serves.
-          video_url: cv.mux_playback_id && cv.mux_status !== 'errored' && cv.mux_status !== 'cancelled'
+          // Mux: public CDN-cached HLS URL direct to the browser.
+          // Bunny: library-token-signed HLS URL; signature expires on the server-side
+          //   PLAYBACK_EXPIRY_SECONDS schedule, so a page-refresh is enough to resign.
+          // Else: /stream endpoint (Directus / local /uploads/ / legacy fallback).
+          video_url: muxUsable
             ? require('../../services/muxService').getPlaybackUrl(cv.mux_playback_id)
-            : `/api/webapp/channels/${channelId}/videos/${cv.id}/stream`,
+            : useBunny
+              ? bunnySvc.getPlaybackUrl(cv.bunny_guid)
+              : `/api/webapp/channels/${channelId}/videos/${cv.id}/stream`,
           mux_playback_id: cv.mux_playback_id ?? null,
           mux_status: cv.mux_status ?? null,
           status: cv.status,
@@ -12704,7 +12713,7 @@ app.get('/api/webapp/channels/:channelId/videos/:videoId/stream', softAuth, asyn
 
   try {
     const { rows } = await getPool().query(
-      `SELECT cv.directus_file_id, cv.video_url, cv.mux_playback_id, cv.mux_status, cc.creator_id
+      `SELECT cv.directus_file_id, cv.video_url, cv.mux_playback_id, cv.mux_status, cv.bunny_guid, cc.creator_id
        FROM channel_videos cv
        JOIN creator_channels cc ON cc.id = cv.channel_id
        WHERE cv.id = $1 AND cv.channel_id = $2 AND cv.status = 'published'`,
@@ -12747,6 +12756,16 @@ app.get('/api/webapp/channels/:channelId/videos/:videoId/stream', softAuth, asyn
       // public HLS URL directly (Mux serves it CDN-cached with CORS).
       const muxService = require('../../services/muxService');
       return res.redirect(302, muxService.getPlaybackUrl(video.mux_playback_id));
+    }
+
+    if (video.bunny_guid) {
+      // Bunny Stream-hosted video. Library token auth requires a signed URL —
+      // unsigned returns 403. getPlaybackUrl signs when BUNNY_STREAM_TOKEN_KEY
+      // is set and falls back to the plain URL when it isn't.
+      const bunnyService = require('../../services/bunnyStreamService');
+      if (bunnyService.isConfigured()) {
+        return res.redirect(302, bunnyService.getPlaybackUrl(video.bunny_guid));
+      }
     }
 
     if (video.directus_file_id) {
