@@ -468,40 +468,11 @@ const yearly50Overrides = {
   },
 };
 
-const lifetime50Overrides = {
-  en: {
-    pageTitle: "Lifetime PRIME — $100 Flash — PNPtv!",
-    heroTitle: "LIFETIME PRIME",
-    heroSubtitle: "Santino's full library — forever — for just $100. Flash price.",
-    oldPrice: "$100",
-    newPrice: "$100",
-    limitedBadge: "⚡ FLASH SALE · LIMITED TIME",
-    noticeFundraising: "Your $100 goes directly to keeping PNPtv alive — forever access at half price.",
-    noticeEarlyAccess: "Lock in lifetime PRIME access for just $100 while this flash sale lasts.",
-    ctaGetAccess: "CLAIM YOUR SPOT — $100",
-    ctaPayWithCrypto: "₿ Apps & wallets — $100",
-    ctaPayWithCard: "💳 PAY WITH CARD — $100",
-    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $100",
-    walletPayLabel: "Pay $100 · PNPtv Founders Flash",
-    signupCheckoutNote: "After signup you'll go directly to checkout — $100.",
-  },
-  es: {
-    pageTitle: "PRIME de por vida — $100 Flash — PNPtv!",
-    heroTitle: "PRIME DE POR VIDA",
-    heroSubtitle: "La biblioteca completa de Santino — para siempre — por solo $100. Precio flash.",
-    oldPrice: "$100",
-    newPrice: "$100",
-    limitedBadge: "⚡ OFERTA FLASH · TIEMPO LIMITADO",
-    noticeFundraising: "Tus $100 van directamente a mantener PNPtv vivo — acceso de por vida a mitad de precio.",
-    noticeEarlyAccess: "Asegura acceso PRIME de por vida por solo $100 mientras dure esta oferta flash.",
-    ctaGetAccess: "RECLAMA TU LUGAR — $100",
-    ctaPayWithCrypto: "₿ Apps y wallets — $100",
-    ctaPayWithCard: "💳 PAGAR CON TARJETA — $100",
-    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $100",
-    walletPayLabel: "Pagar $100 · PNPtv Founders Flash",
-    signupCheckoutNote: "Después de registrarte irás directo al checkout — $100.",
-  },
-};
+// lifetime50Overrides removed 2026-11-17 — it was stale $100 copy that
+// shadowed the correct $50 base strings during the current flash promo.
+// Base `strings` already contain the right $50 CTA text, so the /lifetime50
+// path now falls through to them (useLifetime100Strings branch below also
+// dropped).
 
 const lifetime100Overrides = {
   en: {
@@ -545,9 +516,6 @@ export function useLifetime100Strings(lang?: string, planId?: string): Lifetime1
   const base = strings[key as keyof typeof strings];
   if (planId === "yearly50") {
     return { ...base, ...yearly50Overrides[key as keyof typeof yearly50Overrides] };
-  }
-  if (planId === "lifetime50") {
-    return { ...base, ...lifetime50Overrides[key as keyof typeof lifetime50Overrides] };
   }
   if (planId === "lifetime100") {
     return { ...base, ...lifetime100Overrides[key as keyof typeof lifetime100Overrides] };

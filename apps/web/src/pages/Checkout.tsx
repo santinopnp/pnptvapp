@@ -2192,7 +2192,11 @@ export default function Checkout() {
           defaultChain: base,
           supportedChains: [base],
           loginMethodsAndOrder: {
-            primary: ["email"],
+            // "google" required so useLoginWithOAuth({ provider: "google" })
+            // in the Google fast-path can actually open the Privy OAuth flow.
+            // Without it, initOAuth() silently no-ops and the user is stuck
+            // on the "Continue as <email>" button forever.
+            primary: ["email", "google"],
           },
           embeddedWallets: { ethereum: { createOnLogin: "off" } },
           appearance: {
