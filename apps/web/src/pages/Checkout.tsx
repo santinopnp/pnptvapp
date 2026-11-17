@@ -112,7 +112,7 @@ function getPlanTier(plan: SubscriptionPlan): "PRIME" | "BASIC" {
 }
 
 async function verifyCheckout(
-  payload: { planId: string; privyUserId: string; email?: string; txHash?: string; embeddedWalletAddress?: string },
+  payload: { planId: string; privyUserId: string; email?: string; txHash?: string; embeddedWalletAddress?: string; onrampResult?: Record<string, unknown> },
   token?: string | null,
 ): Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean; message?: string }> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -148,7 +148,7 @@ async function verifyCheckout(
 }
 
 async function verifyTokenCheckout(
-  payload: { packageId: string; privyUserId: string; email?: string; embeddedWalletAddress?: string },
+  payload: { packageId: string; privyUserId: string; email?: string; embeddedWalletAddress?: string; onrampResult?: Record<string, unknown> },
   token?: string | null,
 ): Promise<unknown> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -176,6 +176,7 @@ async function verifyCallCheckout(
     privyUserId: string;
     email?: string;
     embeddedWalletAddress?: string;
+    onrampResult?: Record<string, unknown>;
   },
   token?: string | null,
 ): Promise<unknown> {
@@ -195,7 +196,7 @@ async function verifyCallCheckout(
 }
 
 async function verifyCreatorSubCheckout(
-  payload: { creatorId: string; priceUsd: number; privyUserId: string; email?: string; embeddedWalletAddress?: string },
+  payload: { creatorId: string; priceUsd: number; privyUserId: string; email?: string; embeddedWalletAddress?: string; onrampResult?: Record<string, unknown> },
   token?: string | null,
 ): Promise<unknown> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -935,6 +936,12 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail,
           onClick={() => {
             setGoogleLoading(true);
             setGoogleError(null);
+            // Privy Checkout app's OAuth allowlist has /subscribe but not /checkout.
+            // SDK reads window.location.href for redirect_to — masquerade as
+            // /subscribe; SubscribeRedirect forwards privy_oauth_* back here.
+            if (window.location.pathname === "/checkout") {
+              window.history.replaceState({}, "", "/subscribe" + window.location.search);
+            }
             initOAuth({ provider: "google" });
           }}
           disabled={googleLoading}
@@ -1020,7 +1027,14 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail,
           {/* Google OAuth — fastest path; Privy handles the popup internally */}
           <button
             type="button"
-            onClick={() => { setGoogleLoading(true); setGoogleError(null); initOAuth({ provider: "google" }); }}
+            onClick={() => {
+              setGoogleLoading(true);
+              setGoogleError(null);
+              if (window.location.pathname === "/checkout") {
+                window.history.replaceState({}, "", "/subscribe" + window.location.search);
+              }
+              initOAuth({ provider: "google" });
+            }}
             disabled={googleLoading}
             className="w-full h-12 rounded-xl font-semibold text-sm flex items-center justify-center gap-3 transition-all duration-150 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-white"
             style={{ background: "#fff", color: "#1f1f1f", border: "1px solid #dadce0" }}
@@ -1156,7 +1170,7 @@ interface PayStepProps {
   planId?: string | null;
   onBack: () => void;
   onSuccess: (wasAlreadyActive?: boolean, pending?: boolean) => void;
-  verifyFn: (args: { privyUserId: string; email?: string; txHash?: string; embeddedWalletAddress?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
+  verifyFn: (args: { privyUserId: string; email?: string; txHash?: string; embeddedWalletAddress?: string; onrampResult?: Record<string, unknown> }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
 }
 
 function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddress, geoCountry, geoRate, planId, onBack, onSuccess, verifyFn }: PayStepProps) {
@@ -1205,10 +1219,14 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
 
     try {
       let result;
+      let attemptedProvider: "swapped" | "moonpay" = "swapped";
+      let swappedError: string | null = null;
       try {
         result = await tryPay("swapped");
       } catch (swappedErr) {
         if (isUserCancel(swappedErr)) throw swappedErr;
+        swappedError = swappedErr instanceof Error ? swappedErr.message : String(swappedErr);
+        attemptedProvider = "moonpay";
         result = await tryPay("moonpay");
       }
 
@@ -1224,10 +1242,28 @@ function PayStep({ label, sublabel, amountUsd, durationDays, email, receiverAddr
           (user.linkedAccounts as Array<{type:string; walletClientType?:string; address?:string}>)
             ?.find(a => a.type === "wallet" && a.walletClientType === "privy")?.address
           ?? embeddedWallet?.address;
+        // Capture provider telemetry so the reconciler / support can tell
+        // which on-ramp provider accepted the session when USDC fails to
+        // land. The Privy SDK result type only exposes method+status, but
+        // the runtime object often has extra fields (session id, tx hash);
+        // flatten any top-level primitives.
+        const onrampResult: Record<string, unknown> = {
+          attemptedProvider,
+          method: result.method,
+          status: result.status,
+        };
+        if (swappedError) onrampResult.swappedError = swappedError.slice(0, 256);
+        for (const [k, v] of Object.entries(result as Record<string, unknown>)) {
+          if (k in onrampResult) continue;
+          if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+            onrampResult[k] = v;
+          }
+        }
         const verifyArgs = {
           privyUserId: user.id,
           email: email || undefined,
           embeddedWalletAddress: freshEmbeddedAddr,
+          onrampResult,
         };
         await verifyFn(verifyArgs, token);
         onSuccess();
@@ -1800,7 +1836,7 @@ function CheckoutInner() {
   };
 
   // Build verifyFn based on type
-  const buildVerifyFn = (): ((args: { privyUserId: string; email?: string; txHash?: string; embeddedWalletAddress?: string }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>) | null => {
+  const buildVerifyFn = (): ((args: { privyUserId: string; email?: string; txHash?: string; embeddedWalletAddress?: string; onrampResult?: Record<string, unknown> }, token?: string | null) => Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>) | null => {
     if (checkoutType === "tokens" && selectedTokenPkg) {
       return (args, token) => verifyTokenCheckout({ ...args, packageId: selectedTokenPkg.id }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
     }

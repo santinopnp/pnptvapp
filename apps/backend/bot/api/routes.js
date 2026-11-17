@@ -24939,6 +24939,24 @@ const CHECKOUT_PENDING_STATUS = {
   too_many_pending:        429,
 };
 
+// Keep only primitive fields with bounded sizes — the SDK result can grow
+// over versions and we don't want untrusted blobs in the metadata jsonb.
+function sanitizeOnrampTelemetry(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= 20) break;
+    if (typeof k !== 'string' || k.length === 0 || k.length > 64) continue;
+    if (typeof v === 'string' && v.length <= 256) out[k] = v;
+    else if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+    else if (typeof v === 'boolean') out[k] = v;
+    else continue;
+    count += 1;
+  }
+  return count > 0 ? out : null;
+}
+
 /**
  * POST /api/checkout/verify
  *
@@ -24977,6 +24995,7 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
   const embeddedWalletAddress = typeof rawEmbeddedWallet === 'string' && /^0x[a-fA-F0-9]{40}$/.test(rawEmbeddedWallet)
     ? rawEmbeddedWallet.toLowerCase()
     : null;
+  const onrampResult = isOnramp ? sanitizeOnrampTelemetry(req.body?.onrampResult) : null;
 
   const { privyUserId, email, pnptvUserId } = await resolveCheckoutBuyer(req, rawEmail);
 
@@ -24988,6 +25007,7 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
     pnptvUserId,
     email,
     embeddedWalletAddress: isOnramp ? embeddedWalletAddress : null,
+    onrampResult,
   });
 
   if (!result.ok && !result.alreadyConfirmed) {
@@ -25093,6 +25113,7 @@ app.post('/api/checkout/tokens/verify', checkoutVerifyLimiter, requireCheckoutPr
   const embeddedWalletAddressTokens = typeof rawEmbeddedWalletTokens === 'string' && /^0x[a-fA-F0-9]{40}$/.test(rawEmbeddedWalletTokens)
     ? rawEmbeddedWalletTokens.toLowerCase()
     : null;
+  const onrampResultTokens = sanitizeOnrampTelemetry(req.body?.onrampResult);
 
   const { createPendingCheckoutPayment } = require('../../services/privyCheckoutService');
   const result = await createPendingCheckoutPayment({
@@ -25102,7 +25123,11 @@ app.post('/api/checkout/tokens/verify', checkoutVerifyLimiter, requireCheckoutPr
     pnptvUserId,
     email,
     amountUsd: Number(pkg.usd),
-    metadata: { packageId: pkg.id, tokens: pkg.tokens },
+    metadata: {
+      packageId: pkg.id,
+      tokens: pkg.tokens,
+      ...(onrampResultTokens ? { onramp: onrampResultTokens } : {}),
+    },
     label: `${pkg.label} tokens`,
     embeddedWalletAddress: embeddedWalletAddressTokens,
   });
@@ -25165,6 +25190,7 @@ app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPri
   const embeddedWalletAddressCalls = typeof rawEmbeddedWalletCalls === 'string' && /^0x[a-fA-F0-9]{40}$/.test(rawEmbeddedWalletCalls)
     ? rawEmbeddedWalletCalls.toLowerCase()
     : null;
+  const onrampResultCalls = sanitizeOnrampTelemetry(req.body?.onrampResult);
 
   const { createPendingCheckoutPayment } = require('../../services/privyCheckoutService');
   const result = await createPendingCheckoutPayment({
@@ -25174,7 +25200,10 @@ app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPri
     pnptvUserId,
     email,
     amountUsd: Number(pkg.price_usd),
-    metadata: { packageId: String(pkg.id), creatorId, startAt, endAt, clientNotes },
+    metadata: {
+      packageId: String(pkg.id), creatorId, startAt, endAt, clientNotes,
+      ...(onrampResultCalls ? { onramp: onrampResultCalls } : {}),
+    },
     label: `Call package ${pkg.id}`,
     embeddedWalletAddress: embeddedWalletAddressCalls,
   });
@@ -25226,6 +25255,7 @@ app.post('/api/checkout/creator-sub/verify', checkoutVerifyLimiter, requireCheck
   const embeddedWalletAddressCreatorSub = typeof rawEmbeddedWalletCreatorSub === 'string' && /^0x[a-fA-F0-9]{40}$/.test(rawEmbeddedWalletCreatorSub)
     ? rawEmbeddedWalletCreatorSub.toLowerCase()
     : null;
+  const onrampResultCreatorSub = sanitizeOnrampTelemetry(req.body?.onrampResult);
 
   const { createPendingCheckoutPayment } = require('../../services/privyCheckoutService');
   const result = await createPendingCheckoutPayment({
@@ -25235,7 +25265,10 @@ app.post('/api/checkout/creator-sub/verify', checkoutVerifyLimiter, requireCheck
     pnptvUserId,
     email,
     amountUsd: priceUsd,
-    metadata: { creatorId },
+    metadata: {
+      creatorId,
+      ...(onrampResultCreatorSub ? { onramp: onrampResultCreatorSub } : {}),
+    },
     label: `Creator subscription @${creatorId}`,
     embeddedWalletAddress: embeddedWalletAddressCreatorSub,
   });

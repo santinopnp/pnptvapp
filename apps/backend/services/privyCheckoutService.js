@@ -1087,7 +1087,7 @@ async function fulfillCheckoutPayment(checkoutPaymentId, { sendReceipt = true } 
  *     as `pending`; NOTHING is granted until the reconciliation worker matches
  *     a real USDC inflow (see privyCheckoutReconcileService).
  */
-async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId, email, embeddedWalletAddress = null }) {
+async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId, email, embeddedWalletAddress = null, onrampResult = null }) {
   const isOnramp = !txHash;
 
   if (!isOnramp) {
@@ -1149,6 +1149,7 @@ async function verifyCheckoutPayment({ txHash, planId, privyUserId, pnptvUserId,
       amountUsd: expectedAmountUsd,
       label: plan.display_name || plan.name || planId,
       embeddedWalletAddress,
+      metadata: onrampResult ? { onramp: onrampResult } : {},
     });
   }
 
