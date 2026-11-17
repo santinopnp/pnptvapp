@@ -665,6 +665,10 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail 
   const [noAccountEmail, setNoAccountEmail] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [loggedInBannerDismissed, setLoggedInBannerDismissed] = useState(false);
+  // When the typed email doesn't match the user's logged-in session email,
+  // we pause and ask the user to confirm — prevents silent orphan payments
+  // from typos (e.g. "alice@gmai.com" instead of "alice@gmail.com").
+  const [mismatchPending, setMismatchPending] = useState<string | null>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const accountCheckedRef = useRef(false);
 
@@ -695,13 +699,26 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail 
     else onDone();
   }, [ready, authenticated]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Skip step when PNPtv session already has a confirmed email (e.g. Google popup blocked on iOS)
+  // Auto-send OTP to the PNPtv session email so a logged-in user never types
+  // their email at checkout. Falls through to the manual form on any failure.
+  // If Privy already considers them authenticated, skip to account check.
   useEffect(() => {
     if (!ready || authenticated) return; // handled by the auth effect above
     if (!initialEmail) return;
     if (accountCheckedRef.current) return;
     accountCheckedRef.current = true;
-    void proceedIfAccountExists(initialEmail);
+    (async () => {
+      try {
+        await sendCode({ email: initialEmail });
+        // sendCode moves state to "awaiting-code-input" → the "Check your email" screen renders.
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("already_authenticated") || msg.includes("already authenticated")) {
+          void proceedIfAccountExists(initialEmail);
+        }
+        // Otherwise: silently fall back to the manual email form (initialEmail already pre-filled).
+      }
+    })();
   }, [ready, authenticated, initialEmail]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -712,6 +729,19 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail 
   const isSubmitting = state.status === "submitting-code";
   const needsCode = state.status === "awaiting-code-input" || state.status === "submitting-code";
 
+  const actuallySendCode = async (targetEmail: string) => {
+    try {
+      await sendCode({ email: targetEmail });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("already_authenticated") || msg.includes("already authenticated")) {
+        void proceedIfAccountExists(targetEmail);
+      } else {
+        setLocalError("Could not send code. Please try again.");
+      }
+    }
+  };
+
   const handleSendCode = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
@@ -719,16 +749,13 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail 
       setLocalError("Please enter a valid email address.");
       return;
     }
-    try {
-      await sendCode({ email });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("already_authenticated") || msg.includes("already authenticated")) {
-        void proceedIfAccountExists(email);
-      } else {
-        setLocalError("Could not send code. Please try again.");
-      }
+    // If the user is logged in and typed a different email than their account,
+    // pause and confirm — prevents orphan payments from typos.
+    if (loggedInEmail && email.trim().toLowerCase() !== loggedInEmail.trim().toLowerCase()) {
+      setMismatchPending(email.trim());
+      return;
     }
+    await actuallySendCode(email);
   };
 
   const handleSubmitCode = async (e: React.FormEvent) => {
@@ -756,6 +783,54 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail 
       <div className="space-y-4">
         <Skeleton className="h-12 w-full rounded-xl" />
         <Skeleton className="h-12 w-full rounded-xl" />
+      </div>
+    );
+  }
+
+  // Email mismatch guard — the user is logged in as A but typed B at checkout.
+  // Confirm before sending the OTP so a typo doesn't create an orphan payment.
+  if (mismatchPending && loggedInEmail) {
+    return (
+      <div className="space-y-5 text-center">
+        <div
+          className="w-12 h-12 rounded-xl flex items-center justify-center mx-auto"
+          style={{ background: "rgba(255,169,10,0.10)", border: "1px solid rgba(255,169,10,0.30)" }}
+        >
+          <AlertTriangle className="w-5 h-5" style={{ color: "#FFA90A" }} aria-hidden="true" />
+        </div>
+        <div>
+          <h2 className="text-xl font-bold text-pnp-textPrimary mb-1">Different email?</h2>
+          <p className="text-sm text-pnp-textSecondary">
+            You're logged in as{" "}
+            <span className="font-semibold text-pnp-textPrimary">{loggedInEmail}</span>{" "}
+            but you entered{" "}
+            <span className="font-semibold text-pnp-textPrimary">{mismatchPending}</span>.
+            Your payment would be linked to the second email — your current account will not get access.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setEmail(loggedInEmail);
+            setMismatchPending(null);
+            void actuallySendCode(loggedInEmail);
+          }}
+          className="w-full h-12 rounded-xl font-bold text-sm text-white transition-all duration-150 active:scale-[0.98]"
+          style={{ background: "#D4007A" }}
+        >
+          Use my account email ({loggedInEmail})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const chosen = mismatchPending;
+            setMismatchPending(null);
+            void actuallySendCode(chosen);
+          }}
+          className="w-full h-11 rounded-xl text-sm text-pnp-textSecondary hover:text-pnp-textPrimary bg-transparent border border-pnp-controlBorder transition-colors"
+        >
+          Continue with {mismatchPending} anyway
+        </button>
       </div>
     );
   }

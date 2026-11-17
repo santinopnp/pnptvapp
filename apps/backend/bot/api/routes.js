@@ -25019,14 +25019,28 @@ app.post('/api/checkout/verify', checkoutVerifyLimiter, requireCheckoutPrivyAuth
 app.post('/api/checkout/claim', requireSessionAuth, asyncHandler(async (req, res) => {
   const { claimPendingCheckoutPayments } = require('../../services/privyCheckoutService');
   const userId = req.session.user.id;
-  const email  = req.session.user.email || null;
+  // The session cache can be stale — read the live email + verification state.
+  const { rows } = await query(
+    `SELECT email, COALESCE(email_verified, false) AS email_verified FROM users WHERE id = $1`,
+    [userId]
+  );
+  const liveEmail = rows[0]?.email || null;
+  const emailVerified = rows[0]?.email_verified === true;
 
-  if (!email) {
-    return res.json({ ok: true, claimed: 0, message: 'no_email_on_account' });
+  if (!liveEmail) {
+    return res.json({ ok: true, claimed: [], reason: 'no_email_on_account' });
+  }
+  if (!emailVerified) {
+    return res.json({ ok: true, claimed: [], reason: 'email_unverified' });
   }
 
-  await claimPendingCheckoutPayments(userId, email);
-  return res.json({ ok: true });
+  const result = await claimPendingCheckoutPayments(userId, liveEmail);
+  return res.json({
+    ok: true,
+    claimed: result.claimed || [],
+    skipped: result.skipped || 0,
+    reason: result.reason || null,
+  });
 }));
 
 /**

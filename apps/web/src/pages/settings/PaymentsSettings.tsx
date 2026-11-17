@@ -566,6 +566,15 @@ export default function PaymentsSettings() {
         )}
       </div>
 
+      {/* ── Recover a missing payment ── */}
+      <button
+        onClick={() => navigate("/recover-payment")}
+        className="w-full py-3 rounded-xl text-sm font-medium transition-colors hover:text-white"
+        style={{ color: "var(--pnp-text-secondary)", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}
+      >
+        Paid but no access? Recover it →
+      </button>
+
       {/* ── Back to settings ── */}
       <button
         onClick={() => navigate("/settings")}

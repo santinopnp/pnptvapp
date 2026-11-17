@@ -402,6 +402,7 @@ const MercadoPagoPage   = MercadoPagoPageInline;
 const CryptoGuide = lazy(() => import("@/pages/CryptoGuide"));
 const ConnectWallet = lazy(() => import("@/pages/ConnectWallet"));
 const RefundRequest = lazy(() => import("@/pages/RefundRequest"));
+const RecoverPayment = lazy(() => import("@/pages/RecoverPayment"));
 const RefundStatus = lazy(() => import("@/pages/RefundStatus"));
 const GamificationPage = lazy(() => import("@/pages/GamificationPage"));
 const ReferralCenter = lazy(() => import("@/pages/ReferralCenter"));
@@ -1555,6 +1556,16 @@ export const router = createBrowserRouter([
     element: (
       <ModuleLoader>
         <RefundRequest />
+      </ModuleLoader>
+    ),
+  },
+  {
+    // Self-service claim for orphan Privy checkout payments. Tied to the
+    // logged-in session's verified email.
+    path: "/recover-payment",
+    element: (
+      <ModuleLoader>
+        <RecoverPayment />
       </ModuleLoader>
     ),
   },

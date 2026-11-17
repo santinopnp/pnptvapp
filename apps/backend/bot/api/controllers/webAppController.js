@@ -4094,8 +4094,15 @@ const googleLoginCallback = async (req, res) => {
         const safeToLink = candidate.email_verified || !candidate.last_login_at;
         if (safeToLink) {
           userRow = candidate;
-          query('UPDATE users SET google_id = $1, updated_at = NOW() WHERE id = $2',
-            [googleId, candidate.id]).catch(() => {});
+          // Mark email_verified=true since Google just verified it. Required by
+          // the orphan-payment claim gate (verified-email ownership).
+          const emailVerified = googleUser.email_verified === true;
+          query(
+            `UPDATE users SET google_id = $1, email_verified = GREATEST(email_verified::int, $2::int)::boolean,
+                              updated_at = NOW() WHERE id = $3`,
+            [googleId, emailVerified ? 1 : 0, candidate.id]
+          ).catch(() => {});
+          if (emailVerified) candidate.email_verified = true;
         } else {
           // Email exists but it's not safe to auto-link (prior logins, unverified).
           // Cannot create a new account with the same email (unique constraint).
@@ -4123,14 +4130,17 @@ const googleLoginCallback = async (req, res) => {
 
       const firstName = (googleUser.given_name || googleUser.name?.split(' ')[0] || 'User').slice(0, 100);
       const username = `G${Date.now().toString(36).toUpperCase()}`;
+      // Google verified the email → persist email_verified=true so the user can
+      // immediately claim orphan checkout payments made before signup.
+      const emailVerified = googleUser.email_verified === true;
       const created = await query(
-        `INSERT INTO users (id, email, first_name, google_id, username, tier, created_at, updated_at)
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, 'free', NOW(), NOW())
+        `INSERT INTO users (id, email, first_name, google_id, username, tier, email_verified, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, 'free', $5, NOW(), NOW())
          RETURNING *`,
-        [googleEmail, firstName, googleId, username]
+        [googleEmail, firstName, googleId, username, emailVerified]
       );
       userRow = created.rows[0];
-      logger.info('Google OAuth: new user created', { userId: userRow.id, email: googleEmail });
+      logger.info('Google OAuth: new user created', { userId: userRow.id, email: googleEmail, emailVerified });
     }
 
     if (!userRow) {
@@ -4154,11 +4164,33 @@ const googleLoginCallback = async (req, res) => {
       [userRow.id]
     ).catch(() => {});
 
-    // Claim any orphan checkout payments made before this login
+    // Claim any orphan checkout payments made before this login. Await + surface
+    // the result so the frontend can show a "we found your payment" banner.
+    // Slack on error so humans can intervene if a user walks past their own paid access.
     if (userRow.email) {
-      const { claimPendingCheckoutPayments: claimForGoogle } = require('../../../services/privyCheckoutService');
-      claimForGoogle(String(userRow.id), userRow.email)
-        .catch(err => logger.error('[google-auth] claim failed', { userId: userRow.id, error: err.message }));
+      try {
+        const { claimPendingCheckoutPayments: claimForGoogle } = require('../../../services/privyCheckoutService');
+        const claimResult = await claimForGoogle(String(userRow.id), userRow.email);
+        if (claimResult?.claimed?.length) {
+          req.session.user.recentClaims = claimResult.claimed;
+          await new Promise(resolve => req.session.save(() => resolve()));
+          logger.info('[google-auth] orphan payments claimed', {
+            userId: userRow.id, count: claimResult.claimed.length,
+          });
+        }
+      } catch (err) {
+        logger.error('[google-auth] claim failed', { userId: userRow.id, error: err.message });
+        try {
+          const slackOps = require('../../../services/slackOpsService');
+          await slackOps.notifyPaymentFailed({
+            orderId: `google-claim-${userRow.id}`,
+            userId: userRow.id,
+            username: userRow.username,
+            reason: `Orphan claim threw during Google login: ${err.message}`,
+            provider: 'privy-checkout',
+          });
+        } catch { /* slack best-effort */ }
+      }
     }
 
     // Provision Matrix, default follows, etc.

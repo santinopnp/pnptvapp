@@ -251,9 +251,178 @@ export default function PaymentHealth() {
         <StuckDashTable items={data.stuck.dash.items} />
       </div>
 
+      {/* Privy Checkout orphans — rows the reconciler/orphan sweep couldn't attribute */}
+      <CheckoutOrphansPanel />
+
       <p className="text-xs text-zinc-500">
         Generated at {fmtTime(data.generated_at)}.
       </p>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CheckoutOrphansPanel — needs_review rows from /api/admin/checkout-payments/review
+// Confirm / reject actions call /api/admin/checkout-payments/:id/resolve
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface OrphanPayment {
+  id: number;
+  kind: string | null;
+  plan_id: string | null;
+  pnptv_user_id: string | null;
+  privy_user_id: string | null;
+  buyer_email: string | null;
+  amount_usd: string | number;
+  tx_hash: string | null;
+  status: string;
+  metadata: Record<string, unknown> | null;
+  created_at: string;
+}
+
+function CheckoutOrphansPanel() {
+  const [rows, setRows] = useState<OrphanPayment[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [resolveForm, setResolveForm] = useState<Record<number, { txHash: string; pnptvUserId: string; planId: string }>>({});
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setErr(null);
+    try {
+      const res = await fetch("/api/admin/checkout-payments/review", { credentials: "include" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setRows(Array.isArray(data.payments) ? data.payments : []);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "load failed");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const updateForm = (id: number, patch: Partial<{ txHash: string; pnptvUserId: string; planId: string }>) => {
+    setResolveForm((f) => {
+      const existing = f[id] || { txHash: "", pnptvUserId: "", planId: "" };
+      return { ...f, [id]: { ...existing, ...patch } };
+    });
+  };
+
+  const resolve = async (id: number, action: "confirm" | "reject") => {
+    if (busyId) return;
+    setBusyId(id);
+    try {
+      const form = resolveForm[id] || { txHash: "", pnptvUserId: "", planId: "" };
+      const body: Record<string, string> = { action };
+      if (action === "confirm") {
+        if (form.txHash.trim()) body.txHash = form.txHash.trim();
+        if (form.pnptvUserId.trim()) body.pnptvUserId = form.pnptvUserId.trim();
+        if (form.planId.trim()) body.planId = form.planId.trim();
+      }
+      const res = await fetch(`/api/admin/checkout-payments/${id}/resolve`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.ok !== true) {
+        alert(`Resolve failed: ${data?.error || res.statusText}`);
+      } else {
+        await load();
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="rounded-lg bg-zinc-900 border border-zinc-800 p-4">
+      <div className="flex items-center justify-between mb-3">
+        <h2 className="text-sm uppercase tracking-wide text-zinc-400">
+          Checkout orphans (needs_review) — {rows.length}
+        </h2>
+        <button
+          onClick={load}
+          className="px-3 py-1 bg-zinc-800 hover:bg-zinc-700 rounded text-xs"
+          disabled={loading}
+        >
+          {loading ? "…" : "Refresh"}
+        </button>
+      </div>
+      {err && <p className="text-sm text-red-400">{err}</p>}
+      {!err && !loading && rows.length === 0 && (
+        <p className="text-sm text-zinc-400 italic">No payments awaiting review. ✓</p>
+      )}
+      {rows.length > 0 && (
+        <div className="space-y-3">
+          {rows.map((r) => {
+            const f = resolveForm[r.id] || { txHash: "", pnptvUserId: "", planId: "" };
+            const isOnramp = typeof r.metadata?.mode === "string" && r.metadata.mode === "onramp";
+            return (
+              <div key={r.id} className="border border-zinc-800 rounded-md p-3 bg-zinc-950/40 space-y-2">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
+                  <span className="font-mono text-zinc-300">#{r.id}</span>
+                  <span className="text-zinc-400">{r.kind || "plan"}</span>
+                  <span className="text-zinc-400">plan:</span>
+                  <span className="font-mono text-zinc-300">{r.plan_id || "—"}</span>
+                  <span className="text-zinc-400">${Number(r.amount_usd).toFixed(2)}</span>
+                  <span className="text-zinc-400">{fmtTime(r.created_at)}</span>
+                </div>
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
+                  <span className="text-zinc-500">buyer:</span>
+                  <span className="text-zinc-300">{r.buyer_email || "—"}</span>
+                  <span className="text-zinc-500">pnptv:</span>
+                  <span className="font-mono text-zinc-300">{truncate(r.pnptv_user_id, 18)}</span>
+                  <span className="text-zinc-500">privy:</span>
+                  <span className="font-mono text-zinc-300">{truncate(r.privy_user_id, 18)}</span>
+                  <span className="text-zinc-500">tx:</span>
+                  <span className="font-mono text-zinc-300">{truncate(r.tx_hash, 18)}</span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-1">
+                  <input
+                    placeholder={isOnramp ? "tx_hash (required for on-ramp)" : "tx_hash (optional)"}
+                    value={f.txHash}
+                    onChange={(e) => updateForm(r.id, { txHash: e.target.value })}
+                    className="text-xs font-mono px-2 py-1.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-200 placeholder:text-zinc-600"
+                  />
+                  <input
+                    placeholder="pnptv user id (optional override)"
+                    value={f.pnptvUserId}
+                    onChange={(e) => updateForm(r.id, { pnptvUserId: e.target.value })}
+                    className="text-xs font-mono px-2 py-1.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-200 placeholder:text-zinc-600"
+                  />
+                  <input
+                    placeholder="plan_id (optional override)"
+                    value={f.planId}
+                    onChange={(e) => updateForm(r.id, { planId: e.target.value })}
+                    className="text-xs font-mono px-2 py-1.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-200 placeholder:text-zinc-600"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => resolve(r.id, "confirm")}
+                    disabled={busyId === r.id}
+                    className="px-3 py-1.5 text-xs rounded bg-emerald-900/50 hover:bg-emerald-900 border border-emerald-800 text-emerald-200 disabled:opacity-50"
+                  >
+                    {busyId === r.id ? "…" : "Confirm & fulfill"}
+                  </button>
+                  <button
+                    onClick={() => resolve(r.id, "reject")}
+                    disabled={busyId === r.id}
+                    className="px-3 py-1.5 text-xs rounded bg-red-900/40 hover:bg-red-900 border border-red-800 text-red-200 disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

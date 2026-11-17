@@ -1727,9 +1727,38 @@ async function sendTreasuryUsdcTransfer({ toAddress, amountUsd, reference, trigg
  * @param {string|null} email
  */
 async function claimPendingCheckoutPayments(pnptvUserId, email) {
-  if (!pnptvUserId || !email || !/.+@.+\..+/.test(email)) return;
+  const result = { claimed: [], skipped: 0, reason: null };
+  if (!pnptvUserId || !email || !/.+@.+\..+/.test(email)) {
+    result.reason = 'invalid_args';
+    return result;
+  }
+  const emailLc = email.toLowerCase().trim();
 
   try {
+    // Identity gate: the user's stored email must match the claim email AND
+    // be verified. Blocks a stranger who signs up with a victim's email from
+    // claiming their payment.
+    const { rows: ownerRows } = await query(
+      `SELECT lower(email) AS email_lc, COALESCE(email_verified, false) AS email_verified
+         FROM users WHERE id = $1`,
+      [String(pnptvUserId)]
+    );
+    const owner = ownerRows[0];
+    if (!owner) {
+      result.reason = 'user_not_found';
+      return result;
+    }
+    if (owner.email_lc !== emailLc) {
+      logger.info('[privyCheckout] claim gated: email mismatch', { pnptvUserId });
+      result.reason = 'email_mismatch';
+      return result;
+    }
+    if (!owner.email_verified) {
+      logger.info('[privyCheckout] claim gated: email not verified', { pnptvUserId });
+      result.reason = 'email_unverified';
+      return result;
+    }
+
     const { rows: unclaimed } = await query(
       `SELECT id, plan_id, amount_usd
          FROM checkout_payments
@@ -1738,7 +1767,7 @@ async function claimPendingCheckoutPayments(pnptvUserId, email) {
           AND lower(buyer_email) = $1
           AND created_at > NOW() - INTERVAL '90 days'
         LIMIT 10`,
-      [email.toLowerCase().trim()]
+      [emailLc]
     );
 
     for (const payment of unclaimed) {
@@ -1748,9 +1777,12 @@ async function claimPendingCheckoutPayments(pnptvUserId, email) {
           `UPDATE checkout_payments SET pnptv_user_id = $1 WHERE id = $2 AND pnptv_user_id IS NULL`,
           [String(pnptvUserId), payment.id]
         );
-        if (rowCount === 0) continue;
+        if (rowCount === 0) { result.skipped += 1; continue; }
 
         await fulfillCheckoutPayment(payment.id);
+        result.claimed.push({
+          id: payment.id, planId: payment.plan_id, amountUsd: payment.amount_usd,
+        });
         logger.info('[privyCheckout] checkout payment auto-claimed', {
           checkoutPaymentId: payment.id, planId: payment.plan_id, amountUsd: payment.amount_usd, pnptvUserId,
         });
@@ -1764,11 +1796,14 @@ async function claimPendingCheckoutPayments(pnptvUserId, email) {
         logger.warn('[privyCheckout] claimPendingCheckoutPayments inner error', {
           paymentId: payment.id, err: innerErr.message,
         });
+        result.skipped += 1;
       }
     }
   } catch (err) {
     logger.warn('[privyCheckout] claimPendingCheckoutPayments failed', { err: err.message });
+    result.reason = 'error';
   }
+  return result;
 }
 
 /**
