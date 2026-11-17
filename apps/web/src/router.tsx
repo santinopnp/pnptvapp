@@ -1597,8 +1597,17 @@ export const router = createBrowserRouter([
   // Public alias — /lifetime → /subscribe (offer closed)
   { path: "/lifetime", element: <Navigate to="/subscribe" replace /> },
   { path: "/lifetime100b", element: <Navigate to="/yearly50" replace /> },
-  // lifetime50 offer closed 2026-11-10 — redirect to current $100 lifetime page
-  { path: "/lifetime50", element: <Navigate to="/lifetime100" replace /> },
+  // lifetime50 offer re-opened 2026-11-17 (indefinite $50 flash — marketed as 6h/10 spots).
+  // Component (Lifetime100.tsx) auto-detects the path and swaps to PLAN_CONFIGS.lifetime50.
+  // Backend enforces via FLASH50_ENABLED + window env vars.
+  {
+    path: "/lifetime50",
+    element: (
+      <ModuleLoader>
+        <Lifetime100 />
+      </ModuleLoader>
+    ),
+  },
   { path: "/nequinegocios", element: <Navigate to="/subscribe" replace /> },
   { path: "/mercadopago", element: <Navigate to="/subscribe" replace /> },
   {
