@@ -1,7 +1,9 @@
 const { getRedis } = require('../../../config/redis');
 const logger = require('../../../utils/logger');
 
-const REDIS_KEY = 'pnpapp:creator:program:paused';
+// Stored under the shared ioredis keyPrefix 'pnpapp:' → final Redis key is
+// 'pnpapp:creator:program:paused'. Do not prefix it again here.
+const REDIS_KEY = 'creator:program:paused';
 
 async function isCreatorProgramPaused() {
   try {
