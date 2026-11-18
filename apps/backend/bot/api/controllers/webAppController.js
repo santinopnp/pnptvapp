@@ -623,6 +623,15 @@ const MAGIC_LINK_TTL = 900; // 15 minutes
 
 const APP_ORIGIN = () => getCanonicalWebOrigin();
 
+// Accept only safe same-origin relative paths. Anything protocol-relative
+// (`//evil.com/…`), absolute (`https://…`), or non-string falls back to `/`
+// so a tampered return_to can never bounce the user to an attacker domain.
+function sanitizeReturnTo(url) {
+  if (!url || typeof url !== 'string') return '/';
+  if (url.startsWith('/') && !url.startsWith('//')) return url;
+  return '/';
+}
+
 const magicLinkStart = async (req, res) => {
   try {
     const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
