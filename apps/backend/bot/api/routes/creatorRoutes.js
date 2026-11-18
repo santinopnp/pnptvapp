@@ -9,8 +9,10 @@ const creatorPayoutController = require('../controllers/creatorPayoutController'
 const authGuard = require('../middleware/authGuard');
 const creatorGuard = require('../middleware/creatorGuard');
 const { creatorLockGuard } = require('../middleware/creatorGuard');
+const { creatorProgramGate, REDIS_KEY: CREATOR_PROGRAM_PAUSED_KEY, isCreatorProgramPaused } = require('../middleware/creatorProgramGate');
 const roleGuard = require('../middleware/roleGuard');
 const { adminGuard } = require('../../../middleware/guards');
+const { getRedis } = require('../../../config/redis');
 
 // M-03: rate-limit identity submission — 5 attempts per user per hour
 const identitySubmitLimiter = rateLimit({
@@ -204,7 +206,7 @@ function identity2257ErrorHandler(err, _req, res, next) {
 router.get('/eligibility', authGuard, creatorController.getEligibility);
 
 // Enrollment flow (replaces old /activate for new users)
-router.post('/enroll', authGuard, identitySubmitLimiter, enrollmentUpload.single('idDocument'), enrollmentErrorHandler, creatorController.submitEnrollment);
+router.post('/enroll', authGuard, creatorProgramGate, identitySubmitLimiter, enrollmentUpload.single('idDocument'), enrollmentErrorHandler, creatorController.submitEnrollment);
 router.get('/enrollment', authGuard, creatorController.getEnrollment);
 
 // Legacy direct activation — admin-only; bypasses KYC enrollment flow
@@ -409,6 +411,32 @@ router.delete('/invite-links/:code', authGuard, creatorGuard, async (req, res) =
     const ok = await inviteLinkService.deactivateLink(req.params.code, req.session.userId);
     if (!ok) return res.status(404).json({ success: false, error: 'Link not found or not owned by you' });
     res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ── Creator program global kill-switch (admin) ────────────────────────────────
+router.get('/program/status', authGuard, adminGuard, async (_req, res) => {
+  try {
+    const paused = await isCreatorProgramPaused();
+    res.json({ success: true, paused });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+router.post('/program/pause', authGuard, adminGuard, async (_req, res) => {
+  try {
+    await getRedis().set(CREATOR_PROGRAM_PAUSED_KEY, '1');
+    res.json({ success: true, paused: true });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+router.post('/program/resume', authGuard, adminGuard, async (_req, res) => {
+  try {
+    await getRedis().del(CREATOR_PROGRAM_PAUSED_KEY);
+    res.json({ success: true, paused: false });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

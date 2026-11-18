@@ -1,6 +1,7 @@
 const express = require('express');
 const authGuard = require('../middleware/authGuard');
 const roleGuard = require('../middleware/roleGuard');
+const { creatorProgramGate } = require('../middleware/creatorProgramGate');
 const { query } = require('../../../config/postgres');
 const { sendNotificationViaTelegram } = require('../../../services/notificationBotDelivery');
 const PermissionService = require('../../../services/permissionService');
@@ -60,7 +61,7 @@ router.get('/status', async (req, res) => {
  * POST /api/casting/apply
  * Submit a casting application
  */
-router.post('/apply', async (req, res) => {
+router.post('/apply', creatorProgramGate, async (req, res) => {
   try {
     const userId = String(req.session.user.id);
 
