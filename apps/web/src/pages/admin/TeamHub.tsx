@@ -67,8 +67,15 @@ export default function TeamHub() {
         fetch("/api/team/members", { credentials: "include" }),
         fetch("/api/team/approvals?status=pending", { credentials: "include" }),
       ]);
-      if (mRes.ok) setMembers(await mRes.json());
-      if (aRes.ok) setApprovals(await aRes.json());
+      if (mRes.ok) {
+        const body = await mRes.json();
+        // Backend wraps rows as { success, members }; tolerate raw arrays too.
+        setMembers(Array.isArray(body) ? body : (body?.members ?? []));
+      }
+      if (aRes.ok) {
+        const body = await aRes.json();
+        setApprovals(Array.isArray(body) ? body : (body?.approvals ?? []));
+      }
     } finally {
       setLoading(false);
     }
