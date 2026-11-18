@@ -619,7 +619,7 @@ const telegramConfirmLogin = async (telegramUser, token) => {
 // exists. Tokens are single-use, 15 min TTL, scoped to the specific user_id.
 
 const MAGIC_LINK_PREFIX = 'magic_link:';
-const MAGIC_LINK_TTL = 900; // 15 minutes
+const MAGIC_LINK_TTL = 1800; // 30 minutes
 
 const APP_ORIGIN = () => getCanonicalWebOrigin();
 
