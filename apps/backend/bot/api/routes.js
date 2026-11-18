@@ -21039,6 +21039,137 @@ app.get('/api/webapp/stage-tv/status', requireSessionAuth, (req, res) => {
     res.json({ success: true, items: shaped, total });
   }));
 
+  // GET /api/webapp/admin/prime-videos/bunny-preview?guid=<guid> — verify a Bunny GUID before import
+  app.get('/api/webapp/admin/prime-videos/bunny-preview', adminGuard, asyncHandler(async (req, res) => {
+    const guid = (req.query.guid || '').toString().trim();
+    if (!guid) return res.status(400).json({ success: false, error: 'guid is required' });
+
+    const libraryId = process.env.BUNNY_STREAM_LIBRARY_ID || '814031';
+    const apiKey    = process.env.BUNNY_STREAM_API_KEY    || '';
+    const cdnHost   = process.env.BUNNY_STREAM_CDN_HOSTNAME || 'vz-96f9ec47-527.b-cdn.net';
+
+    // Check for existing import first
+    const { rows: existing } = await getPool().query(
+      `SELECT id FROM channel_videos WHERE bunny_guid = $1 LIMIT 1`,
+      [guid]
+    );
+    if (existing.length > 0) {
+      return res.json({ guid, available: false, error: 'Already imported' });
+    }
+
+    let bunnyRes;
+    try {
+      bunnyRes = await fetch(`https://video.bunnycdn.com/library/${libraryId}/videos/${guid}`, {
+        headers: { AccessKey: apiKey },
+      });
+    } catch (fetchErr) {
+      logger.error('[bunny-preview] fetch error', { guid, error: fetchErr.message });
+      return res.status(502).json({ success: false, error: 'Failed to reach Bunny API' });
+    }
+
+    if (bunnyRes.status === 404) {
+      return res.json({ guid, available: false, error: 'Video not found in Bunny library' });
+    }
+    if (!bunnyRes.ok) {
+      return res.status(502).json({ success: false, error: `Bunny API returned ${bunnyRes.status}` });
+    }
+
+    const video = await bunnyRes.json();
+    const available = video.status === 4;
+
+    return res.json({
+      guid:          video.guid || guid,
+      title:         video.title || '',
+      status:        video.status,
+      available,
+      thumbnailUrl:  `https://${cdnHost}/${guid}/thumbnail.jpg`,
+      duration:      Number(video.length) > 0 ? Math.round(Number(video.length)) : null,
+    });
+  }));
+
+  // POST /api/webapp/admin/prime-videos/import-bunny — import an existing Bunny GUID as a draft
+  app.post('/api/webapp/admin/prime-videos/import-bunny', adminGuard, asyncHandler(async (req, res) => {
+    const guid        = (req.body?.guid        || '').toString().trim();
+    const title       = (req.body?.title       || '').toString().trim();
+    const description = req.body?.description  ? String(req.body.description).trim() : null;
+    const tags        = Array.isArray(req.body?.tags) ? req.body.tags.map(String) : [];
+
+    if (!guid)  return res.status(400).json({ success: false, error: 'guid is required' });
+    if (!title) return res.status(400).json({ success: false, error: 'title is required' });
+
+    const libraryId = process.env.BUNNY_STREAM_LIBRARY_ID || '814031';
+    const apiKey    = process.env.BUNNY_STREAM_API_KEY    || '';
+    const cdnHost   = process.env.BUNNY_STREAM_CDN_HOSTNAME || 'vz-96f9ec47-527.b-cdn.net';
+
+    // Check for duplicate before hitting Bunny
+    const { rows: existing } = await getPool().query(
+      `SELECT id FROM channel_videos WHERE bunny_guid = $1 LIMIT 1`,
+      [guid]
+    );
+    if (existing.length > 0) {
+      return res.status(409).json({ success: false, error: 'Video already imported (duplicate bunny_guid)' });
+    }
+
+    // Confirm video exists and is ready on Bunny
+    let bunnyRes;
+    try {
+      bunnyRes = await fetch(`https://video.bunnycdn.com/library/${libraryId}/videos/${guid}`, {
+        headers: { AccessKey: apiKey },
+      });
+    } catch (fetchErr) {
+      logger.error('[bunny-import] fetch error', { guid, error: fetchErr.message });
+      return res.status(502).json({ success: false, error: 'Failed to reach Bunny API' });
+    }
+
+    if (bunnyRes.status === 404) {
+      return res.status(404).json({ success: false, error: 'Video not found in Bunny library' });
+    }
+    if (!bunnyRes.ok) {
+      return res.status(502).json({ success: false, error: `Bunny API returned ${bunnyRes.status}` });
+    }
+
+    const video = await bunnyRes.json();
+    if (video.status !== 4) {
+      return res.status(422).json({ success: false, error: `Video is not ready (Bunny status ${video.status})` });
+    }
+
+    const durationSec = Number(video.length) > 0 ? Math.round(Number(video.length)) : null;
+    const videoUrl    = `https://${cdnHost}/${guid}/playlist.m3u8`;
+    const thumbUrl    = `https://${cdnHost}/${guid}/thumbnail.jpg`;
+    const libIdInt    = parseInt(libraryId, 10);
+
+    const { rows: newRows } = await getPool().query(
+      `INSERT INTO channel_videos
+         (channel_id, uploader_id, title, description, tags, status,
+          bunny_guid, bunny_library_id, video_url, thumbnail_url, duration_sec)
+       VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7, $8, $9, $10)
+       RETURNING *`,
+      [209, '8599671840', title, description, tags, guid, libIdInt, videoUrl, thumbUrl, durationSec]
+    );
+
+    const newRow = newRows[0];
+    logger.info('[bunny-import] video imported', { guid, id: newRow.id, title });
+
+    return res.json({
+      success: true,
+      video: {
+        id:            newRow.id,
+        title:         newRow.title,
+        description:   newRow.description,
+        status:        newRow.status,
+        tags:          newRow.tags || [],
+        duration_sec:  newRow.duration_sec,
+        is_featured:   newRow.is_featured ?? false,
+        thumbnail_url: newRow.thumbnail_url,
+        video_url:     newRow.video_url,
+        bunny_guid:    newRow.bunny_guid,
+        bunny_library_id: newRow.bunny_library_id ? Number(newRow.bunny_library_id) : null,
+        channel_id:    newRow.channel_id,
+        created_at:    newRow.created_at,
+      },
+    });
+  }));
+
   // PATCH /api/webapp/admin/prime-videos/:id — update fields via channelVideoService
   app.patch('/api/webapp/admin/prime-videos/:id', adminGuard, asyncHandler(async (req, res) => {
     const id = parseInt(req.params.id, 10);

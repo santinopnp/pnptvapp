@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChannelVideo,
   listAdminPrimeVideos,
@@ -7,6 +7,8 @@ import {
   generatePrimeVideoTitle,
   suggestPrimeVideoTags,
   getChannelTagTaxonomy,
+  previewBunnyVideo,
+  importBunnyVideo,
 } from "@/lib/api";
 import { UploadVideoButton } from "@/components/channels/UploadVideoButton";
 
@@ -96,6 +98,82 @@ export default function PrimeChannel() {
     try { localStorage.setItem("pnptv:admin:primeGridCols", String(n)); } catch { /* ignore */ }
   };
   const [toast, setToast] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
+
+  // --- Import from Bunny state ---
+  const [importOpen, setImportOpen] = useState(false);
+  const [importGuid, setImportGuid] = useState("");
+  const [importPreview, setImportPreview] = useState<{
+    guid: string; title: string; status: number; available: boolean;
+    thumbnailUrl?: string; duration?: number; error?: string;
+  } | null>(null);
+  const [importTitle, setImportTitle] = useState("");
+  const [importDescription, setImportDescription] = useState("");
+  const [importLoading, setImportLoading] = useState(false);
+  const [importSaving, setImportSaving] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSuccess, setImportSuccess] = useState(false);
+  const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (collapseTimerRef.current) clearTimeout(collapseTimerRef.current);
+    };
+  }, []);
+
+  async function handleBunnyPreview() {
+    const guid = importGuid.trim();
+    if (!guid) return;
+    setImportLoading(true);
+    setImportPreview(null);
+    setImportError(null);
+    setImportTitle("");
+    try {
+      const data = await previewBunnyVideo(guid);
+      setImportPreview(data);
+      if (data.available) {
+        setImportTitle(data.title || "");
+      } else {
+        setImportError(data.error || "Video not available");
+      }
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : "Preview failed");
+    } finally {
+      setImportLoading(false);
+    }
+  }
+
+  async function handleBunnyImport() {
+    if (!importPreview?.available) return;
+    const title = importTitle.trim();
+    if (!title) {
+      setImportError("Title is required");
+      return;
+    }
+    setImportSaving(true);
+    setImportError(null);
+    try {
+      const res = await importBunnyVideo({
+        guid: importPreview.guid,
+        title,
+        description: importDescription.trim() || undefined,
+      });
+      setImportSuccess(true);
+      setImportGuid("");
+      setImportPreview(null);
+      setImportTitle("");
+      setImportDescription("");
+      setToast({ kind: "ok", msg: `"${res.video.title}" imported as draft.` });
+      await load();
+      collapseTimerRef.current = setTimeout(() => {
+        setImportOpen(false);
+        setImportSuccess(false);
+      }, 2000);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : "Import failed");
+    } finally {
+      setImportSaving(false);
+    }
+  }
 
   useEffect(() => {
     if (!toast) return;
@@ -280,6 +358,140 @@ export default function PrimeChannel() {
             The Grok buttons (title, description, tags) will return fallback/default output until the xAI account is topped up.
           </span>
         </div>
+      </div>
+
+      {/* Import from Bunny */}
+      <div className="rounded-xl bg-pnp-surface border border-pnp-border overflow-hidden">
+        <button
+          type="button"
+          onClick={() => {
+            setImportOpen((prev) => !prev);
+            if (importOpen) {
+              setImportPreview(null);
+              setImportError(null);
+              setImportSuccess(false);
+            }
+          }}
+          className="w-full flex items-center justify-between px-4 py-3 text-sm font-semibold text-pnp-textPrimary hover:bg-pnp-surfaceHover transition"
+        >
+          <span className="flex items-center gap-2">
+            <svg className="w-4 h-4 text-pnp-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Import from Bunny
+          </span>
+          <svg
+            className={`w-4 h-4 text-pnp-textSecondary transition-transform ${importOpen ? "rotate-180" : ""}`}
+            fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        </button>
+
+        {importOpen && (
+          <div className="px-4 pb-4 pt-1 border-t border-pnp-border space-y-4">
+            {/* GUID row */}
+            <div className="flex gap-2 items-end">
+              <div className="flex-1">
+                <label className="block text-xs text-pnp-textSecondary mb-1">Bunny Video GUID</label>
+                <input
+                  id="pnp-bunny-guid"
+                  type="text"
+                  placeholder="e.g. a1b2c3d4-0000-0000-0000-000000000000"
+                  value={importGuid}
+                  onChange={(e) => {
+                    setImportGuid(e.target.value);
+                    setImportPreview(null);
+                    setImportError(null);
+                    setImportSuccess(false);
+                  }}
+                  onKeyDown={(e) => { if (e.key === "Enter") handleBunnyPreview(); }}
+                  className="w-full px-3 py-2 text-sm rounded-lg bg-pnp-background border border-pnp-border text-pnp-textPrimary placeholder-pnp-textSecondary focus:outline-none focus:border-pnp-accent"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleBunnyPreview}
+                disabled={!importGuid.trim() || importLoading}
+                className="px-4 py-2 text-sm rounded-lg bg-pnp-accent text-white font-medium disabled:opacity-40 hover:opacity-90 transition shrink-0"
+              >
+                {importLoading ? "Checking..." : "Preview"}
+              </button>
+            </div>
+
+            {/* Preview card */}
+            {importPreview && importPreview.available && (
+              <div className="flex gap-3 p-3 rounded-lg bg-pnp-background border border-pnp-border">
+                {importPreview.thumbnailUrl && (
+                  <img
+                    src={importPreview.thumbnailUrl}
+                    alt="thumbnail"
+                    className="w-28 h-16 object-cover rounded-md shrink-0 bg-black"
+                  />
+                )}
+                <div className="flex-1 min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs px-1.5 py-0.5 rounded bg-green-500/15 text-green-300 border border-green-500/30 font-medium">
+                      Ready
+                    </span>
+                    {importPreview.duration != null && (
+                      <span className="text-xs text-pnp-textSecondary">{fmtDuration(importPreview.duration)}</span>
+                    )}
+                  </div>
+                  <p className="text-xs text-pnp-textSecondary truncate">{importPreview.guid}</p>
+                </div>
+              </div>
+            )}
+
+            {/* Title field — shown after preview */}
+            {importPreview?.available && (
+              <>
+                <div>
+                  <label className="block text-xs text-pnp-textSecondary mb-1">Title</label>
+                  <input
+                    id="pnp-bunny-title"
+                    type="text"
+                    placeholder="Video title"
+                    value={importTitle}
+                    onChange={(e) => setImportTitle(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg bg-pnp-background border border-pnp-border text-pnp-textPrimary placeholder-pnp-textSecondary focus:outline-none focus:border-pnp-accent"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-pnp-textSecondary mb-1">Description <span className="text-pnp-textSecondary/60">(optional)</span></label>
+                  <input
+                    id="pnp-bunny-description"
+                    type="text"
+                    placeholder="Short description"
+                    value={importDescription}
+                    onChange={(e) => setImportDescription(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg bg-pnp-background border border-pnp-border text-pnp-textPrimary placeholder-pnp-textSecondary focus:outline-none focus:border-pnp-accent"
+                  />
+                </div>
+              </>
+            )}
+
+            {/* Error */}
+            {importError && (
+              <p className="text-xs text-red-400">{importError}</p>
+            )}
+
+            {/* Success */}
+            {importSuccess && (
+              <p className="text-xs text-green-400">Imported successfully. Collapsing...</p>
+            )}
+
+            {/* Import button */}
+            <button
+              type="button"
+              onClick={handleBunnyImport}
+              disabled={!importPreview?.available || !importTitle.trim() || importSaving || importSuccess}
+              className="px-4 py-2 text-sm rounded-lg bg-pnp-accent text-white font-medium disabled:opacity-40 hover:opacity-90 transition"
+            >
+              {importSaving ? "Importing..." : "Import as Draft"}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Filters */}
