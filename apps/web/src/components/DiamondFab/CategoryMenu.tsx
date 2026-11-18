@@ -3,7 +3,6 @@ import { router } from "@/router";
 import { useAuth } from "@/hooks/useAuth";
 import { useRushBalance } from "@/hooks/useRushBalance";
 import { useBuyRush } from "@/context/BuyRushContext";
-import { useBookCall } from "@/context/BookCallContext";
 
 interface CategoryMenuProps {
   open: boolean;
@@ -32,7 +31,6 @@ export function CategoryMenu({ open, onClose }: CategoryMenuProps) {
   const { user, isAuthenticated } = useAuth();
   const { regularBalance } = useRushBalance();
   const buyRush = useBuyRush();
-  const bookCall = useBookCall();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const firstTileRef = useRef<HTMLButtonElement | null>(null);
 
@@ -90,7 +88,7 @@ export function CategoryMenu({ open, onClose }: CategoryMenuProps) {
         glyph: "📞",
         onTap: () => {
           onClose();
-          bookCall.open();
+          router.navigate("/book/SantinoFurioso");
         },
       },
       {
@@ -106,7 +104,7 @@ export function CategoryMenu({ open, onClose }: CategoryMenuProps) {
         },
       },
     ];
-  }, [user?.isLifetimePrime, user?.label, regularBalance, onClose, bookCall, buyRush]);
+  }, [user?.isLifetimePrime, user?.label, regularBalance, onClose, buyRush]);
 
   if (!open) return null;
 

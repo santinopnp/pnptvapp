@@ -3055,8 +3055,6 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
   const [homeRushBalance, setHomeRushBalance] = useState<number | null>(null);
   const [homePlansError, setHomePlansError] = useState<string | null>(null);
   const [selectedHomePlan, setSelectedHomePlan] = useState<SubscriptionPlan | null>(null);
-  const [homeCallOpen, setHomeCallOpen] = useState(false);
-  const [homeCallLexOpen, setHomeCallLexOpen] = useState(false);
   const [widgetPromo, setWidgetPromo] = useState<WidgetPromo | null>(null);
   const [availablePerformers, setAvailablePerformers] = useState<AvailablePerformer[]>([]);
   const formatLocalPrice = useLocalPrice();
@@ -3628,7 +3626,7 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
                           <div className="mt-1 pt-1.5 border-t border-white/[0.06] space-y-1.5">
                             <button
                               type="button"
-                              onClick={() => { setHomePanelOpen(false); setHomeCallOpen(true); }}
+                              onClick={() => { setHomePanelOpen(false); navigate("/book/SantinoFurioso"); }}
                               className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border text-left transition active:scale-[0.98] hover:bg-white/[0.06]"
                               style={{ borderColor: "rgba(255,255,255,0.1)", background: "rgba(255,255,255,0.03)" }}
                             >
@@ -3649,7 +3647,7 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
                             </button>
                             <button
                               type="button"
-                              onClick={() => { setHomePanelOpen(false); setHomeCallLexOpen(true); }}
+                              onClick={() => { setHomePanelOpen(false); navigate("/book/PNPLATINOBOY"); }}
                               className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border text-left transition active:scale-[0.98] hover:bg-white/[0.06]"
                               style={{ borderColor: "rgba(255,255,255,0.1)", background: "rgba(255,255,255,0.03)" }}
                             >
@@ -3766,41 +3764,6 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
           </WalletBoundary>
         )}
 
-        {/* Book a call with Santino — triggered from the home panel */}
-        {homeCallOpen && (
-          <Suspense fallback={null}>
-            <LazyBookCallModal
-              open={homeCallOpen}
-              onClose={() => setHomeCallOpen(false)}
-              creator={{
-                id: "8599671840",
-                username: "SantinoFurioso",
-                photo_url: null,
-                creator_type: "full_time",
-                creator_price_usd: 0,
-              }}
-              isOnline={true}
-            />
-          </Suspense>
-        )}
-
-        {/* Book a call with Lex — triggered from the home panel */}
-        {homeCallLexOpen && (
-          <Suspense fallback={null}>
-            <LazyBookCallModal
-              open={homeCallLexOpen}
-              onClose={() => setHomeCallLexOpen(false)}
-              creator={{
-                id: "8f5f4dd1-7bdb-4571-b026-e09d91113c91",
-                username: "PNPLATINOBOY",
-                photo_url: null,
-                creator_type: "full_time",
-                creator_price_usd: 0,
-              }}
-              isOnline={true}
-            />
-          </Suspense>
-        )}
       </>
     );
   }
@@ -4217,11 +4180,6 @@ function useLocalPrice() {
 
   return format;
 }
-
-// Lazy-load BookCallModal for the "Book a call with Santino" entry in the home panel.
-const LazyBookCallModal = lazy(() =>
-  import("@/components/creators/BookCallModal").then((m) => ({ default: m.BookCallModal }))
-);
 
 // REMOVED 2026-05-01 — FloatingMainStagePlayer (220×130 fixed PiP video).
 // Replaced by MainStageLiveBanner mounted on Home / Live / Chat pages.
