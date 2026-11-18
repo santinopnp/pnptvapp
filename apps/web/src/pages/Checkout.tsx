@@ -4,7 +4,6 @@ import {
   PrivyProvider,
   usePrivy,
   useLoginWithEmail,
-  useLoginWithOAuth,
   useDepositFunds,
   useWallets,
 } from "@privy-io/react-auth";
@@ -620,140 +619,26 @@ function TokenPackageStep({ packages, loading, initialPkgId, onSelect }: TokenPa
 interface AccountStepProps {
   onDone: () => void;
   onEmailCapture: (email: string) => void;
-  /** Email pre-filled from the user's existing PNPtv session profile */
-  initialEmail?: string;
-  /** When set, renders a "Logged in as" confirmation banner at the top */
-  loggedInEmail?: string | null;
-  /** Session's last login method. When "google" we fast-path to Privy's Google
-   * OAuth (one-click, no OTP) instead of auto-sending an email code. */
-  lastLoginMethod?: string | null;
 }
 
-// Returns true (account exists), false (confirmed no account), or null (network/server error — uncertain).
-// Aborts after 5s and treats that as uncertain (null) rather than blocking the user.
-async function checkPnptvAccount(email: string): Promise<boolean | null> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  try {
-    const res = await fetch(`/api/checkout/account-check?email=${encodeURIComponent(email)}`, {
-      credentials: "include",
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data.hasAccount === true;
-  } catch (e) {
-    if (e instanceof Error && e.name === "AbortError") return null;
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail, lastLoginMethod }: AccountStepProps) {
+function AccountStep({ onDone, onEmailCapture }: AccountStepProps) {
   const { ready, authenticated, user } = usePrivy();
   const { sendCode, loginWithCode, state } = useLoginWithEmail();
-  const [googleLoading, setGoogleLoading] = useState(false);
-  const [googleError, setGoogleError] = useState<string | null>(null);
-  // Hoisted ahead of useLoginWithOAuth because its onError closure sets it.
-  const [googleFastPathFailed, setGoogleFastPathFailed] = useState(false);
-  const { initOAuth } = useLoginWithOAuth({
-    onComplete: () => { setGoogleLoading(false); setGoogleError(null); },
-    onError: () => {
-      setGoogleLoading(false);
-      setGoogleError("Google sign-in failed. Use your email below.");
-      // If this error came from the Google-session fast-path, trigger the OTP
-      // fallback so the user is never stranded on an unusable button.
-      setGoogleFastPathFailed(true);
-    },
-  });
 
-  const [email, setEmail] = useState(initialEmail);
+  const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
-  const [noAccountEmail, setNoAccountEmail] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [loggedInBannerDismissed, setLoggedInBannerDismissed] = useState(false);
-  // When the typed email doesn't match the user's logged-in session email,
-  // we pause and ask the user to confirm — prevents silent orphan payments
-  // from typos (e.g. "alice@gmai.com" instead of "alice@gmail.com").
-  const [mismatchPending, setMismatchPending] = useState<string | null>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
-  const accountCheckedRef = useRef(false);
 
-  // After Privy auth, verify the email has a PNPtv account before proceeding.
-  // null result (network/server error) is treated as "uncertain" → proceed rather than block.
-  const proceedIfAccountExists = useCallback(async (resolvedEmail: string) => {
-    setChecking(true);
-    const result = await checkPnptvAccount(resolvedEmail);
-    setChecking(false);
-    if (result !== false) {
-      onEmailCapture(resolvedEmail);
-      onDone();
-    } else {
-      setNoAccountEmail(resolvedEmail);
-    }
-  }, [onDone, onEmailCapture]);
-
-  // Skip step if already authenticated via Privy
+  // Skip step if already authenticated
   useEffect(() => {
     if (!ready || !authenticated) return;
-    if (accountCheckedRef.current) return;
-    accountCheckedRef.current = true;
     const emailAccount = user?.linkedAccounts?.find(
       (a): a is { type: "email"; address: string } & typeof a => a.type === "email",
     );
-    const resolvedEmail = emailAccount?.address || email;
-    if (resolvedEmail) void proceedIfAccountExists(resolvedEmail);
-    else onDone();
+    if (emailAccount?.address) onEmailCapture(emailAccount.address);
+    onDone();
   }, [ready, authenticated]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // For Google-login users, surface a one-click "Continue with Google" card
-  // instead of auto-sending an OTP. The browser is already signed into Google
-  // so Privy's OAuth flow returns in ~2s with no inbox step. Non-Google users
-  // get the Phase 1 auto-OTP behavior. If the user dismisses or OAuth fails,
-  // we fall back to the OTP form.
-  const isGoogleSession = lastLoginMethod === "google" && !!initialEmail;
-
-  useEffect(() => {
-    if (!ready || authenticated) return; // handled by the auth effect above
-    if (!initialEmail) return;
-    if (accountCheckedRef.current) return;
-    if (isGoogleSession) return; // Google path renders a dedicated CTA; do not auto-OTP.
-    accountCheckedRef.current = true;
-    (async () => {
-      try {
-        await sendCode({ email: initialEmail });
-        // sendCode moves state to "awaiting-code-input" → the "Check your email" screen renders.
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes("already_authenticated") || msg.includes("already authenticated")) {
-          void proceedIfAccountExists(initialEmail);
-        }
-        // Otherwise: silently fall back to the manual email form (initialEmail already pre-filled).
-      }
-    })();
-  }, [ready, authenticated, initialEmail, isGoogleSession]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // If the Google fast-path fails (popup blocked, cancelled, OAuth error),
-  // fall back to auto-OTP so the user isn't stranded.
-  useEffect(() => {
-    if (!ready || authenticated) return;
-    if (!googleFastPathFailed) return;
-    if (!initialEmail) return;
-    if (accountCheckedRef.current) return;
-    accountCheckedRef.current = true;
-    (async () => {
-      try {
-        await sendCode({ email: initialEmail });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes("already_authenticated") || msg.includes("already authenticated")) {
-          void proceedIfAccountExists(initialEmail);
-        }
-      }
-    })();
-  }, [ready, authenticated, initialEmail, googleFastPathFailed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     emailInputRef.current?.focus();
@@ -763,19 +648,6 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail,
   const isSubmitting = state.status === "submitting-code";
   const needsCode = state.status === "awaiting-code-input" || state.status === "submitting-code";
 
-  const actuallySendCode = async (targetEmail: string) => {
-    try {
-      await sendCode({ email: targetEmail });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("already_authenticated") || msg.includes("already authenticated")) {
-        void proceedIfAccountExists(targetEmail);
-      } else {
-        setLocalError("Could not send code. Please try again.");
-      }
-    }
-  };
-
   const handleSendCode = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
@@ -783,13 +655,17 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail,
       setLocalError("Please enter a valid email address.");
       return;
     }
-    // If the user is logged in and typed a different email than their account,
-    // pause and confirm — prevents orphan payments from typos.
-    if (loggedInEmail && email.trim().toLowerCase() !== loggedInEmail.trim().toLowerCase()) {
-      setMismatchPending(email.trim());
-      return;
+    onEmailCapture(email);
+    try {
+      await sendCode({ email });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("already_authenticated") || msg.includes("already authenticated")) {
+        onDone();
+      } else {
+        setLocalError("Could not send code. Please try again.");
+      }
     }
-    await actuallySendCode(email);
   };
 
   const handleSubmitCode = async (e: React.FormEvent) => {
@@ -798,11 +674,11 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail,
     setLocalError(null);
     try {
       await loginWithCode({ code });
-      // authenticated useEffect fires → proceedIfAccountExists
+      // authenticated useEffect handles onDone()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("already_authenticated")) {
-        void proceedIfAccountExists(email);
+        onDone();
       } else if (msg.includes("invalid") || msg.includes("expired")) {
         setLocalError("Invalid or expired code. Try again.");
         setCode("");
@@ -812,7 +688,7 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail,
     }
   };
 
-  if (!ready || checking) {
+  if (!ready) {
     return (
       <div className="space-y-4">
         <Skeleton className="h-12 w-full rounded-xl" />
@@ -821,193 +697,14 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail,
     );
   }
 
-  // Email mismatch guard — the user is logged in as A but typed B at checkout.
-  // Confirm before sending the OTP so a typo doesn't create an orphan payment.
-  if (mismatchPending && loggedInEmail) {
-    return (
-      <div className="space-y-5 text-center">
-        <div
-          className="w-12 h-12 rounded-xl flex items-center justify-center mx-auto"
-          style={{ background: "rgba(255,169,10,0.10)", border: "1px solid rgba(255,169,10,0.30)" }}
-        >
-          <AlertTriangle className="w-5 h-5" style={{ color: "#FFA90A" }} aria-hidden="true" />
-        </div>
-        <div>
-          <h2 className="text-xl font-bold text-pnp-textPrimary mb-1">Different email?</h2>
-          <p className="text-sm text-pnp-textSecondary">
-            You're logged in as{" "}
-            <span className="font-semibold text-pnp-textPrimary">{loggedInEmail}</span>{" "}
-            but you entered{" "}
-            <span className="font-semibold text-pnp-textPrimary">{mismatchPending}</span>.
-            Your payment would be linked to the second email — your current account will not get access.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            setEmail(loggedInEmail);
-            setMismatchPending(null);
-            void actuallySendCode(loggedInEmail);
-          }}
-          className="w-full h-12 rounded-xl font-bold text-sm text-white transition-all duration-150 active:scale-[0.98]"
-          style={{ background: "#D4007A" }}
-        >
-          Use my account email ({loggedInEmail})
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            const chosen = mismatchPending;
-            setMismatchPending(null);
-            void actuallySendCode(chosen);
-          }}
-          className="w-full h-11 rounded-xl text-sm text-pnp-textSecondary hover:text-pnp-textPrimary bg-transparent border border-pnp-controlBorder transition-colors"
-        >
-          Continue with {mismatchPending} anyway
-        </button>
-      </div>
-    );
-  }
-
-  if (noAccountEmail) {
-    return (
-      <div className="space-y-5 text-center">
-        <div
-          className="w-12 h-12 rounded-xl flex items-center justify-center mx-auto"
-          style={{ background: "rgba(255,69,58,0.10)", border: "1px solid rgba(255,69,58,0.25)" }}
-        >
-          <AlertTriangle className="w-5 h-5 text-pnp-error" aria-hidden="true" />
-        </div>
-        <div>
-          <h2 className="text-xl font-bold text-pnp-textPrimary mb-1">Account not found</h2>
-          <p className="text-sm text-pnp-textSecondary">
-            <span className="font-medium text-pnp-textPrimary">{noAccountEmail}</span> isn't registered on PNPtv.
-            Create a free account first so your purchase can be activated.
-          </p>
-        </div>
-        <a
-          href={`/?register=1`}
-          className="w-full h-12 rounded-xl font-bold text-sm text-white flex items-center justify-center transition-all duration-150 active:scale-[0.98]"
-          style={{ background: "#D4007A" }}
-        >
-          Create free account →
-        </a>
-        <button
-          type="button"
-          onClick={() => setNoAccountEmail(null)}
-          className="w-full text-center text-xs text-pnp-textSecondary hover:text-pnp-textPrimary transition-colors"
-        >
-          Use a different email
-        </button>
-      </div>
-    );
-  }
-
-  const isPreFilled = !!initialEmail && email === initialEmail && !needsCode;
-
-  // Google fast-path — presented ONLY to users whose PNPtv session came from
-  // Google and who haven't yet authenticated to Privy CHECKOUT. One click,
-  // Google silently re-approves, zero OTP. Falls back via setGoogleFastPathFailed.
-  if (isGoogleSession && !googleFastPathFailed && !authenticated && !needsCode) {
-    return (
-      <div className="space-y-5">
-        <div className="text-center mb-2">
-          <div
-            className="w-12 h-12 rounded-xl flex items-center justify-center mx-auto mb-3"
-            style={{ background: "rgba(66,133,244,0.12)", border: "1px solid rgba(66,133,244,0.30)" }}
-          >
-            <svg width="22" height="22" viewBox="0 0 48 48" aria-hidden="true">
-              <path fill="#4285F4" d="M44.5 20H24v8.5h11.7C34.2 33.6 29.7 37 24 37c-7.2 0-13-5.8-13-13s5.8-13 13-13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5 12.7 2.5 3.5 11.7 3.5 23S12.7 43.5 24 43.5c10.7 0 20-7.8 20-20.5 0-1.4-.1-2.7-.5-4z"/>
-              <path fill="#34A853" d="M6.3 14.7l7 5.1C15.1 16 19.2 13 24 13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5c-7.5 0-14 4.3-17.7 10.7z"/>
-              <path fill="#FBBC05" d="M24 43.5c5.4 0 10.3-1.8 14.1-5L31 32.8c-2 1.4-4.5 2.2-7 2.2-5.6 0-10.4-3.8-12.1-9l-6.9 5.3C7.8 39 15.4 43.5 24 43.5z"/>
-              <path fill="#EA4335" d="M44.5 20H24v8.5h11.7c-.8 2.4-2.4 4.5-4.5 5.8l6.9 5.4c4-3.8 6.4-9.4 6.4-15.7 0-1.4-.1-2.7-.5-4z"/>
-            </svg>
-          </div>
-          <h2 className="text-xl font-bold text-pnp-textPrimary mb-1">Continue your checkout</h2>
-          <p className="text-sm text-pnp-textSecondary">
-            Signed in as{" "}
-            <span className="font-semibold text-pnp-textPrimary">{initialEmail}</span>.
-            One click to continue — no code needed.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            setGoogleLoading(true);
-            setGoogleError(null);
-            // Privy Checkout app's OAuth allowlist has /subscribe but not /checkout.
-            // SDK reads window.location.href for redirect_to — masquerade as
-            // /subscribe; SubscribeRedirect forwards privy_oauth_* back here.
-            if (window.location.pathname === "/checkout") {
-              window.history.replaceState({}, "", "/subscribe" + window.location.search);
-            }
-            initOAuth({ provider: "google" });
-          }}
-          disabled={googleLoading}
-          className="w-full h-12 rounded-xl font-semibold text-sm flex items-center justify-center gap-3 transition-all duration-150 active:scale-[0.98] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-white"
-          style={{ background: "#fff", color: "#1f1f1f", border: "1px solid #dadce0" }}
-        >
-          {googleLoading ? (
-            <div className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" aria-hidden="true" />
-          ) : (
-            <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-              <path fill="#4285F4" d="M44.5 20H24v8.5h11.7C34.2 33.6 29.7 37 24 37c-7.2 0-13-5.8-13-13s5.8-13 13-13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5 12.7 2.5 3.5 11.7 3.5 23S12.7 43.5 24 43.5c10.7 0 20-7.8 20-20.5 0-1.4-.1-2.7-.5-4z"/>
-              <path fill="#34A853" d="M6.3 14.7l7 5.1C15.1 16 19.2 13 24 13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5c-7.5 0-14 4.3-17.7 10.7z"/>
-              <path fill="#FBBC05" d="M24 43.5c5.4 0 10.3-1.8 14.1-5L31 32.8c-2 1.4-4.5 2.2-7 2.2-5.6 0-10.4-3.8-12.1-9l-6.9 5.3C7.8 39 15.4 43.5 24 43.5z"/>
-              <path fill="#EA4335" d="M44.5 20H24v8.5h11.7c-.8 2.4-2.4 4.5-4.5 5.8l6.9 5.4c4-3.8 6.4-9.4 6.4-15.7 0-1.4-.1-2.7-.5-4z"/>
-            </svg>
-          )}
-          <span>{googleLoading ? "Connecting…" : `Continue as ${initialEmail}`}</span>
-        </button>
-
-        {googleError && (
-          <p className="text-xs text-pnp-error text-center">{googleError}</p>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setGoogleFastPathFailed(true)}
-          className="w-full text-center text-xs text-pnp-textSecondary hover:text-pnp-textPrimary transition-colors"
-        >
-          Use email instead
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-5">
-      {/* "Logged in as" confirmation banner — shown when session email is known */}
-      {loggedInEmail && !loggedInBannerDismissed && !needsCode && (
-        <div
-          className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-xs"
-          style={{ background: "rgba(212,0,122,0.07)", border: "1px solid rgba(212,0,122,0.20)" }}
-          role="status"
-        >
-          <span className="text-pnp-textSecondary min-w-0">
-            Logged in as{" "}
-            <span className="font-semibold text-pnp-textPrimary truncate">{loggedInEmail}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setLoggedInBannerDismissed(true)}
-            className="flex-shrink-0 text-pnp-textSecondary hover:text-pnp-textPrimary transition-colors"
-            aria-label="Dismiss"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-      )}
-
       <div className="text-center mb-2">
         <div
           className="w-12 h-12 rounded-xl flex items-center justify-center mx-auto mb-3"
           style={{
-            background: "rgba(212,0,122,0.12)",
-            border: "1px solid rgba(212,0,122,0.25)",
+            background: "linear-gradient(135deg, rgba(212,0,122,0.2), rgba(212,0,122,0.05))",
+            border: "1px solid rgba(212,0,122,0.3)",
           }}
         >
           <Mail className="w-5 h-5" style={{ color: "#D4007A" }} aria-hidden="true" />
@@ -1022,47 +719,6 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail,
         </p>
       </div>
 
-      {!needsCode && (
-        <>
-          {/* Google OAuth — fastest path; Privy handles the popup internally */}
-          <button
-            type="button"
-            onClick={() => {
-              setGoogleLoading(true);
-              setGoogleError(null);
-              if (window.location.pathname === "/checkout") {
-                window.history.replaceState({}, "", "/subscribe" + window.location.search);
-              }
-              initOAuth({ provider: "google" });
-            }}
-            disabled={googleLoading}
-            className="w-full h-12 rounded-xl font-semibold text-sm flex items-center justify-center gap-3 transition-all duration-150 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-white"
-            style={{ background: "#fff", color: "#1f1f1f", border: "1px solid #dadce0" }}
-            aria-label="Continue with Google"
-          >
-            {googleLoading ? (
-              <div className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" aria-hidden="true" />
-            ) : (
-              <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                <path fill="#4285F4" d="M44.5 20H24v8.5h11.7C34.2 33.6 29.7 37 24 37c-7.2 0-13-5.8-13-13s5.8-13 13-13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5 12.7 2.5 3.5 11.7 3.5 23S12.7 43.5 24 43.5c10.7 0 20-7.8 20-20.5 0-1.4-.1-2.7-.5-4z"/>
-                <path fill="#34A853" d="M6.3 14.7l7 5.1C15.1 16 19.2 13 24 13c3.1 0 6 1.1 8.1 3l6.4-6.4C34.5 4.5 29.5 2.5 24 2.5c-7.5 0-14 4.3-17.7 10.7z"/>
-                <path fill="#FBBC05" d="M24 43.5c5.4 0 10.3-1.8 14.1-5L31 32.8c-2 1.4-4.5 2.2-7 2.2-5.6 0-10.4-3.8-12.1-9l-6.9 5.3C7.8 39 15.4 43.5 24 43.5z"/>
-                <path fill="#EA4335" d="M44.5 20H24v8.5h11.7c-.8 2.4-2.4 4.5-4.5 5.8l6.9 5.4c4-3.8 6.4-9.4 6.4-15.7 0-1.4-.1-2.7-.5-4z"/>
-              </svg>
-            )}
-            <span>{googleLoading ? "Connecting…" : "Continue with Google"}</span>
-          </button>
-          {googleError && (
-            <p className="text-xs text-pnp-error text-center -mt-1">{googleError}</p>
-          )}
-          <div className="flex items-center gap-3">
-            <div className="flex-1 h-px bg-pnp-border" />
-            <span className="text-xs text-pnp-textSecondary">or use email</span>
-            <div className="flex-1 h-px bg-pnp-border" />
-          </div>
-        </>
-      )}
-
       {!needsCode ? (
         <form onSubmit={handleSendCode} className="space-y-3" noValidate>
           <input
@@ -1075,14 +731,7 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail,
             required
             className="w-full h-12 px-4 rounded-xl border border-pnp-controlBorder text-pnp-textPrimary text-sm bg-pnp-surface placeholder:text-pnp-textSecondary/50 focus:outline-none focus:ring-2 focus:ring-pnp-accent transition-all"
             aria-label="Email address"
-            aria-describedby={isPreFilled ? "account-step-prefill-hint" : undefined}
           />
-          {/* "Using your account email" hint when email is pre-filled from session */}
-          {isPreFilled && (
-            <p id="account-step-prefill-hint" className="text-xs text-pnp-textSecondary px-1">
-              Using your account email
-            </p>
-          )}
           {localError && (
             <div className="flex items-start gap-2 text-xs text-pnp-error" role="alert">
               <AlertTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" aria-hidden="true" />
@@ -1093,7 +742,10 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail,
             type="submit"
             disabled={isSending || !email}
             className="w-full h-12 rounded-xl font-bold text-sm text-white transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
-            style={{ background: "#D4007A" }}
+            style={{
+              background: "linear-gradient(135deg, #D4007A, #9B00B0)",
+              boxShadow: "0 4px 24px rgba(212,0,122,0.35)",
+            }}
           >
             {isSending ? (
               <span className="flex items-center justify-center gap-2">
@@ -1128,7 +780,10 @@ function AccountStep({ onDone, onEmailCapture, initialEmail = "", loggedInEmail,
             type="submit"
             disabled={isSubmitting || code.length < 4}
             className="w-full h-12 rounded-xl font-bold text-sm text-white transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-pnp-background focus-visible:ring-pnp-accent"
-            style={{ background: "#D4007A" }}
+            style={{
+              background: "linear-gradient(135deg, #D4007A, #9B00B0)",
+              boxShadow: "0 4px 24px rgba(212,0,122,0.35)",
+            }}
           >
             {isSubmitting ? (
               <span className="flex items-center justify-center gap-2">
@@ -1678,7 +1333,6 @@ function CheckoutInner() {
   const [showCryptoModal, setShowCryptoModal] = useState(false);
   const [pendingPlan, setPendingPlan] = useState<SubscriptionPlan | null>(null);
   const [profileEmail, setProfileEmail] = useState<string | null>(null);
-  const [profileLastLogin, setProfileLastLogin] = useState<string | null>(null);
   const [geoCountry, setGeoCountry] = useState<string | null>(null);
   const [geoRate, setGeoRate] = useState<number | null>(null);
 
@@ -1690,9 +1344,6 @@ function CheckoutInner() {
         if (r.profile?.email) {
           setProfileEmail(r.profile.email);
           setEmail(r.profile.email); // pre-fill the email input
-        }
-        if (r.profile?.lastLoginMethod) {
-          setProfileLastLogin(r.profile.lastLoginMethod);
         }
       })
       .catch(() => {});
@@ -2119,9 +1770,6 @@ function CheckoutInner() {
             <AccountStep
               onDone={() => setStep("pay")}
               onEmailCapture={setEmail}
-              initialEmail={profileEmail ?? ""}
-              loggedInEmail={profileEmail}
-              lastLoginMethod={profileLastLogin}
             />
           )}
 
@@ -2228,11 +1876,7 @@ export default function Checkout() {
           defaultChain: base,
           supportedChains: [base],
           loginMethodsAndOrder: {
-            // "google" required so useLoginWithOAuth({ provider: "google" })
-            // in the Google fast-path can actually open the Privy OAuth flow.
-            // Without it, initOAuth() silently no-ops and the user is stuck
-            // on the "Continue as <email>" button forever.
-            primary: ["email", "google"],
+            primary: ["email"],
           },
           embeddedWallets: { ethereum: { createOnLogin: "off" } },
           appearance: {

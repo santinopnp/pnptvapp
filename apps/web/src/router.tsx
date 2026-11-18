@@ -2,9 +2,7 @@ import React, { lazy, useEffect, useState } from "react";
 import { createBrowserRouter, Navigate, useLocation, useNavigate, useParams, useRouteError, useSearchParams } from "react-router-dom";
 
 // Hard-redirect /subscribe → /checkout so Checkout's own PrivyProvider mounts cleanly.
-// Forward relevant params: plan, promo, via, return, plus privy_oauth_* that
-// bounce through /subscribe when Google OAuth returns (the Privy Checkout
-// allowlist includes /subscribe but not /checkout).
+// Forward all relevant params: plan, promo, via, return.
 function SubscribeRedirect() {
   const [params] = useSearchParams();
   useEffect(() => {
@@ -22,10 +20,6 @@ function SubscribeRedirect() {
     if (promo) qs.set("promo",  promo);
     if (via)   qs.set("via",    via);
     if (ret)   qs.set("return", ret);
-    for (const k of ["privy_oauth_code", "privy_oauth_state", "privy_oauth_provider"]) {
-      const v = params.get(k);
-      if (v) qs.set(k, v);
-    }
     const dest = qs.toString() ? `/checkout?${qs.toString()}` : "/checkout";
     window.location.replace(dest);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
