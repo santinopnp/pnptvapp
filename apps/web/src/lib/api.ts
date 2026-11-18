@@ -8609,6 +8609,15 @@ export interface CreatorCallBooking {
   member_username: string | null;
   member_display_name: string | null;
   member_photo: string | null;
+  next_booking_id: string | null;
+  next_booking_start: string | null;
+  next_booking_status: "confirmed" | "held" | "awaiting_payment" | null;
+}
+
+export function markBookingCompleted(bookingId: string): Promise<{ success: boolean }> {
+  return request(`/api/webapp/bookings/${encodeURIComponent(bookingId)}/complete`, {
+    method: "PATCH",
+  });
 }
 
 export interface CreatorCallEarnings {

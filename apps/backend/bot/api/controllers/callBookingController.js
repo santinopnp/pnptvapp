@@ -1005,10 +1005,21 @@ async function getMyBookings(req, res) {
         cp.price_usd,
         u_member.username  AS member_username,
         COALESCE(u_member.first_name, u_member.username) AS member_display_name,
-        u_member.photo_file_id AS member_photo
+        u_member.photo_file_id AS member_photo,
+        next_b.id            AS next_booking_id,
+        next_b.start_time_utc AS next_booking_start,
+        next_b.status         AS next_booking_status
       FROM call_credits cc
       JOIN call_packages cp ON cp.id = cc.package_id
       JOIN users u_member  ON u_member.id = cc.member_id
+      LEFT JOIN LATERAL (
+        SELECT b.id, b.start_time_utc, b.status
+        FROM bookings b
+        WHERE b.credit_id = cc.id
+          AND b.status IN ('confirmed', 'held', 'awaiting_payment')
+        ORDER BY b.start_time_utc ASC
+        LIMIT 1
+      ) next_b ON true
       WHERE cc.creator_id = $1
       ${statusFilter}
       ORDER BY cc.created_at DESC

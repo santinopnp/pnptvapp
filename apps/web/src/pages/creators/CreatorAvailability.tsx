@@ -4,6 +4,7 @@ import { Helmet } from "react-helmet-async";
 import {
   getCreatorCallEarnings,
   getCreatorCallBookings,
+  markBookingCompleted,
   getAcceptingCallsStatus,
   setAcceptingCalls,
   getCreatorAvailabilitySchedule,
@@ -373,8 +374,33 @@ function formatDate(iso: string): string {
   }
 }
 
-function BookingRow({ booking, tab }: { booking: CreatorCallBooking; tab: BookingTab }) {
+function formatScheduledAt(iso: string): string {
+  try {
+    const d = new Date(iso);
+    const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    return `${date} · ${time}`;
+  } catch {
+    return iso;
+  }
+}
+
+function BookingRow({
+  booking,
+  tab,
+  onMarkCompleted,
+  completing,
+}: {
+  booking: CreatorCallBooking;
+  tab: BookingTab;
+  onMarkCompleted: (bookingId: string) => void;
+  completing: boolean;
+}) {
   const remaining = booking.quantity_total - booking.quantity_used - booking.quantity_scheduled;
+  const canComplete =
+    tab === "upcoming"
+    && booking.next_booking_id
+    && booking.next_booking_status === "confirmed";
 
   return (
     <div
@@ -434,12 +460,33 @@ function BookingRow({ booking, tab }: { booking: CreatorCallBooking; tab: Bookin
         )}
       </div>
 
-      {/* Right: status + date */}
+      {/* Right: status + date + action */}
       <div className="flex flex-row sm:flex-col items-center sm:items-end gap-2 sm:gap-1 flex-shrink-0">
         {statusBadge(booking.status)}
-        <span className="text-[10px]" style={{ color: "rgba(255,255,255,0.35)" }}>
-          {formatDate(booking.created_at)}
-        </span>
+        {booking.next_booking_start ? (
+          <span className="text-[10px] font-medium" style={{ color: "rgba(255,255,255,0.65)" }}>
+            {formatScheduledAt(booking.next_booking_start)}
+          </span>
+        ) : (
+          <span className="text-[10px]" style={{ color: "rgba(255,255,255,0.35)" }}>
+            {formatDate(booking.created_at)}
+          </span>
+        )}
+        {canComplete && (
+          <button
+            type="button"
+            disabled={completing}
+            onClick={() => booking.next_booking_id && onMarkCompleted(booking.next_booking_id)}
+            className="mt-1 text-[10px] font-semibold px-2.5 py-1 rounded-full transition-colors disabled:opacity-50"
+            style={{
+              background: "rgba(16,185,129,0.15)",
+              color: "#10b981",
+              border: "1px solid rgba(16,185,129,0.35)",
+            }}
+          >
+            {completing ? "Marking…" : "Mark completed"}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -450,8 +497,10 @@ function CallBookingsList() {
   const [bookings, setBookings] = useState<CreatorCallBooking[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [completingId, setCompletingId] = useState<string | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     let cancelled = false;
     setLoading(true);
     setError(false);
@@ -467,6 +516,22 @@ function CallBookingsList() {
       });
     return () => { cancelled = true; };
   }, [activeTab]);
+
+  useEffect(() => reload(), [reload]);
+
+  const handleMarkCompleted = useCallback(async (bookingId: string) => {
+    setCompletingId(bookingId);
+    setActionMsg(null);
+    try {
+      await markBookingCompleted(bookingId);
+      setBookings((prev) => prev.filter((b) => b.next_booking_id !== bookingId));
+      setActionMsg("Call marked completed.");
+    } catch {
+      setActionMsg("Could not mark completed. Please try again.");
+    } finally {
+      setCompletingId(null);
+    }
+  }, []);
 
   const tabs: { key: BookingTab; label: string }[] = [
     { key: "upcoming",  label: "Upcoming"  },
@@ -538,8 +603,19 @@ function CallBookingsList() {
 
       {!loading && !error && bookings.length > 0 && (
         <div className="flex flex-col gap-2">
+          {actionMsg && (
+            <p className="text-xs" style={{ color: "rgba(255,255,255,0.65)" }} role="status">
+              {actionMsg}
+            </p>
+          )}
           {bookings.map((b) => (
-            <BookingRow key={b.id} booking={b} tab={activeTab} />
+            <BookingRow
+              key={b.id}
+              booking={b}
+              tab={activeTab}
+              onMarkCompleted={handleMarkCompleted}
+              completing={completingId === b.next_booking_id}
+            />
           ))}
         </div>
       )}
