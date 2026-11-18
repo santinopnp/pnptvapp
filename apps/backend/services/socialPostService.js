@@ -301,7 +301,7 @@ const _hydrateChannelPromoMedia = async (posts) => {
   let rows = [];
   try {
     const res = await query(
-      `SELECT id, mux_playback_id, mux_status, directus_file_id, thumbnail_url
+      `SELECT id, mux_playback_id, mux_status, directus_file_id, thumbnail_url, bunny_guid
          FROM channel_videos
         WHERE id = ANY($1::int[])`,
       [videoIds]
@@ -326,21 +326,27 @@ const _hydrateChannelPromoMedia = async (posts) => {
       && live.mux_status !== 'errored'
       && live.mux_status !== 'cancelled';
     const directusId = live.directus_file_id || null;
+    const bunnyGuid  = live.bunny_guid || null;
 
-    // Playback URL — prefer working Mux HLS, else Directus asset.
+    // Playback URL — prefer working Mux HLS, then signed Bunny Stream, else
+    // Directus asset. Bunny library uses token auth, so unsigned URLs 403.
     const muxService = require('./muxService');
+    const bunnyService = require('./bunnyStreamService');
     let freshVideoUrl = null;
     if (muxUsable) {
       freshVideoUrl = muxService.getPlaybackUrl(live.mux_playback_id);
+    } else if (bunnyGuid && bunnyService.isConfigured()) {
+      freshVideoUrl = bunnyService.getPlaybackUrl(bunnyGuid);
     } else if (directusId) {
       freshVideoUrl = `https://cms.pnptv.app/assets/${directusId}`;
     }
 
-    // Thumbnail URL — prefer working Mux thumbnail, else Directus asset
-    // (which returns the raw file; frontend <video preload> uses first frame).
+    // Thumbnail URL — same priority as playback.
     let freshThumbUrl = null;
     if (muxUsable) {
       freshThumbUrl = muxService.getThumbnailUrl(live.mux_playback_id, { width: 640, fitMode: 'smartcrop', percentage: 25 });
+    } else if (bunnyGuid && bunnyService.isConfigured()) {
+      freshThumbUrl = bunnyService.getThumbnailUrl(bunnyGuid);
     } else if (directusId) {
       // Directus thumbnail transformation is available; still points to the
       // asset UUID which is world-readable. Falls through to the raw asset
