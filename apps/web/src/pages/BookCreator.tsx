@@ -1,38 +1,81 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Helmet } from "react-helmet-async";
 import { useParams, useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
-import { WalletPayCard } from "@/components/payments/PayInWalletChips";
 import {
   getPublicCreatorBookingInfo,
-  getPromoVideos,
-  type PublicBookingPackage,
+  holdSlot,
   type PublicBookingCreator,
-  type PublicBookingPerformer,
+  type PublicBookingMediaItem,
+  type PublicBookingPackage,
+  type PublicBookingSlot,
 } from "@/lib/api";
 
-// ── Boytoy selection type ────────────────────────────────────────────────────
-type BoytoyChoice = "colombian" | "venezuelan";
+// ─── Utility helpers ──────────────────────────────────────────────────────────
 
-// ── Package variant classification ──────────────────────────────────────────
-type PackageVariant = "solo" | "boytoy1" | "boytoy2" | "other";
-
-// ── Payment step ─────────────────────────────────────────────────────────────
-type PayStep = "idle" | "choosing" | "success" | "error";
-
-function classifyPackage(pkg: PublicBookingPackage): PackageVariant {
-  const sku = pkg.sku?.toUpperCase() ?? "";
-  if (sku.includes("BOYTOY2")) return "boytoy2";
-  if (sku.includes("BOYTOY1")) return "boytoy1";
-  return "solo";
+function cn(...classes: (string | false | null | undefined)[]): string {
+  return classes.filter(Boolean).join(" ");
 }
 
-// ── Small spinner ─────────────────────────────────────────────────────────────
-function Spinner() {
+/** Viewer-local timezone string, e.g. "America/Bogota" */
+const LOCAL_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** Parse an ISO string to a Date — guards against bad input */
+function parseDate(iso: string): Date {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? new Date() : d;
+}
+
+/** Format a Date to "h:mm a" in viewer local time */
+function formatTime(date: Date): string {
+  return date.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: LOCAL_TZ,
+  });
+}
+
+/** Format a Date to "EEE d" (e.g. "Mon 18") in viewer local time */
+function formatDayLabel(date: Date): { dow: string; day: string } {
+  const dow = date.toLocaleDateString("en-US", { weekday: "short", timeZone: LOCAL_TZ });
+  const day = date.toLocaleDateString("en-US", { day: "numeric", timeZone: LOCAL_TZ });
+  return { dow, day };
+}
+
+/** Returns true if two Dates fall on the same calendar day in LOCAL_TZ */
+function isSameLocalDay(a: Date, b: Date): boolean {
+  const fmt = (d: Date) =>
+    d.toLocaleDateString("en-US", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: LOCAL_TZ });
+  return fmt(a) === fmt(b);
+}
+
+/** Returns the start of a local calendar day (midnight in LOCAL_TZ) for a given Date */
+function startOfLocalDay(date: Date): Date {
+  const str = date.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone: LOCAL_TZ,
+  });
+  // str = "MM/DD/YYYY"
+  const [mm, dd, yyyy] = str.split("/");
+  // Build a date from the components in local time using ISO format with the tz offset trick
+  return new Date(`${yyyy}-${mm}-${dd}T00:00:00`);
+}
+
+// ─── Spinner ──────────────────────────────────────────────────────────────────
+
+function Spinner({ size = 20 }: { size?: number }) {
   return (
     <svg
-      className="animate-spin w-5 h-5"
-      style={{ color: "#D4007A" }}
+      className="animate-spin"
+      style={{ width: size, height: size, color: "#D4007A" }}
       fill="none"
       viewBox="0 0 24 24"
       aria-hidden="true"
@@ -43,653 +86,1062 @@ function Spinner() {
   );
 }
 
-// ── Boytoy selector ──────────────────────────────────────────────────────────
-function BoytoySelector({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: BoytoyChoice | null;
-  onChange: (v: BoytoyChoice) => void;
-}) {
+// ─── Inline toast (page-local, not the global notification toast) ─────────────
+
+interface InlineToastProps {
+  message: string;
+  onDismiss: () => void;
+}
+
+function InlineToast({ message, onDismiss }: InlineToastProps) {
+  useEffect(() => {
+    const t = setTimeout(onDismiss, 5000);
+    return () => clearTimeout(t);
+  }, [onDismiss]);
+
   return (
-    <div className="space-y-1.5">
-      <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: "rgba(255,255,255,0.45)" }}>
-        {label}
-      </p>
-      <div className="grid grid-cols-2 gap-2">
-        {(["colombian", "venezuelan"] as BoytoyChoice[]).map((choice) => {
-          const active = value === choice;
-          return (
-            <button
-              key={choice}
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onChange(choice); }}
-              className="py-2.5 px-3 rounded-xl text-xs font-bold transition-all active:scale-[0.97]"
-              style={{
-                background: active
-                  ? "linear-gradient(135deg, rgba(212,0,122,0.25), rgba(123,97,255,0.25))"
-                  : "rgba(255,255,255,0.05)",
-                border: active
-                  ? "1.5px solid rgba(212,0,122,0.60)"
-                  : "1.5px solid rgba(255,255,255,0.08)",
-                color: active ? "#fff" : "rgba(255,255,255,0.55)",
-              }}
-            >
-              {choice === "colombian" ? "Colombian Boytoy" : "Venezuelan Boytoy"}
-            </button>
-          );
-        })}
+    <div
+      role="alert"
+      aria-live="polite"
+      className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-sm"
+    >
+      <div
+        className="flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl"
+        style={{
+          background: "rgba(30,30,30,0.96)",
+          border: "1px solid rgba(255,183,0,0.40)",
+          backdropFilter: "blur(12px)",
+        }}
+      >
+        <svg
+          className="w-4 h-4 flex-shrink-0"
+          style={{ color: "#FFD60A" }}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth={2}
+          aria-hidden="true"
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+        </svg>
+        <p className="flex-1 text-sm font-medium text-white leading-snug">{message}</p>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss"
+          className="flex-shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center -mr-2"
+          style={{ color: "rgba(255,255,255,0.45)" }}
+        >
+          <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4" aria-hidden="true">
+            <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+          </svg>
+        </button>
       </div>
     </div>
   );
 }
 
-// ── Package row (radio-style) ────────────────────────────────────────────────
-function PackageRow({
-  pkg,
-  variant,
-  creatorName,
-  selected,
-  onSelect,
-  boytoy1,
-  boytoy2,
-  onBoytoy1Change,
-  onBoytoy2Change,
-}: {
-  pkg: PublicBookingPackage;
-  variant: PackageVariant;
-  creatorName: string;
-  selected: boolean;
-  onSelect: () => void;
-  boytoy1: BoytoyChoice | null;
-  boytoy2: BoytoyChoice | null;
-  onBoytoy1Change: (v: BoytoyChoice) => void;
-  onBoytoy2Change: (v: BoytoyChoice) => void;
-}) {
-  const descriptionMap: Record<PackageVariant, string> = {
-    solo: `An intimate ${pkg.durationMinutes ?? 60}-minute private video call with just you and ${creatorName}.`,
-    boytoy1: `A 60-minute private video call with ${creatorName} and one of their handpicked boytoys.`,
-    boytoy2: `The full experience — ${creatorName} plus two boytoys for 60 minutes of private time.`,
-    other: pkg.description || `A private video call with ${creatorName}.`,
-  };
+// ─── Media lightbox ───────────────────────────────────────────────────────────
+
+interface LightboxProps {
+  items: PublicBookingMediaItem[];
+  initialIndex: number;
+  onClose: () => void;
+}
+
+function Lightbox({ items, initialIndex, onClose }: LightboxProps) {
+  const [index, setIndex] = useState(initialIndex);
+
+  const prev = useCallback(() => setIndex((i) => Math.max(0, i - 1)), []);
+  const next = useCallback(() => setIndex((i) => Math.min(items.length - 1, i + 1)), [items.length]);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowLeft") prev();
+      if (e.key === "ArrowRight") next();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose, prev, next]);
+
+  const item = items[index];
 
   return (
     <div
-      role="button"
-      tabIndex={0}
-      className="rounded-2xl overflow-hidden transition-all duration-200 cursor-pointer"
-      style={{
-        background: selected
-          ? "linear-gradient(135deg, rgba(212,0,122,0.12), rgba(123,97,255,0.08))"
-          : "rgba(255,255,255,0.04)",
-        border: selected
-          ? "1.5px solid rgba(212,0,122,0.50)"
-          : "1.5px solid rgba(255,255,255,0.08)",
-        touchAction: "manipulation",
-        WebkitTapHighlightColor: "transparent",
-      }}
-      onClick={onSelect}
-      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(); } }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Media lightbox"
+      className="fixed inset-0 z-50 flex items-center justify-center"
+      style={{ background: "rgba(0,0,0,0.92)" }}
     >
-      <div className="p-4">
-        <div className="flex items-start gap-3">
-          {/* Radio indicator */}
+      {/* Close */}
+      <button
+        type="button"
+        aria-label="Close lightbox"
+        onClick={onClose}
+        className="absolute top-4 right-4 z-10 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full transition-colors"
+        style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.14)" }}
+      >
+        <svg viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5 text-white" aria-hidden="true">
+          <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+        </svg>
+      </button>
+
+      {/* Prev */}
+      {index > 0 && (
+        <button
+          type="button"
+          aria-label="Previous media"
+          onClick={prev}
+          className="absolute left-3 top-1/2 -translate-y-1/2 z-10 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full transition-colors"
+          style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.14)" }}
+        >
+          <svg viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5 text-white" aria-hidden="true">
+            <path fillRule="evenodd" d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z" clipRule="evenodd" />
+          </svg>
+        </button>
+      )}
+
+      {/* Media */}
+      <div className="max-w-full max-h-full px-14 py-16 flex items-center justify-center w-full h-full">
+        {item.type === "photo" ? (
+          <img
+            src={item.url}
+            alt={item.caption ?? ""}
+            className="max-w-full max-h-full object-contain rounded-xl"
+            style={{ maxHeight: "calc(100vh - 8rem)" }}
+          />
+        ) : (
+          <video
+            src={item.url}
+            poster={item.thumbUrl ?? undefined}
+            controls
+            playsInline
+            className="max-w-full max-h-full rounded-xl"
+            style={{ maxHeight: "calc(100vh - 8rem)" }}
+          />
+        )}
+      </div>
+
+      {/* Next */}
+      {index < items.length - 1 && (
+        <button
+          type="button"
+          aria-label="Next media"
+          onClick={next}
+          className="absolute right-3 top-1/2 -translate-y-1/2 z-10 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full transition-colors"
+          style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.14)" }}
+        >
+          <svg viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5 text-white" aria-hidden="true">
+            <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+          </svg>
+        </button>
+      )}
+
+      {/* Caption + counter */}
+      <div className="absolute bottom-4 left-0 right-0 flex flex-col items-center gap-1 px-6">
+        {item.caption && (
+          <p className="text-xs text-center" style={{ color: "rgba(255,255,255,0.65)" }}>
+            {item.caption}
+          </p>
+        )}
+        <p className="text-[10px]" style={{ color: "rgba(255,255,255,0.35)" }}>
+          {index + 1} / {items.length}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ─── Section 1: Header ────────────────────────────────────────────────────────
+
+interface BookingHeaderProps {
+  creator: PublicBookingCreator;
+}
+
+function BookingHeader({ creator }: BookingHeaderProps) {
+  const hasCover = Boolean(creator.coverUrl);
+
+  return (
+    <div className="relative w-full">
+      {/* Cover */}
+      <div
+        className="w-full"
+        style={{
+          height: "180px",
+          background: hasCover
+            ? undefined
+            : "linear-gradient(135deg, rgba(212,0,122,0.35) 0%, rgba(123,97,255,0.30) 60%, rgba(18,18,18,0) 100%)",
+        }}
+      >
+        {hasCover && (
+          <img
+            src={creator.coverUrl!}
+            alt=""
+            aria-hidden="true"
+            className="w-full h-full object-cover"
+            onError={(e) => {
+              const el = e.target as HTMLImageElement;
+              el.style.display = "none";
+            }}
+          />
+        )}
+        {/* gradient scrim at bottom */}
+        <div
+          className="absolute inset-x-0 bottom-0"
+          style={{
+            height: "100px",
+            background: "linear-gradient(to top, #121212 0%, transparent 100%)",
+          }}
+          aria-hidden="true"
+        />
+      </div>
+
+      {/* Avatar + name row — overlaps the cover bottom */}
+      <div className="px-4 pb-4" style={{ marginTop: "-40px", position: "relative" }}>
+        <div className="flex items-end gap-3">
+          {/* Avatar */}
           <div
-            className="mt-0.5 flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center transition-all"
+            className="flex-shrink-0 rounded-full overflow-hidden"
             style={{
-              border: selected ? "2px solid #D4007A" : "2px solid rgba(255,255,255,0.22)",
-              background: selected ? "rgba(212,0,122,0.12)" : "transparent",
+              width: 72,
+              height: 72,
+              border: "2.5px solid rgba(212,0,122,0.55)",
+              background: "rgba(30,30,30,1)",
             }}
           >
-            {selected && (
-              <div className="w-2.5 h-2.5 rounded-full" style={{ background: "#D4007A" }} />
+            {creator.photoUrl ? (
+              <img
+                src={creator.photoUrl}
+                alt={creator.displayName}
+                className="w-full h-full object-cover"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).style.display = "none";
+                }}
+              />
+            ) : (
+              <div
+                className="w-full h-full flex items-center justify-center text-2xl font-black text-white"
+                style={{ background: "linear-gradient(135deg, rgba(212,0,122,0.4), rgba(123,97,255,0.4))" }}
+              >
+                {creator.displayName.charAt(0).toUpperCase()}
+              </div>
             )}
           </div>
 
-          {/* Label + price */}
-          <div className="flex-1 min-w-0">
-            <div className="flex items-start justify-between gap-2">
-              <p className="text-sm font-black text-white leading-tight">{pkg.title}</p>
-              <span className="flex-shrink-0 inline-flex items-start leading-none">
-                <span className="text-[10px] font-bold mt-[2px] opacity-70 text-white">$</span>
-                <span className="text-xl font-black text-white tracking-tight">
-                  {Math.floor(pkg.priceUsd)}
+          {/* Name + handle + accepting badge */}
+          <div className="flex-1 min-w-0 pb-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <h1 className="text-xl font-black text-white leading-tight break-words">
+                {creator.displayName}
+              </h1>
+              {creator.acceptingNow && (
+                <span
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0"
+                  style={{
+                    background: "rgba(52,211,153,0.12)",
+                    border: "1px solid rgba(52,211,153,0.35)",
+                    color: "rgba(52,211,153,0.95)",
+                  }}
+                >
+                  {/* Pulsing dot — custom keyframes via inline style */}
+                  <span
+                    className="w-1.5 h-1.5 rounded-full"
+                    style={{
+                      background: "#34d399",
+                      animation: "booking-accepting-pulse 1.8s ease-in-out infinite",
+                    }}
+                  />
+                  Accepting calls now
                 </span>
-              </span>
+              )}
             </div>
-            <p className="text-xs mt-0.5 leading-relaxed" style={{ color: "rgba(255,255,255,0.55)" }}>
-              {descriptionMap[variant]}
+            <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.40)" }}>
+              @{creator.username}
             </p>
           </div>
         </div>
 
-        {/* Boytoy selectors — shown inline when selected */}
-        {selected && variant === "boytoy1" && (
-          <div className="mt-3 ml-8">
-            <BoytoySelector label="Choose your boytoy" value={boytoy1} onChange={onBoytoy1Change} />
-          </div>
-        )}
-        {selected && variant === "boytoy2" && (
-          <div className="mt-3 ml-8 space-y-2">
-            <BoytoySelector label="Choose boytoy 1" value={boytoy1} onChange={onBoytoy1Change} />
-            <BoytoySelector label="Choose boytoy 2" value={boytoy2} onChange={onBoytoy2Change} />
-          </div>
+        {/* Booking intro — only shown when present */}
+        {creator.bookingIntro && (
+          <p
+            className="mt-3 text-sm leading-relaxed break-words"
+            style={{ color: "rgba(255,255,255,0.68)" }}
+          >
+            {creator.bookingIntro}
+          </p>
         )}
       </div>
     </div>
   );
 }
 
-// ── Main page component ───────────────────────────────────────────────────────
+// ─── Section 2: Sample media grid ─────────────────────────────────────────────
+
+interface MediaGridProps {
+  items: PublicBookingMediaItem[];
+}
+
+function MediaGrid({ items }: MediaGridProps) {
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  if (items.length === 0) return null;
+
+  return (
+    <section aria-label="Sample media" className="px-4">
+      <h2 className="text-sm font-black text-white mb-3 uppercase tracking-wide" style={{ fontSize: "11px", letterSpacing: "0.08em" }}>
+        Preview
+      </h2>
+      <div className="grid grid-cols-2 gap-1.5 md:grid-cols-3">
+        {items.map((item, i) => (
+          <button
+            key={item.id}
+            type="button"
+            aria-label={item.caption ? `Open media: ${item.caption}` : `Open media ${i + 1}`}
+            onClick={() => setLightboxIndex(i)}
+            className="relative overflow-hidden rounded-xl transition-opacity active:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+            style={{
+              aspectRatio: "1",
+              background: "rgba(30,30,30,1)",
+              border: "1px solid rgba(255,255,255,0.07)",
+              // ring offset matches page bg
+              outline: "none",
+            }}
+          >
+            {item.type === "photo" ? (
+              <img
+                src={item.url}
+                alt={item.caption ?? ""}
+                className="w-full h-full object-cover"
+                loading="lazy"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).style.display = "none";
+                }}
+              />
+            ) : (
+              <>
+                {item.thumbUrl ? (
+                  <img
+                    src={item.thumbUrl}
+                    alt={item.caption ?? ""}
+                    className="w-full h-full object-cover"
+                    loading="lazy"
+                  />
+                ) : (
+                  <div
+                    className="w-full h-full flex items-center justify-center"
+                    style={{ background: "rgba(255,255,255,0.03)" }}
+                  >
+                    <svg className="w-6 h-6" style={{ color: "rgba(255,255,255,0.3)" }} fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                  </div>
+                )}
+                {/* Video play overlay */}
+                <div
+                  className="absolute inset-0 flex items-center justify-center"
+                  style={{ background: "rgba(0,0,0,0.30)" }}
+                  aria-hidden="true"
+                >
+                  <div
+                    className="w-9 h-9 rounded-full flex items-center justify-center"
+                    style={{ background: "rgba(0,0,0,0.60)", border: "1.5px solid rgba(255,255,255,0.35)" }}
+                  >
+                    <svg className="w-4 h-4 text-white translate-x-px" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                  </div>
+                </div>
+              </>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {lightboxIndex !== null && (
+        <Lightbox
+          items={items}
+          initialIndex={lightboxIndex}
+          onClose={() => setLightboxIndex(null)}
+        />
+      )}
+    </section>
+  );
+}
+
+// ─── Section 3: Packages menu ─────────────────────────────────────────────────
+
+interface PackageCardProps {
+  pkg: PublicBookingPackage;
+  selected: boolean;
+  onSelect: () => void;
+}
+
+function PackageCard({ pkg, selected, onSelect }: PackageCardProps) {
+  const title = pkg.title ?? `${pkg.durationMinutes}-min call`;
+
+  return (
+    <div
+      role="radio"
+      aria-checked={selected}
+      tabIndex={0}
+      className="rounded-2xl overflow-hidden transition-all duration-150 cursor-pointer active:scale-[0.98]"
+      style={{
+        background: selected
+          ? "linear-gradient(135deg, rgba(212,0,122,0.12) 0%, rgba(123,97,255,0.09) 100%)"
+          : "rgba(255,255,255,0.04)",
+        border: selected
+          ? "1.5px solid rgba(212,0,122,0.55)"
+          : "1.5px solid rgba(255,255,255,0.08)",
+        WebkitTapHighlightColor: "transparent",
+        touchAction: "manipulation",
+      }}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+    >
+      <div className="p-4 flex items-start gap-3">
+        {/* Radio indicator */}
+        <div
+          className="mt-0.5 flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center transition-all"
+          style={{
+            border: selected ? "2px solid #D4007A" : "2px solid rgba(255,255,255,0.22)",
+            background: selected ? "rgba(212,0,122,0.12)" : "transparent",
+          }}
+          aria-hidden="true"
+        >
+          {selected && (
+            <div className="w-2.5 h-2.5 rounded-full" style={{ background: "#D4007A" }} />
+          )}
+        </div>
+
+        {/* Content */}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-sm font-black text-white leading-tight break-words">{title}</p>
+            <div className="flex-shrink-0 flex items-start leading-none">
+              <span className="text-[10px] font-bold mt-[3px] text-white opacity-70">$</span>
+              <span className="text-xl font-black text-white tracking-tight">
+                {Math.floor(pkg.priceUsd)}
+              </span>
+            </div>
+          </div>
+
+          {/* Duration badge */}
+          <span
+            className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold"
+            style={{
+              background: selected
+                ? "rgba(212,0,122,0.15)"
+                : "rgba(255,255,255,0.07)",
+              color: selected ? "rgba(212,0,122,0.90)" : "rgba(255,255,255,0.45)",
+            }}
+          >
+            <svg viewBox="0 0 16 16" fill="none" className="w-3 h-3" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M8 5v3l2 2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+            {pkg.durationMinutes} min
+          </span>
+
+          {/* Description */}
+          {pkg.description && (
+            <p
+              className="mt-1.5 text-xs leading-relaxed break-words"
+              style={{ color: "rgba(255,255,255,0.50)" }}
+            >
+              {pkg.description}
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface PackagesSectionProps {
+  packages: PublicBookingPackage[];
+  selectedId: number | null;
+  onSelect: (id: number | null) => void;
+}
+
+function PackagesSection({ packages, selectedId, onSelect }: PackagesSectionProps) {
+  const active = packages.filter((p) => p.isActive);
+
+  if (active.length === 0) {
+    return (
+      <section aria-label="Booking packages" className="px-4">
+        <h2 className="text-sm font-black text-white mb-3 uppercase tracking-wide" style={{ fontSize: "11px", letterSpacing: "0.08em" }}>
+          Sessions
+        </h2>
+        <div
+          className="rounded-2xl p-6 text-center"
+          style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}
+        >
+          <p className="text-sm" style={{ color: "rgba(255,255,255,0.40)" }}>
+            This creator is not offering calls right now.
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section aria-label="Booking packages" className="px-4">
+      <h2 className="text-sm font-black text-white mb-3 uppercase tracking-wide" style={{ fontSize: "11px", letterSpacing: "0.08em" }}>
+        Sessions
+      </h2>
+      <div
+        role="radiogroup"
+        aria-label="Choose a session"
+        className="space-y-2.5"
+      >
+        {active.map((pkg) => (
+          <PackageCard
+            key={pkg.id}
+            pkg={pkg}
+            selected={selectedId === pkg.id}
+            onSelect={() => onSelect(selectedId === pkg.id ? null : pkg.id)}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ─── Section 4: Schedule grid ─────────────────────────────────────────────────
+
+interface ScheduleSectionProps {
+  slots: PublicBookingSlot[];
+  selectedPackageId: number | null;
+  creatorDisplayName: string;
+  onSlotTap: (slot: PublicBookingSlot) => void;
+  holdingSlotId: number | null;
+  noPackagesAvailable: boolean;
+}
+
+function ScheduleSection({
+  slots,
+  selectedPackageId,
+  creatorDisplayName,
+  onSlotTap,
+  holdingSlotId,
+  noPackagesAvailable,
+}: ScheduleSectionProps) {
+  const now = useMemo(() => new Date(), []);
+
+  // Build 7-day strip starting TODAY
+  const days = useMemo(() => {
+    const result: Date[] = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(now);
+      d.setDate(d.getDate() + i);
+      result.push(startOfLocalDay(d));
+    }
+    return result;
+  }, [now]);
+
+  const [selectedDayIndex, setSelectedDayIndex] = useState(0);
+
+  const selectedDay = days[selectedDayIndex];
+
+  // Filter slots that belong to the selected day and are still in the future
+  const visibleSlots = useMemo(() => {
+    return slots.filter((s) => {
+      const start = parseDate(s.startUtc);
+      return start > now && isSameLocalDay(start, selectedDay);
+    });
+  }, [slots, selectedDay, now]);
+
+  // Slots compatible with the selected package
+  const compatibleSlotIds = useMemo(() => {
+    if (selectedPackageId === null) return new Set<number>();
+    return new Set(
+      visibleSlots
+        .filter((s) => s.packageId === null || s.packageId === selectedPackageId)
+        .map((s) => s.id)
+    );
+  }, [visibleSlots, selectedPackageId]);
+
+  // Group visible slots by hour label
+  const slotsByHour = useMemo(() => {
+    const groups = new Map<string, PublicBookingSlot[]>();
+    for (const s of visibleSlots) {
+      const start = parseDate(s.startUtc);
+      const hourLabel = start.toLocaleTimeString("en-US", {
+        hour: "numeric",
+        hour12: true,
+        timeZone: LOCAL_TZ,
+      });
+      if (!groups.has(hourLabel)) groups.set(hourLabel, []);
+      groups.get(hourLabel)!.push(s);
+    }
+    return groups;
+  }, [visibleSlots]);
+
+  if (noPackagesAvailable) return null;
+
+  return (
+    <section aria-label="Available time slots" className="px-4">
+      <h2 className="text-sm font-black text-white mb-3 uppercase tracking-wide" style={{ fontSize: "11px", letterSpacing: "0.08em" }}>
+        Schedule
+      </h2>
+
+      {/* Day strip */}
+      <div
+        className="flex gap-2 overflow-x-auto pb-1"
+        style={{ scrollbarWidth: "none", WebkitOverflowScrolling: "touch" } as React.CSSProperties}
+        role="tablist"
+        aria-label="Select a day"
+      >
+        {days.map((day, i) => {
+          const { dow, day: dayNum } = formatDayLabel(day);
+          const isSelected = i === selectedDayIndex;
+          // Count compatible slots on this day for the dot indicator
+          const daySlots = slots.filter((s) => {
+            const start = parseDate(s.startUtc);
+            return start > now && isSameLocalDay(start, day);
+          });
+          const hasSlots = daySlots.length > 0;
+
+          return (
+            <button
+              key={i}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              aria-label={`${dow} ${dayNum}${hasSlots ? `, ${daySlots.length} available` : ""}`}
+              onClick={() => setSelectedDayIndex(i)}
+              className="flex-shrink-0 flex flex-col items-center gap-0.5 rounded-xl transition-all min-w-[52px] min-h-[56px] justify-center px-1 py-2 focus-visible:outline-none"
+              style={{
+                background: isSelected
+                  ? "linear-gradient(135deg, rgba(212,0,122,0.22), rgba(123,97,255,0.18))"
+                  : "rgba(255,255,255,0.04)",
+                border: isSelected
+                  ? "1.5px solid rgba(212,0,122,0.50)"
+                  : "1.5px solid rgba(255,255,255,0.08)",
+              }}
+            >
+              <span
+                className="text-[10px] font-semibold uppercase"
+                style={{ color: isSelected ? "rgba(255,255,255,0.80)" : "rgba(255,255,255,0.40)" }}
+              >
+                {dow}
+              </span>
+              <span
+                className="text-base font-black"
+                style={{ color: isSelected ? "#ffffff" : "rgba(255,255,255,0.65)" }}
+              >
+                {dayNum}
+              </span>
+              {/* Availability dot */}
+              <div
+                className="w-1 h-1 rounded-full"
+                style={{
+                  background: hasSlots
+                    ? isSelected
+                      ? "#D4007A"
+                      : "rgba(212,0,122,0.55)"
+                    : "transparent",
+                }}
+                aria-hidden="true"
+              />
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Slots */}
+      <div className="mt-4">
+        {visibleSlots.length === 0 ? (
+          <div
+            className="rounded-2xl p-6 text-center"
+            style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}
+          >
+            <p className="text-sm" style={{ color: "rgba(255,255,255,0.40)" }}>
+              No open times this day.
+            </p>
+            {selectedDayIndex < 6 && (
+              <button
+                type="button"
+                onClick={() => setSelectedDayIndex((i) => Math.min(6, i + 1))}
+                className="mt-3 text-xs underline underline-offset-2 transition-opacity hover:opacity-80 min-h-[44px] px-2 inline-flex items-center"
+                style={{ color: "#D4007A" }}
+              >
+                Check the next day
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {Array.from(slotsByHour.entries()).map(([hourLabel, hourSlots]) => (
+              <div key={hourLabel}>
+                <p
+                  className="text-[10px] font-semibold uppercase tracking-wide mb-1.5 px-0.5"
+                  style={{ color: "rgba(255,255,255,0.30)" }}
+                >
+                  {hourLabel}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {hourSlots.map((slot) => {
+                    const isCompatible = selectedPackageId === null || compatibleSlotIds.has(slot.id);
+                    const isHolding = holdingSlotId === slot.id;
+
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        disabled={!isCompatible}
+                        aria-label={`${formatTime(parseDate(slot.startUtc))} — ${slot.durationMinutes} min${isCompatible ? "" : ", incompatible with selected session"}`}
+                        onClick={() => isCompatible && onSlotTap(slot)}
+                        className={cn(
+                          "min-h-[44px] px-3 py-2 rounded-xl text-sm font-semibold transition-all focus-visible:outline-none",
+                          isCompatible
+                            ? "active:scale-[0.95]"
+                            : "cursor-not-allowed"
+                        )}
+                        style={{
+                          background: isCompatible
+                            ? "rgba(255,255,255,0.07)"
+                            : "rgba(255,255,255,0.03)",
+                          border: isCompatible
+                            ? "1px solid rgba(255,255,255,0.14)"
+                            : "1px solid rgba(255,255,255,0.05)",
+                          color: isCompatible
+                            ? "rgba(255,255,255,0.90)"
+                            : "rgba(255,255,255,0.22)",
+                          opacity: isHolding ? 0.6 : 1,
+                        }}
+                      >
+                        {isHolding ? (
+                          <span className="flex items-center gap-1.5">
+                            <Spinner size={14} />
+                            {formatTime(parseDate(slot.startUtc))}
+                          </span>
+                        ) : (
+                          formatTime(parseDate(slot.startUtc))
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* No-slots-this-week empty state */}
+      {slots.length === 0 && (
+        <div
+          className="mt-4 rounded-2xl p-6 text-center"
+          style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}
+        >
+          <p className="text-sm" style={{ color: "rgba(255,255,255,0.40)" }}>
+            No open times this week. Follow {creatorDisplayName} to get notified when new slots open.
+          </p>
+        </div>
+      )}
+
+      {/* Timezone hint */}
+      <p className="mt-3 text-[10px] text-center" style={{ color: "rgba(255,255,255,0.28)" }}>
+        All times in your local timezone ({LOCAL_TZ})
+      </p>
+    </section>
+  );
+}
+
+// ─── Main page ────────────────────────────────────────────────────────────────
+
+type LoadState = "loading" | "error" | "ready";
+
 export default function BookCreator() {
   const { handle } = useParams<{ handle: string }>();
   const navigate = useNavigate();
-  const { isAuthenticated } = useAuth();
 
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadState, setLoadState] = useState<LoadState>("loading");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [creator, setCreator] = useState<PublicBookingCreator | null>(null);
-  const [performer, setPerformer] = useState<PublicBookingPerformer | null>(null);
+  const [media, setMedia] = useState<PublicBookingMediaItem[]>([]);
   const [packages, setPackages] = useState<PublicBookingPackage[]>([]);
+  const [slots, setSlots] = useState<PublicBookingSlot[]>([]);
 
-  // Selection state
   const [selectedPkgId, setSelectedPkgId] = useState<number | null>(null);
-  const [boytoy1, setBoytoy1] = useState<BoytoyChoice | null>(null);
-  const [boytoy2, setBoytoy2] = useState<BoytoyChoice | null>(null);
+  const [holdingSlotId, setHoldingSlotId] = useState<number | null>(null);
+  const [inlineToast, setInlineToast] = useState<string | null>(null);
 
-  // Payment state
-  const [payStep, setPayStep] = useState<PayStep>("idle");
-  const [payError, setPayError] = useState<string | null>(null);
-  const [confirmedBookingId, setConfirmedBookingId] = useState<string | number | null>(null);
-
-  // Promo video carousel
-  const [promoVideos, setPromoVideos] = useState<string[]>([]);
-  const [promoIndex, setPromoIndex] = useState(0);
-  const [promoMuted, setPromoMuted] = useState(true);
-  const promoVideoRef = useRef<HTMLVideoElement>(null);
-
-  // Allow landscape on this page — the hero video and checkout should be usable
-  // in any orientation. Without this, globals.css hides the whole page behind a
-  // "rotate to portrait" overlay on Android Chrome in landscape (z-index 99999).
+  // Allow landscape orientation (globals.css hides content in landscape on mobile)
   useEffect(() => {
     document.body.classList.add("allow-landscape");
-    return () => { document.body.classList.remove("allow-landscape"); };
+    return () => document.body.classList.remove("allow-landscape");
   }, []);
 
-  useEffect(() => {
+  const fetchInfo = useCallback(() => {
     if (!handle) {
-      setError("Creator not found.");
-      setLoading(false);
+      setErrorMsg("Creator not found.");
+      setLoadState("error");
       return;
     }
-    // Fetch promo videos in parallel (non-blocking — failures ignored)
-    getPromoVideos(handle).then((r) => { if (r.success && r.videos.length) setPromoVideos(r.videos); }).catch(() => {});
+    setLoadState("loading");
+    setErrorMsg(null);
     getPublicCreatorBookingInfo(handle)
       .then((res) => {
         if (!res.success) {
-          setError("Creator not found.");
+          setErrorMsg("Creator not found.");
+          setLoadState("error");
           return;
         }
         setCreator(res.creator);
-        setPerformer(res.performer);
-        // Only show the 3 canonical booking packages; fall back to all if none match
-        const canonical = res.packages.filter((p) => {
-          const v = classifyPackage(p);
-          return v === "solo" || v === "boytoy1" || v === "boytoy2";
-        });
-        const finalPkgs = canonical.length > 0 ? canonical : res.packages;
-        setPackages(finalPkgs);
-        // Restore pending package selection if user just returned from login
-        try {
-          const pendingPkgId = sessionStorage.getItem("pnptv:book_pending_pkg");
-          if (pendingPkgId && isAuthenticated) {
-            const pkgId = Number(pendingPkgId);
-            if (!isNaN(pkgId) && finalPkgs.some((p) => p.id === pkgId)) {
-              setSelectedPkgId(pkgId);
-              setPayStep("choosing");
-              sessionStorage.removeItem("pnptv:book_pending_pkg");
-            }
-          }
-        } catch (_) {}
+        setMedia(res.media ?? []);
+        setPackages(res.packages ?? []);
+        setSlots(res.slots ?? []);
+        setLoadState("ready");
       })
-      .catch(() => setError("Could not load creator information."))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        setErrorMsg("Could not load this booking page. Please try again.");
+        setLoadState("error");
+      });
   }, [handle]);
 
-  // Derive client notes string from boytoy selections
-  function buildClientNotes(pkg: PublicBookingPackage | undefined): string | null {
-    if (!pkg) return null;
-    const v = classifyPackage(pkg);
-    if (v === "boytoy1" && boytoy1) {
-      return `Boytoy 1: ${boytoy1 === "colombian" ? "Colombian Boytoy" : "Venezuelan Boytoy"}`;
-    }
-    if (v === "boytoy2") {
-      const parts: string[] = [];
-      if (boytoy1) parts.push(`Boytoy 1: ${boytoy1 === "colombian" ? "Colombian Boytoy" : "Venezuelan Boytoy"}`);
-      if (boytoy2) parts.push(`Boytoy 2: ${boytoy2 === "colombian" ? "Colombian Boytoy" : "Venezuelan Boytoy"}`);
-      return parts.length > 0 ? parts.join(" | ") : null;
-    }
-    return null;
-  }
+  useEffect(() => {
+    fetchInfo();
+  }, [fetchInfo]);
 
-  const selectedPkg = packages.find((p) => p.id === selectedPkgId);
+  const handleSlotTap = useCallback(
+    async (slot: PublicBookingSlot) => {
+      if (!selectedPkgId) return;
+      setHoldingSlotId(slot.id);
+      try {
+        const hold = await holdSlot(slot.id, selectedPkgId);
+        const selectedPkg = packages.find((p) => p.id === selectedPkgId);
+        const intent = {
+          creatorId: creator?.id ?? "",
+          packageId: String(selectedPkgId),
+          packageLabel: selectedPkg?.title ?? `${selectedPkg?.durationMinutes ?? ""}-min call`,
+          priceUsd: selectedPkg?.priceUsd ?? 0,
+          creatorName: creator?.displayName ?? "",
+          creatorHandle: creator?.username ?? "",
+          startAt: hold.slot.startUtc,
+          endAt: hold.slot.endUtc,
+          clientNotes: null,
+          slotId: slot.id,
+          holdToken: hold.holdToken,
+          holdExpiresAt: hold.holdExpiresAt,
+        };
+        try { sessionStorage.setItem("pnptv:call_intent", JSON.stringify(intent)); }
+        catch (_) { /* storage blocked — Checkout will show an error */ }
+        navigate(`/checkout?type=call&return=/booking-confirm`);
+      } catch (err: unknown) {
+        setHoldingSlotId(null);
+        // Detect 409 conflict
+        const status = (err as { status?: number })?.status;
+        if (status === 409) {
+          setInlineToast("That time was just taken. Pick another.");
+          fetchInfo(); // refetch to remove the taken slot
+        } else {
+          setInlineToast("Something went wrong. Please try again.");
+        }
+      }
+    },
+    [selectedPkgId, creator, navigate, fetchInfo]
+  );
 
-  function handleSelectPackage(pkg: PublicBookingPackage) {
-    // If tapping the already-selected package, deselect it
-    if (selectedPkgId === pkg.id) {
-      setSelectedPkgId(null);
-      setBoytoy1(null);
-      setBoytoy2(null);
-      setPayStep("idle");
-      setPayError(null);
-      return;
-    }
-    setSelectedPkgId(pkg.id);
-    setBoytoy1(null);
-    setBoytoy2(null);
-    setPayStep("choosing");
-    setPayError(null);
-  }
+  const noPackagesAvailable = packages.filter((p) => p.isActive).length === 0;
 
-  function handlePaySuccess(bookingId?: string | number | null) {
-    if (bookingId != null) setConfirmedBookingId(bookingId);
-    setPayStep("success");
-  }
-
-  function handlePayError(msg: string) {
-    setPayError(msg);
-    setPayStep("error");
-  }
-
-  if (loading) {
+  // ── Loading skeleton ─────────────────────────────────────────────────────────
+  if (loadState === "loading") {
     return (
       <div
-        className="min-h-dvh flex items-center justify-center"
-        style={{ background: "var(--pnp-background, #121212)" }}
+        className="min-h-dvh"
+        style={{ background: "#121212" }}
+        aria-busy="true"
+        aria-label="Loading booking page"
       >
-        <Spinner />
+        {/* Cover skeleton */}
+        <div className="h-[180px] animate-pulse" style={{ background: "rgba(255,255,255,0.06)" }} />
+        {/* Avatar + name skeleton */}
+        <div className="px-4 py-4 flex items-end gap-3" style={{ marginTop: "-40px" }}>
+          <div
+            className="w-[72px] h-[72px] rounded-full animate-pulse flex-shrink-0"
+            style={{ background: "rgba(255,255,255,0.09)" }}
+          />
+          <div className="flex-1 space-y-2 pb-1">
+            <div className="h-5 w-36 rounded-lg animate-pulse" style={{ background: "rgba(255,255,255,0.09)" }} />
+            <div className="h-3 w-24 rounded-lg animate-pulse" style={{ background: "rgba(255,255,255,0.06)" }} />
+          </div>
+        </div>
+        <div className="px-4 mt-2 space-y-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div
+              key={i}
+              className="h-20 rounded-2xl animate-pulse"
+              style={{ background: "rgba(255,255,255,0.05)" }}
+            />
+          ))}
+        </div>
       </div>
     );
   }
 
-  if (error || !creator) {
+  // ── Error state ───────────────────────────────────────────────────────────────
+  if (loadState === "error" || !creator) {
     return (
       <div
         className="min-h-dvh flex flex-col items-center justify-center gap-4 px-6 text-center"
-        style={{ background: "var(--pnp-background, #121212)" }}
+        style={{ background: "#121212" }}
       >
-        <p className="text-white font-semibold">{error || "Creator not found."}</p>
-        <button
-          type="button"
-          onClick={() => navigate("/")}
-          className="text-sm underline"
-          style={{ color: "#D4007A" }}
+        <div
+          className="w-12 h-12 rounded-full flex items-center justify-center"
+          style={{ background: "rgba(255,69,58,0.12)" }}
         >
-          Back to PNPtv
-        </button>
+          <svg
+            className="w-5 h-5"
+            style={{ color: "#FF453A" }}
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={2}
+            aria-hidden="true"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+          </svg>
+        </div>
+        <p className="text-sm font-semibold text-white">
+          {errorMsg ?? "Creator not found."}
+        </p>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={fetchInfo}
+            className="min-h-[44px] px-4 rounded-xl text-sm font-bold text-white transition-opacity hover:opacity-90 active:scale-[0.98]"
+            style={{ background: "linear-gradient(135deg, #D4007A, #7B61FF)" }}
+          >
+            Try again
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/")}
+            className="min-h-[44px] px-4 rounded-xl text-sm font-semibold transition-opacity hover:opacity-80 active:scale-[0.98]"
+            style={{
+              background: "rgba(255,255,255,0.06)",
+              border: "1px solid rgba(255,255,255,0.12)",
+              color: "rgba(255,255,255,0.65)",
+            }}
+          >
+            Back to PNPtv
+          </button>
+        </div>
       </div>
     );
   }
 
-  const isAvailable = performer?.isAvailable === true && performer?.status === "active";
+  // ── Ready ─────────────────────────────────────────────────────────────────────
+  const ogDescription = creator.bookingIntro ?? creator.bio ?? `Book a private video call with ${creator.displayName} on PNPtv!`;
 
   return (
     <>
       <Helmet>
         <title>Book a Call with {creator.displayName} — PNPtv!</title>
-        <meta name="description" content={`Book a private video call with ${creator.displayName} on PNPtv!`} />
+        <meta name="description" content={ogDescription} />
+        <meta property="og:title" content={`Book a Call with ${creator.displayName} — PNPtv!`} />
+        <meta property="og:description" content={ogDescription} />
+        {creator.photoUrl && <meta property="og:image" content={creator.photoUrl} />}
+        <meta property="og:type" content="website" />
       </Helmet>
+
+      {/* Pulsing green dot keyframe — injected once per page mount */}
+      <style>{`
+        @keyframes booking-accepting-pulse {
+          0%, 100% { opacity: 1; transform: scale(1); }
+          50% { opacity: 0.5; transform: scale(0.75); }
+        }
+      `}</style>
 
       <div
         className="min-h-dvh"
-        style={{ background: "var(--pnp-background, #121212)" }}
+        style={{ background: "#121212" }}
       >
-        {/* ── Hero ──────────────────────────────────────────────────────── */}
-        <div className="relative w-full overflow-hidden" style={{ background: "#000" }}>
-          {/* Video hero — autoplays muted; shows placeholder if no promos */}
-          <div className="max-w-4xl mx-auto">
+        {/* Package selection prompt — sticky at top when a package needs to be chosen */}
+        {selectedPkgId === null && !noPackagesAvailable && slots.length > 0 && (
           <div
-            className="w-full relative"
-            style={{ aspectRatio: "16/9", background: "#0a0a0a" }}
-          >
-            {promoVideos.length > 0 ? (
-              <>
-                <video
-                  ref={promoVideoRef}
-                  key={promoVideos[promoIndex]}
-                  src={promoVideos[promoIndex]}
-                  autoPlay
-                  loop
-                  muted={promoMuted}
-                  playsInline
-                  className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-                  onError={() => {
-                    // Skip broken video to next
-                    if (promoVideos.length > 1) setPromoIndex((i) => (i + 1) % promoVideos.length);
-                  }}
-                />
-
-                {/* Mute/unmute button */}
-                <button
-                  type="button"
-                  aria-label={promoMuted ? "Unmute video" : "Mute video"}
-                  onClick={() => setPromoMuted((m) => !m)}
-                  className="absolute bottom-3 right-3 z-10 flex items-center justify-center w-8 h-8 rounded-full transition-all active:scale-90"
-                  style={{ background: "rgba(0,0,0,0.55)", border: "1px solid rgba(255,255,255,0.18)" }}
-                >
-                  {promoMuted ? (
-                    <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
-                    </svg>
-                  ) : (
-                    <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M15.536 8.464a5 5 0 010 7.072M12 6v12m0 0l-3-3m3 3l3-3M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
-                    </svg>
-                  )}
-                </button>
-
-                {/* Carousel dots — only when more than one video */}
-                {promoVideos.length > 1 && (
-                  <div className="absolute bottom-3 left-0 right-0 flex justify-center gap-1.5 z-10">
-                    {promoVideos.map((_, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        aria-label={`Play video ${i + 1}`}
-                        onClick={() => setPromoIndex(i)}
-                        className="rounded-full transition-all"
-                        style={{
-                          width: i === promoIndex ? "20px" : "6px",
-                          height: "6px",
-                          background: i === promoIndex ? "#D4007A" : "rgba(255,255,255,0.35)",
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
-              </>
-            ) : (
-              /* Fallback placeholder */
-              <>
-                <div
-                  className="absolute inset-0"
-                  style={{ background: "radial-gradient(ellipse at 50% 50%, rgba(212,0,122,0.12) 0%, transparent 70%)" }}
-                />
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3" style={{ color: "rgba(255,255,255,0.25)" }}>
-                  <svg className="w-14 h-14" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
-                  <span className="text-xs font-medium tracking-wide uppercase">Video coming soon</span>
-                </div>
-              </>
-            )}
-          </div>
-          </div>{/* /max-w-4xl */}
-
-          {/* Creator name overlay at bottom */}
-          <div
-            className="absolute bottom-0 left-0 right-0 px-4 pb-4 pt-12"
+            className="sticky top-0 z-10 px-4 py-2.5 text-center text-xs font-semibold"
             style={{
-              background: "linear-gradient(to top, rgba(0,0,0,0.90) 0%, transparent 100%)",
+              background: "rgba(18,18,18,0.92)",
+              backdropFilter: "blur(12px)",
+              borderBottom: "1px solid rgba(255,255,255,0.07)",
+              color: "rgba(255,255,255,0.45)",
             }}
+            aria-live="polite"
           >
-            <div className="flex items-end gap-3">
-              {creator.photoUrl && (
-                <img
-                  src={creator.photoUrl}
-                  alt={creator.displayName}
-                  className="w-12 h-12 rounded-full object-cover flex-shrink-0"
-                  style={{ border: "2px solid rgba(212,0,122,0.60)" }}
-                  onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-                />
-              )}
-              <div className="flex-1 min-w-0 pb-0.5">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="text-xl font-black text-white leading-tight truncate">
-                    {creator.displayName}
-                  </h1>
-                  <span
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0"
-                    style={
-                      isAvailable
-                        ? {
-                            background: "rgba(52,211,153,0.15)",
-                            border: "1px solid rgba(52,211,153,0.40)",
-                            color: "rgba(52,211,153,0.95)",
-                          }
-                        : {
-                            background: "rgba(255,255,255,0.06)",
-                            border: "1px solid rgba(255,255,255,0.12)",
-                            color: "rgba(255,255,255,0.40)",
-                          }
-                    }
-                  >
-                    <span
-                      className="w-1.5 h-1.5 rounded-full"
-                      style={{ background: isAvailable ? "#34d399" : "rgba(255,255,255,0.30)" }}
-                    />
-                    {isAvailable ? "Available for calls" : "Currently offline"}
-                  </span>
-                </div>
-                <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.45)" }}>
-                  @{creator.username}
-                </p>
-              </div>
-            </div>
+            Select a session below to see available times
           </div>
-        </div>
+        )}
 
-        {/* ── Body ──────────────────────────────────────────────────────── */}
-        <div className="max-w-lg mx-auto px-4 py-6 space-y-6">
-          {/* Bio */}
-          {creator.bio && (
-            <p className="text-sm leading-relaxed" style={{ color: "rgba(255,255,255,0.65)" }}>
-              {creator.bio}
+        {/* ── 1. Header ───────────────────────────────────────────────── */}
+        <BookingHeader creator={creator} />
+
+        {/* ── Sections with consistent vertical rhythm ──────────────── */}
+        <div className="max-w-2xl mx-auto space-y-8 pb-20 mt-2">
+          {/* ── 2. Media grid ─────────────────────────────────────────── */}
+          <MediaGrid items={media} />
+
+          {/* ── 3. Packages ──────────────────────────────────────────── */}
+          <PackagesSection
+            packages={packages}
+            selectedId={selectedPkgId}
+            onSelect={setSelectedPkgId}
+          />
+
+          {/* ── 4. Schedule grid ─────────────────────────────────────── */}
+          {!noPackagesAvailable && (
+            <ScheduleSection
+              slots={slots}
+              selectedPackageId={selectedPkgId}
+              creatorDisplayName={creator.displayName}
+              onSlotTap={handleSlotTap}
+              holdingSlotId={holdingSlotId}
+              noPackagesAvailable={noPackagesAvailable}
+            />
+          )}
+
+          {/* Select package CTA — appears after schedule when nothing is selected */}
+          {selectedPkgId === null && !noPackagesAvailable && slots.length > 0 && (
+            <p
+              className="px-4 text-xs text-center"
+              style={{ color: "rgba(255,255,255,0.28)" }}
+            >
+              Choose a session above to unlock available times.
             </p>
-          )}
-
-          {/* Section header */}
-          <div>
-            <h2 className="text-base font-black text-white">Book a private call</h2>
-            <p className="text-xs mt-1" style={{ color: "rgba(255,255,255,0.45)" }}>
-              Choose a package below. All calls are 60 minutes over private video.
-            </p>
-          </div>
-
-          {/* Package rows */}
-          {packages.length === 0 ? (
-            <div
-              className="rounded-2xl p-6 text-center"
-              style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}
-            >
-              <p className="text-sm" style={{ color: "rgba(255,255,255,0.45)" }}>
-                No packages available right now. Check back soon.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {packages.map((pkg) => {
-                const variant = classifyPackage(pkg);
-                return (
-                  <PackageRow
-                    key={pkg.id}
-                    pkg={pkg}
-                    variant={variant}
-                    creatorName={creator.displayName}
-                    selected={selectedPkgId === pkg.id}
-                    onSelect={() => handleSelectPackage(pkg)}
-                    boytoy1={boytoy1}
-                    boytoy2={boytoy2}
-                    onBoytoy1Change={(v) => setBoytoy1(v)}
-                    onBoytoy2Change={(v) => setBoytoy2(v)}
-                  />
-                );
-              })}
-            </div>
-          )}
-
-          {/* ── Persistent checkout panel ──────────────────────────────── */}
-          {payStep !== "success" && packages.length > 0 && (
-            <div
-              className="rounded-2xl overflow-hidden"
-              style={{
-                background: "rgba(255,255,255,0.03)",
-                border: "1px solid rgba(255,255,255,0.10)",
-              }}
-            >
-              <div
-                className="px-5 py-3.5"
-                style={{ borderBottom: "1px solid rgba(255,255,255,0.08)" }}
-              >
-                <p className="text-sm font-black text-white">Your booking</p>
-              </div>
-
-              <div className="p-5 space-y-4">
-                {!selectedPkg ? (
-                  <p
-                    className="text-sm text-center py-3"
-                    style={{ color: "rgba(255,255,255,0.35)" }}
-                  >
-                    Select a session above ↑
-                  </p>
-                ) : (
-                  <>
-                    {/* Order summary row */}
-                    <div
-                      className="flex items-center justify-between px-3 py-2.5 rounded-xl"
-                      style={{ background: "rgba(212,0,122,0.08)", border: "1px solid rgba(212,0,122,0.20)" }}
-                    >
-                      <span className="text-xs font-semibold text-white">{selectedPkg.title}</span>
-                      <span className="text-xs font-black text-white">${selectedPkg.priceUsd.toFixed(2)}</span>
-                    </div>
-
-                    {!isAuthenticated ? (
-                      <div className="space-y-3 text-center">
-                        <p className="text-sm" style={{ color: "rgba(255,255,255,0.65)" }}>
-                          Log in to complete your booking.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            try {
-                              sessionStorage.setItem("pnptv:post_login_redirect", window.location.pathname);
-                              if (selectedPkgId) {
-                                sessionStorage.setItem("pnptv:book_pending_pkg", String(selectedPkgId));
-                              }
-                            } catch (_) {}
-                            navigate("/login");
-                          }}
-                          className="w-full min-h-[48px] rounded-xl text-sm font-bold text-white transition-all active:scale-[0.98]"
-                          style={{ background: "linear-gradient(135deg, #D4007A, #7B61FF)" }}
-                        >
-                          Log in to continue
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {(() => {
-                          const variant = classifyPackage(selectedPkg);
-                          const boytoyIncomplete =
-                            (variant === "boytoy1" && !boytoy1) ||
-                            (variant === "boytoy2" && (!boytoy1 || !boytoy2));
-                          return boytoyIncomplete ? (
-                            <p className="text-center text-xs py-3" style={{ color: "rgba(255,183,0,0.85)" }}>
-                              Please choose your boytoy above to continue.
-                            </p>
-                          ) : (
-                            <>
-                              <WalletPayCard
-                                key={`wallet-${selectedPkg.id}`}
-                                surface="call"
-                                amountUsd={selectedPkg.priceUsd}
-                                entitlementSpec={{
-                                  packageId: selectedPkg.id,
-                                  creator_id: creator.id,
-                                  clientNotes: buildClientNotes(selectedPkg) ?? undefined,
-                                }}
-                                metadata={{ source: "book_creator_page", handle: creator.username }}
-                                label={`Pay $${selectedPkg.priceUsd.toFixed(2)}`}
-                                lang="en"
-                                onSuccess={(result) => {
-                                  handlePaySuccess((result as any)?.bookingId ?? null);
-                                }}
-                              />
-
-                            </>
-                          );
-                        })()}
-
-                        {payStep === "error" && payError && (
-                          <div
-                            className="rounded-xl px-3 py-2.5 text-xs"
-                            style={{ background: "rgba(239,68,68,0.10)", border: "1px solid rgba(239,68,68,0.30)", color: "#f87171" }}
-                          >
-                            {payError}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ── Success state ──────────────────────────────────────────── */}
-          {payStep === "success" && (
-            <div
-              className="rounded-2xl p-6 text-center space-y-3"
-              style={{
-                background: "linear-gradient(135deg, rgba(52,211,153,0.08), rgba(16,185,129,0.05))",
-                border: "1.5px solid rgba(52,211,153,0.30)",
-              }}
-            >
-              <div
-                className="w-12 h-12 rounded-full flex items-center justify-center mx-auto"
-                style={{ background: "rgba(52,211,153,0.15)" }}
-              >
-                <svg className="w-6 h-6" style={{ color: "#34d399" }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                </svg>
-              </div>
-              <p className="text-base font-black text-white">Booking confirmed!</p>
-              <p className="text-xs" style={{ color: "rgba(255,255,255,0.55)" }}>
-                {creator.displayName} will be in touch to confirm the time. Check your messages on PNPtv.
-              </p>
-              {confirmedBookingId != null && (
-                <p className="text-[10px]" style={{ color: "rgba(255,255,255,0.35)" }}>
-                  Booking ref: {String(confirmedBookingId)}
-                </p>
-              )}
-              <button
-                type="button"
-                onClick={() => navigate(isAuthenticated ? "/dm" : "/")}
-                className="mt-1 text-xs underline underline-offset-2"
-                style={{ color: "#34d399" }}
-              >
-                {isAuthenticated ? "View my messages" : "Back to PNPtv"}
-              </button>
-            </div>
           )}
 
           {/* Footer */}
-          <div className="pb-6 text-center space-y-1">
-            <p className="text-[10px]" style={{ color: "rgba(255,255,255,0.25)" }}>
-              Powered by PNPtv! · Secure payments
+          <div className="px-4 pb-2 text-center space-y-1">
+            <p className="text-[10px]" style={{ color: "rgba(255,255,255,0.22)" }}>
+              Powered by PNPtv! · Secure booking
             </p>
             <a
               href="/"
-              className="text-[10px] underline underline-offset-2"
-              style={{ color: "rgba(212,0,122,0.60)" }}
+              className="text-[10px] underline underline-offset-2 transition-opacity hover:opacity-80"
+              style={{ color: "rgba(212,0,122,0.55)" }}
             >
               pnptv.app
             </a>
           </div>
         </div>
       </div>
+
+      {/* Page-local inline toast (slot conflict / errors) */}
+      {inlineToast && (
+        <InlineToast
+          message={inlineToast}
+          onDismiss={() => setInlineToast(null)}
+        />
+      )}
     </>
   );
 }

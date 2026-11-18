@@ -249,6 +249,14 @@ async function initializeQueues() {
     jobId: 'cron-call-booking-expire',
   });
 
+  // Slot hold release — every 60s. Frees held time slots whose 10-min lease expired
+  // so they become bookable again without manual intervention.
+  await cronQueue.add('release-expired-slot-holds', {}, {
+    repeat: { every: 60000 },
+    attempts: 2, removeOnFail: false,
+    jobId: 'cron-release-expired-slot-holds',
+  });
+
   // Privy wallet reconciler — 04:00 UTC daily (detects DB↔Privy address drift,
   // auto-fixes and alerts ops. See project_privy_orphan_wallets_2026_09_27.md.)
   await cronQueue.add('wallet-reconcile', {}, {

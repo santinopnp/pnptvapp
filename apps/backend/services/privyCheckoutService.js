@@ -971,6 +971,7 @@ async function _fulfillCall(row) {
     clientNotes: m.clientNotes || null,
     email: row.buyer_email,
     sourceKey: `checkout_payment:${row.id}`,
+    slotId: m.slotId ? Number(m.slotId) : null,
   });
 }
 

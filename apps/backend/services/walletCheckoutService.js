@@ -1878,7 +1878,7 @@ async function fulfillGrantFailedSurface(payment) {
  * @param {string} opts.sourceKey   — idempotency key (stored in payments.reference)
  * @returns {{ alreadyProcessed, paymentId, creditId, bookingId, earningsId }}
  */
-async function fulfillMeldCallBooking({ pnptvUserId, privyUserId, packageId, creatorId, startAt, endAt, clientNotes, email, sourceKey }) {
+async function fulfillMeldCallBooking({ pnptvUserId, privyUserId, packageId, creatorId, startAt, endAt, clientNotes, email, sourceKey, slotId }) {
   const { v4: uuidv4 } = require('uuid');
   const { CREATOR_REVENUE_RATE, EARNINGS_HOLD_HOURS } = require('../config/monetizationConfig');
   const pool = getPool();
@@ -1954,7 +1954,39 @@ async function fulfillMeldCallBooking({ pnptvUserId, privyUserId, packageId, cre
     );
     creditId = creditRes.rows[0]?.id || null;
 
-    if (startAt && endAt) {
+    // When a time slot was held at checkout, bind it to this booking.
+    // We generate the booking UUID here so we can write it into both tables atomically.
+    let resolvedStartAt = startAt;
+    let resolvedEndAt   = endAt;
+
+    if (slotId) {
+      const slotBind = await client.query(
+        `UPDATE creator_time_slots
+         SET status = 'booked',
+             booking_id = $1::uuid,
+             updated_at = NOW()
+         WHERE id = $2
+           AND status = 'held'
+           AND (held_by_user_id = $3 OR held_by_user_id IS NULL)
+         RETURNING start_utc, end_utc`,
+        [paymentId, slotId, String(pnptvUserId)],
+      );
+      if (slotBind.rowCount === 0) {
+        // Slot was released or re-held by someone else while payment was in flight.
+        // Fail cleanly — the reconciler will mark this row failed_unconfirmed
+        // and the refund path will fire.
+        await client.query('ROLLBACK');
+        client.release();
+        const slotErr = new Error('slot_no_longer_held');
+        slotErr.code  = 'SLOT_NO_LONGER_HELD';
+        throw slotErr;
+      }
+      // Slot times override caller-supplied startAt/endAt
+      resolvedStartAt = slotBind.rows[0].start_utc;
+      resolvedEndAt   = slotBind.rows[0].end_utc;
+    }
+
+    if (resolvedStartAt && resolvedEndAt) {
       const perfRes = await client.query(
         `SELECT id FROM performers WHERE user_id = $1 LIMIT 1`,
         [String(pkg.creator_id)],
@@ -1972,9 +2004,18 @@ async function fulfillMeldCallBooking({ pnptvUserId, privyUserId, packageId, cre
            ON CONFLICT DO NOTHING
            RETURNING id`,
           [String(pnptvUserId), performerId, pkg.id, paymentId, creditId,
-           startAt, endAt, pkg.duration_minutes, priceCents, clientNotes],
+           resolvedStartAt, resolvedEndAt, pkg.duration_minutes, priceCents, clientNotes],
         );
         bookingId = bookRes.rows[0]?.id || null;
+
+        // Keep the slot's booking_id pointing at the real booking UUID when available
+        if (slotId && bookingId) {
+          await client.query(
+            `UPDATE creator_time_slots SET booking_id = $1::uuid, updated_at = NOW()
+             WHERE id = $2 AND status = 'booked'`,
+            [bookingId, slotId],
+          ).catch(() => {});
+        }
       }
     }
 
@@ -1997,7 +2038,7 @@ async function fulfillMeldCallBooking({ pnptvUserId, privyUserId, packageId, cre
 
     await client.query('COMMIT');
   } catch (err) {
-    if (err.code && ['PACKAGE_NOT_FOUND', 'PACKAGE_INACTIVE', 'PACKAGE_CREATOR_MISMATCH'].includes(err.code)) throw err;
+    if (err.code && ['PACKAGE_NOT_FOUND', 'PACKAGE_INACTIVE', 'PACKAGE_CREATOR_MISMATCH', 'SLOT_NO_LONGER_HELD'].includes(err.code)) throw err;
     try { await client.query('ROLLBACK'); } catch (_) {}
     client.release();
     throw err;

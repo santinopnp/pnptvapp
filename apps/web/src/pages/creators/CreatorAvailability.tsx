@@ -6,13 +6,16 @@ import {
   getCreatorCallBookings,
   getAcceptingCallsStatus,
   setAcceptingCalls,
+  getCreatorAvailabilitySchedule,
   ApiError,
   type CreatorCallEarnings,
   type CreatorCallBooking,
+  type AvailabilityDayRow,
 } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import { CallPackageManager } from "@/pages/creator/CallPackageManager";
 import { CreatorAvailabilitySettings } from "@/components/creators/CreatorAvailabilitySettings";
+import { CreatorTimeSlotGrid } from "@/components/creators/CreatorTimeSlotGrid";
 
 // ─── Inline microtoast (avoids dependency on NotificationProvider which
 //     wraps the full app — these are ephemeral creator-local messages) ─────────
@@ -544,6 +547,51 @@ function CallBookingsList() {
   );
 }
 
+// ─── Pre-published Slots Section ─────────────────────────────────────────────
+
+function PrePublishedSlotsSection() {
+  const [timezone, setTimezone] = useState<string>(
+    Intl.DateTimeFormat().resolvedOptions().timeZone
+  );
+
+  useEffect(() => {
+    getCreatorAvailabilitySchedule()
+      .then((res) => {
+        if (Array.isArray(res.schedule)) {
+          const rows = res.schedule as AvailabilityDayRow[];
+          const tz = rows.find((r) => r.timezone)?.timezone;
+          if (tz) setTimezone(tz);
+        }
+      })
+      .catch(() => {/* non-fatal — keep browser default */});
+  }, []);
+
+  return (
+    <div
+      className="p-4 rounded-xl"
+      style={{
+        background: "var(--pnp-surface, #1C1C1E)",
+        border: "1px solid rgba(255,255,255,0.08)",
+      }}
+    >
+      <div className="mb-4">
+        <p className="text-sm font-semibold text-white leading-snug">
+          Pre-published slots
+        </p>
+        <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.45)" }}>
+          These are the specific time windows customers see on your booking page. Tap a cell to open or close a slot. Green = available to book.
+        </p>
+        {timezone && (
+          <p className="text-[11px] mt-1" style={{ color: "rgba(255,255,255,0.3)" }}>
+            Times shown in {timezone}
+          </p>
+        )}
+      </div>
+      <CreatorTimeSlotGrid timezone={timezone} />
+    </div>
+  );
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function CreatorAvailability() {
@@ -561,6 +609,12 @@ export default function CreatorAvailability() {
             Weekly Availability
           </p>
           <CreatorAvailabilitySettings />
+
+          {/* ── Pre-published Slots ── */}
+          <p className="text-[11px] font-bold uppercase tracking-widest mb-3 mt-8" style={{ color: "rgba(255,255,255,0.45)" }}>
+            Pre-published slots (what customers see on your booking page)
+          </p>
+          <PrePublishedSlotsSection />
 
           {/* ── Call Earnings ── */}
           <p className="text-[11px] font-bold uppercase tracking-widest mb-3 mt-8" style={{ color: "rgba(255,255,255,0.45)" }}>

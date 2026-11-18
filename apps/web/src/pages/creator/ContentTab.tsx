@@ -29,6 +29,7 @@ import {
   deleteOwnCreatorMedia,
   sharePostToHangouts,
   getHangoutGroups,
+  setMediaShowOnBookingPage,
   type CmsPerformer,
   type CmsShow,
   type CreatorChannel,
@@ -77,6 +78,7 @@ export function ContentTab({ t }: ContentTabProps) {
   const [uploadQueue, setUploadQueue] = useState<ProfileMediaUploadState[]>([]);
   const [mediaDeleteTarget, setMediaDeleteTarget] = useState<string | null>(null);
   const [togglingMediaId, setTogglingMediaId] = useState<string | null>(null);
+  const [togglingBookingId, setTogglingBookingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // CMS data
@@ -291,6 +293,29 @@ export function ContentTab({ t }: ContentTabProps) {
       );
     } finally {
       setTogglingMediaId(null);
+    }
+  };
+
+  const handleToggleShowOnBooking = async (item: CreatorMediaItem) => {
+    // Cycle: null → true → false → null
+    const current = item.show_on_booking_page ?? null;
+    const next: boolean | null =
+      current === null ? true : current === true ? false : null;
+
+    // Optimistic update
+    setProfileMedia((prev) =>
+      prev.map((m) => m.id === item.id ? { ...m, show_on_booking_page: next } : m)
+    );
+    setTogglingBookingId(item.id);
+    try {
+      await setMediaShowOnBookingPage(Number(item.id), next);
+    } catch {
+      // Rollback
+      setProfileMedia((prev) =>
+        prev.map((m) => m.id === item.id ? { ...m, show_on_booking_page: current } : m)
+      );
+    } finally {
+      setTogglingBookingId(null);
     }
   };
 
@@ -1017,34 +1042,63 @@ export function ContentTab({ t }: ContentTabProps) {
 
                   {/* Bottom action bar */}
                   <div
-                    className="absolute bottom-0 left-0 right-0 flex items-center gap-1 px-2 py-1.5"
-                    style={{ background: "linear-gradient(to top, rgba(0,0,0,0.72) 0%, transparent 100%)" }}
+                    className="absolute bottom-0 left-0 right-0 flex flex-col gap-1 px-2 py-1.5"
+                    style={{ background: "linear-gradient(to top, rgba(0,0,0,0.78) 0%, transparent 100%)" }}
                   >
-                    {/* Toggle free/exclusive */}
-                    <button
-                      onClick={() => handleTogglePremium(item)}
-                      disabled={isToggling}
-                      className="flex-1 min-w-0 text-[10px] font-semibold rounded-md px-1.5 py-1 text-center transition-opacity disabled:opacity-50 truncate"
-                      style={item.isPremium
-                        ? { background: "rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.7)" }
-                        : { background: "rgba(147,51,234,0.3)", color: "#c084fc" }
-                      }
-                      aria-label={item.isPremium ? "Cambiar a gratis" : "Hacer exclusivo"}
-                    >
-                      {isToggling ? "..." : item.isPremium ? "Hacer gratis" : "Hacer excl."}
-                    </button>
+                    {/* Row 1: Toggle free/exclusive + Delete */}
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => handleTogglePremium(item)}
+                        disabled={isToggling}
+                        className="flex-1 min-w-0 text-[10px] font-semibold rounded-md px-1.5 py-1 text-center transition-opacity disabled:opacity-50 truncate"
+                        style={item.isPremium
+                          ? { background: "rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.7)" }
+                          : { background: "rgba(147,51,234,0.3)", color: "#c084fc" }
+                        }
+                        aria-label={item.isPremium ? "Cambiar a gratis" : "Hacer exclusivo"}
+                      >
+                        {isToggling ? "..." : item.isPremium ? "Hacer gratis" : "Hacer excl."}
+                      </button>
 
-                    {/* Delete button */}
-                    <button
-                      onClick={() => setMediaDeleteTarget(item.id)}
-                      className="flex-shrink-0 w-6 h-6 flex items-center justify-center rounded-md transition-colors hover:bg-red-500/20"
-                      style={{ color: "rgba(255,255,255,0.45)" }}
-                      aria-label="Eliminar este elemento"
-                    >
-                      <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                      </svg>
-                    </button>
+                      <button
+                        onClick={() => setMediaDeleteTarget(item.id)}
+                        className="flex-shrink-0 w-6 h-6 flex items-center justify-center rounded-md transition-colors hover:bg-red-500/20"
+                        style={{ color: "rgba(255,255,255,0.45)" }}
+                        aria-label="Eliminar este elemento"
+                      >
+                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                        </svg>
+                      </button>
+                    </div>
+
+                    {/* Row 2: Show on /book pill — cycles null→true→false→null */}
+                    {(() => {
+                      const isTogglingBook = togglingBookingId === item.id;
+                      const bookState = item.show_on_booking_page ?? null;
+                      const pillLabel =
+                        isTogglingBook ? "..." :
+                        bookState === true  ? "Show on /book" :
+                        bookState === false ? "Hidden on /book" :
+                        "Auto on /book";
+                      const pillStyle: React.CSSProperties =
+                        bookState === true
+                          ? { background: "rgba(94,209,196,0.25)", color: "#5ED1C4" }
+                          : bookState === false
+                          ? { background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.4)" }
+                          : { background: "rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.55)" };
+                      return (
+                        <button
+                          onClick={() => handleToggleShowOnBooking(item)}
+                          disabled={isTogglingBook}
+                          className="w-full text-[10px] font-semibold rounded-md px-1.5 py-0.5 text-center transition-opacity disabled:opacity-50 truncate"
+                          style={pillStyle}
+                          aria-label={`Booking page visibility: ${pillLabel}`}
+                        >
+                          {pillLabel}
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
               );

@@ -58,6 +58,9 @@ interface CallIntent {
   endAt?: string | null;
   clientNotes?: string | null;
   creatorHandle?: string;
+  slotId?: number | null;
+  holdToken?: string | null;
+  holdExpiresAt?: string | null;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -172,6 +175,8 @@ async function verifyCallCheckout(
     startAt?: string | null;
     endAt?: string | null;
     clientNotes?: string | null;
+    slotId?: number | null;
+    holdToken?: string | null;
     privyUserId: string;
     email?: string;
     embeddedWalletAddress?: string;
@@ -1500,6 +1505,8 @@ function CheckoutInner() {
           startAt: callIntent.startAt,
           endAt: callIntent.endAt,
           clientNotes: callIntent.clientNotes,
+          slotId: callIntent.slotId ?? null,
+          holdToken: callIntent.holdToken ?? null,
         }, token) as Promise<{ ok: boolean; wasAlreadyActive?: boolean; pending?: boolean }>;
     }
     if (checkoutType === "creator_sub" && creatorSubIntent) {

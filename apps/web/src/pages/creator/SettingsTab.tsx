@@ -38,6 +38,7 @@ import {
   leaveParche,
   createParchePackage,
   deactivateParchePackage,
+  updateCreatorBookingIntro,
   type CreatorDashboard as DashboardData,
   type CreatorMediaItem,
   type StreamRecording,
@@ -147,6 +148,13 @@ export function SettingsTab({ dashboard, t }: SettingsTabProps) {
   const [profileInfoError, setProfileInfoError] = useState<string | null>(null);
   const [profileInfoSuccess, setProfileInfoSuccess] = useState<string | null>(null);
 
+  // ── Booking page intro ────────────────────────────────────────────────────────
+  const BOOKING_INTRO_MAX = 280;
+  const [bookingIntro, setBookingIntro] = useState<string>("");
+  const [bookingIntroSaving, setBookingIntroSaving] = useState(false);
+  const [bookingIntroError, setBookingIntroError] = useState<string | null>(null);
+  const [bookingIntroSuccess, setBookingIntroSuccess] = useState<string | null>(null);
+
   // Load stage name + country on mount — bio is managed in Content → Profile.
   useEffect(() => {
     getProfile().then((res) => {
@@ -154,6 +162,7 @@ export function SettingsTab({ dashboard, t }: SettingsTabProps) {
         setStageName(res.profile.firstName || authUser?.firstName || "");
         setLocationCountry(res.profile.country ?? "");
         setCoverUrl(res.profile.coverUrl ?? null);
+        setBookingIntro(res.profile.bookingIntro ?? "");
       }
     }).catch(() => {/* non-fatal */});
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -452,6 +461,26 @@ export function SettingsTab({ dashboard, t }: SettingsTabProps) {
       setProfileInfoError(err instanceof Error ? err.message : "Failed to save profile info.");
     } finally {
       setProfileInfoSaving(false);
+    }
+  };
+
+  const handleSaveBookingIntro = async () => {
+    setBookingIntroError(null);
+    setBookingIntroSuccess(null);
+    const trimmed = bookingIntro.trim();
+    if (trimmed.length > BOOKING_INTRO_MAX) {
+      setBookingIntroError(`Intro must be ${BOOKING_INTRO_MAX} characters or fewer.`);
+      return;
+    }
+    setBookingIntroSaving(true);
+    try {
+      const res = await updateCreatorBookingIntro(trimmed);
+      setBookingIntro(res.bookingIntro);
+      setBookingIntroSuccess("Booking intro saved.");
+    } catch (err) {
+      setBookingIntroError(err instanceof Error ? err.message : "Failed to save booking intro.");
+    } finally {
+      setBookingIntroSaving(false);
     }
   };
 
@@ -929,6 +958,63 @@ export function SettingsTab({ dashboard, t }: SettingsTabProps) {
           style={{ background: "linear-gradient(135deg, #D4007A, #E69138)", color: "#fff" }}
         >
           {profileInfoSaving ? t.settingsSavingLabel : t.settingsSaveProfileBtn}
+        </button>
+      </div>
+
+      {/* ─── Booking Page Intro ─────────────────────────────────────────────────── */}
+      <div className="glass-card-sm p-5">
+        <p className="text-sm font-semibold text-white mb-1">Booking page intro</p>
+        <p className="text-xs mb-4" style={{ color: "var(--pnp-text-secondary, #8E8E93)" }}>
+          Shown at the top of your booking page. One line about what people get when they book a call with you.
+        </p>
+        <div className="relative">
+          <textarea
+            id="settings-booking-intro"
+            value={bookingIntro}
+            onChange={(e) => {
+              setBookingIntro(e.target.value);
+              setBookingIntroError(null);
+              setBookingIntroSuccess(null);
+            }}
+            placeholder="One line about what people get when they book a call with you."
+            maxLength={BOOKING_INTRO_MAX + 20}
+            rows={3}
+            className="w-full rounded-lg px-3 py-2.5 text-sm text-white placeholder-white/30 outline-none focus:border-white/30 transition-colors resize-none"
+            style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)" }}
+            aria-describedby="booking-intro-counter"
+          />
+          <span
+            id="booking-intro-counter"
+            className="absolute bottom-2.5 right-3 text-[11px] select-none"
+            style={{
+              color: bookingIntro.length > BOOKING_INTRO_MAX
+                ? "#FF453A"
+                : bookingIntro.length > BOOKING_INTRO_MAX * 0.85
+                ? "#FFD60A"
+                : "rgba(255,255,255,0.3)",
+            }}
+            aria-live="polite"
+          >
+            {bookingIntro.length}/{BOOKING_INTRO_MAX}
+          </span>
+        </div>
+        {bookingIntroSuccess && (
+          <div className="mt-3 px-3 py-2 rounded-lg text-xs" style={{ background: "rgba(94,209,196,0.1)", color: "#5ED1C4" }}>
+            {bookingIntroSuccess}
+          </div>
+        )}
+        {bookingIntroError && (
+          <div className="mt-3 px-3 py-2 rounded-lg text-xs text-red-300" style={{ background: "rgba(239,68,68,0.1)" }}>
+            {bookingIntroError}
+          </div>
+        )}
+        <button
+          onClick={handleSaveBookingIntro}
+          disabled={bookingIntroSaving || bookingIntro.length > BOOKING_INTRO_MAX}
+          className="mt-4 text-xs font-semibold px-4 py-2 rounded-lg transition-colors disabled:opacity-40"
+          style={{ background: "linear-gradient(135deg, #D4007A, #E69138)", color: "#fff" }}
+        >
+          {bookingIntroSaving ? "Saving…" : "Save intro"}
         </button>
       </div>
 

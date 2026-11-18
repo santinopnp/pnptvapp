@@ -1575,7 +1575,6 @@ async function getPublicCreatorBookingInfo(req, res) {
     if (!handle || typeof handle !== 'string' || handle.length > 50) {
       return res.status(400).json({ success: false, error: 'Invalid handle' });
     }
-    // Normalise: lowercase, strip leading @
     const cleanHandle = handle.replace(/^@/, '').toLowerCase();
 
     const userResult = await query(
@@ -1587,7 +1586,9 @@ async function getPublicCreatorBookingInfo(req, res) {
                 WHEN photo_file_id LIKE '/%' THEN photo_file_id
                 ELSE '/uploads/avatars/' || photo_file_id
               END AS photo_url,
-              bio
+              cover_url,
+              bio,
+              booking_intro
        FROM users
        WHERE LOWER(username) = $1
          AND creator_status = 'active'
@@ -1602,44 +1603,85 @@ async function getPublicCreatorBookingInfo(req, res) {
     const user = userResult.rows[0];
     const creatorId = String(user.id);
 
-    // Look up performer row (for is_available)
-    const performerResult = await query(
-      `SELECT id, user_id, status,
-              COALESCE(is_available, false) AS is_available
-       FROM performers
-       WHERE user_id = $1
-       LIMIT 1`,
+    // Redis: check accepting_calls flag
+    const redis = getRedis();
+    const acceptingNow = redis
+      ? !!(await redis.exists(ACCEPTING_CALLS_KEY(creatorId)).catch(() => 0))
+      : false;
+
+    // Timezone from first active availability schedule row
+    const tzResult = await query(
+      `SELECT timezone FROM creator_availability_schedules
+       WHERE creator_id = $1 AND is_active = true
+       ORDER BY day_of_week ASC LIMIT 1`,
       [creatorId]
     );
-    const performer = performerResult.rows[0] || null;
+    const timezone = tzResult.rows[0]?.timezone || 'UTC';
 
-    // Fetch active call packages for this creator
-    // We surface all active packages; the frontend filters down to the canonical
-    // booking-page SKUs (Solo-60, Boytoy1-60, Boytoy2-60).
+    // Packages
     const pkgResult = await query(
       `SELECT id, title, sku, price_usd, duration_minutes
        FROM call_packages
-       WHERE creator_id = $1
-         AND is_active = true
+       WHERE creator_id = $1 AND is_active = true
        ORDER BY price_usd ASC`,
       [creatorId]
     );
+
+    // Public media preview: show_on_booking_page = TRUE, or NULL + not premium
+    const mediaResult = await query(
+      `SELECT id, media_type, url, thumb_url, caption
+       FROM creator_media
+       WHERE creator_id = $1
+         AND (
+           show_on_booking_page = TRUE
+           OR (show_on_booking_page IS NULL AND is_premium = FALSE)
+         )
+       ORDER BY sort_order ASC NULLS LAST, created_at DESC
+       LIMIT 24`,
+      [creatorId]
+    );
+
+    // Open slots for the next 14 days
+    const slotsResult = await query(
+      `SELECT id, start_utc, end_utc, duration_minutes, package_id
+       FROM creator_time_slots
+       WHERE creator_id = $1
+         AND status = 'open'
+         AND start_utc > NOW()
+         AND start_utc < NOW() + INTERVAL '14 days'
+       ORDER BY start_utc ASC
+       LIMIT 2000`,
+      [creatorId]
+    );
+
+    // Legacy performer row (kept for backward-compat callers)
+    const performerResult = await query(
+      `SELECT id, user_id, status, COALESCE(is_available, false) AS is_available
+       FROM performers WHERE user_id = $1 LIMIT 1`,
+      [creatorId]
+    );
+    const performer = performerResult.rows[0] || null;
 
     return res.json({
       success: true,
       creator: {
         id: user.id,
-        displayName: user.display_name,
         username: user.username,
+        displayName: user.display_name,
         photoUrl: user.photo_url,
-        bio: user.bio,
+        coverUrl: user.cover_url || null,
+        bio: user.bio || null,
+        bookingIntro: user.booking_intro || null,
+        timezone,
+        acceptingNow,
       },
-      performer: performer ? {
-        id: performer.id,
-        userId: performer.user_id,
-        isAvailable: !!performer.is_available,
-        status: performer.status,
-      } : null,
+      media: mediaResult.rows.map((m) => ({
+        id: m.id,
+        type: m.media_type,
+        url: m.url,
+        thumbUrl: m.thumb_url || null,
+        caption: m.caption || null,
+      })),
       packages: pkgResult.rows.map((p) => ({
         id: p.id,
         title: p.title,
@@ -1648,10 +1690,328 @@ async function getPublicCreatorBookingInfo(req, res) {
         durationMinutes: p.duration_minutes,
         description: null,
       })),
+      slots: slotsResult.rows.map((s) => ({
+        id: s.id,
+        startUtc: s.start_utc,
+        endUtc: s.end_utc,
+        durationMinutes: s.duration_minutes,
+        packageId: s.package_id || null,
+      })),
+      // Kept for legacy callers that read performer.isAvailable
+      performer: performer ? {
+        id: performer.id,
+        userId: performer.user_id,
+        isAvailable: !!performer.is_available,
+        status: performer.status,
+      } : null,
     });
   } catch (err) {
     logger.error('[callBookingController] getPublicCreatorBookingInfo error', { error: err.message });
     return res.status(500).json({ success: false, error: 'Failed to load creator info' });
+  }
+}
+
+// ── Creator: list their own time slots ───────────────────────────────────────
+async function listCreatorTimeSlots(req, res) {
+  try {
+    const user = req.session?.user;
+    if (!user) return res.status(401).json({ success: false, error: 'Not authenticated' });
+
+    const from = req.query.from ? new Date(req.query.from) : null;
+    const to   = req.query.to   ? new Date(req.query.to)   : null;
+
+    if ((from && isNaN(from)) || (to && isNaN(to))) {
+      return res.status(400).json({ success: false, error: 'Invalid from/to date' });
+    }
+
+    const params = [String(user.id)];
+    let dateClause = '';
+    if (from) { params.push(from.toISOString()); dateClause += ` AND start_utc >= $${params.length}`; }
+    if (to)   { params.push(to.toISOString());   dateClause += ` AND start_utc <= $${params.length}`; }
+
+    const { rows } = await query(
+      `SELECT id, start_utc, end_utc, duration_minutes, package_id, status, booking_id
+       FROM creator_time_slots
+       WHERE creator_id = $1${dateClause}
+       ORDER BY start_utc ASC
+       LIMIT 5000`,
+      params
+    );
+
+    return res.json({
+      success: true,
+      slots: rows.map((s) => ({
+        id: s.id,
+        startUtc: s.start_utc,
+        endUtc: s.end_utc,
+        durationMinutes: s.duration_minutes,
+        packageId: s.package_id || null,
+        status: s.status,
+        bookingId: s.booking_id || null,
+      })),
+    });
+  } catch (err) {
+    logger.error('[callBookingController] listCreatorTimeSlots error', { error: err.message });
+    return res.status(500).json({ success: false, error: 'Failed to list slots' });
+  }
+}
+
+// ── Creator: upsert time slots ───────────────────────────────────────────────
+// Replace the creator's OPEN slots inside [window.from, window.to) with the
+// submitted set. Held/booked slots in the window are left alone — the save
+// cannot tear down a slot a buyer is mid-way through.
+async function upsertCreatorTimeSlots(req, res) {
+  const pool = getPool();
+  const client = await pool.connect();
+  try {
+    const user = req.session?.user;
+    if (!user) return res.status(401).json({ success: false, error: 'Not authenticated' });
+
+    const slots = req.body?.slots;
+    if (!Array.isArray(slots)) {
+      return res.status(400).json({ success: false, error: 'slots array required' });
+    }
+    if (slots.length > 672) {
+      return res.status(400).json({ success: false, error: 'Max 672 slots per call' });
+    }
+
+    const windowFromRaw = req.body?.window?.from;
+    const windowToRaw   = req.body?.window?.to;
+    const windowFrom = windowFromRaw && !Number.isNaN(Date.parse(windowFromRaw))
+      ? new Date(windowFromRaw) : null;
+    const windowTo   = windowToRaw && !Number.isNaN(Date.parse(windowToRaw))
+      ? new Date(windowToRaw) : null;
+
+    const creatorId = String(user.id);
+
+    const normalized = [];
+    for (const slot of slots) {
+      const startUtc = slot.startUtc || slot.start_utc;
+      const endUtc   = slot.endUtc   || slot.end_utc;
+      if (!startUtc || Number.isNaN(Date.parse(startUtc))) continue;
+      if (!endUtc   || Number.isNaN(Date.parse(endUtc)))   continue;
+      const start = new Date(startUtc);
+      const end   = new Date(endUtc);
+      if (end <= start) continue;
+      const durationMinutes = Math.round((end - start) / 60000);
+      let packageId = slot.packageId || slot.package_id || null;
+      if (packageId !== null) {
+        const pkgCheck = await client.query(
+          `SELECT 1 FROM call_packages WHERE id = $1 AND creator_id = $2 AND is_active = true`,
+          [packageId, creatorId]
+        );
+        if (pkgCheck.rowCount === 0) packageId = null;
+      }
+      normalized.push({ start, end, durationMinutes, packageId });
+    }
+
+    await client.query('BEGIN');
+
+    if (windowFrom && windowTo && windowTo > windowFrom) {
+      const keepStarts = normalized.map((s) => s.start.toISOString());
+      await client.query(
+        `DELETE FROM creator_time_slots
+         WHERE creator_id = $1
+           AND status = 'open'
+           AND start_utc >= $2::timestamptz
+           AND start_utc <  $3::timestamptz
+           AND NOT (start_utc = ANY($4::timestamptz[]))`,
+        [creatorId, windowFrom.toISOString(), windowTo.toISOString(), keepStarts]
+      );
+    }
+
+    let inserted = 0;
+    for (const s of normalized) {
+      const { rowCount } = await client.query(
+        `INSERT INTO creator_time_slots
+           (creator_id, start_utc, end_utc, duration_minutes, package_id, status)
+         VALUES ($1, $2::timestamptz, $3::timestamptz, $4, $5, 'open')
+         ON CONFLICT (creator_id, start_utc)
+         DO UPDATE SET
+           end_utc = EXCLUDED.end_utc,
+           duration_minutes = EXCLUDED.duration_minutes,
+           package_id = EXCLUDED.package_id,
+           updated_at = NOW()
+         WHERE creator_time_slots.status = 'open'`,
+        [creatorId, s.start.toISOString(), s.end.toISOString(), s.durationMinutes, s.packageId]
+      );
+      inserted += rowCount;
+    }
+
+    await client.query('COMMIT');
+    return res.json({ success: true, inserted });
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) { /* noop */ }
+    logger.error('[callBookingController] upsertCreatorTimeSlots error', { error: err.message });
+    return res.status(500).json({ success: false, error: 'Failed to upsert slots' });
+  } finally {
+    client.release();
+  }
+}
+
+// ── Creator: delete a single open slot ───────────────────────────────────────
+async function deleteCreatorTimeSlot(req, res) {
+  try {
+    const user = req.session?.user;
+    if (!user) return res.status(401).json({ success: false, error: 'Not authenticated' });
+
+    const slotId = Number(req.params.id);
+    if (!Number.isInteger(slotId) || slotId < 1) {
+      return res.status(400).json({ success: false, error: 'Invalid slot id' });
+    }
+
+    const existing = await query(
+      `SELECT status FROM creator_time_slots WHERE id = $1 AND creator_id = $2`,
+      [slotId, String(user.id)]
+    );
+    if (!existing.rows[0]) {
+      return res.status(404).json({ success: false, error: 'Slot not found' });
+    }
+    if (existing.rows[0].status !== 'open') {
+      return res.status(409).json({ success: false, error: 'Cannot delete held/booked slot' });
+    }
+
+    await query(
+      `DELETE FROM creator_time_slots WHERE id = $1 AND creator_id = $2 AND status = 'open'`,
+      [slotId, String(user.id)]
+    );
+    return res.json({ success: true });
+  } catch (err) {
+    logger.error('[callBookingController] deleteCreatorTimeSlot error', { error: err.message });
+    return res.status(500).json({ success: false, error: 'Failed to delete slot' });
+  }
+}
+
+// ── Creator: re-materialize slots from availability pattern ──────────────────
+async function backfillCreatorTimeSlots(req, res) {
+  try {
+    const user = req.session?.user;
+    if (!user) return res.status(401).json({ success: false, error: 'Not authenticated' });
+
+    const weeks = Math.min(Math.max(parseInt(req.query.weeks, 10) || 4, 1), 12);
+    const creatorId = String(user.id);
+
+    const schedResult = await query(
+      `SELECT day_of_week, start_time, end_time, timezone, break_minutes
+       FROM creator_availability_schedules
+       WHERE creator_id = $1 AND is_active = true`,
+      [creatorId]
+    );
+    if (schedResult.rows.length === 0) {
+      return res.json({ success: true, inserted: 0, message: 'No active availability schedule' });
+    }
+
+    const pkgResult = await query(
+      `SELECT id, duration_minutes FROM call_packages
+       WHERE creator_id = $1 AND is_active = true
+       ORDER BY price_usd ASC LIMIT 1`,
+      [creatorId]
+    );
+    const defaultPkg = pkgResult.rows[0] || null;
+    const slotDuration = defaultPkg?.duration_minutes || 15;
+
+    const now = new Date();
+    const horizon = new Date(now.getTime() + weeks * 7 * 24 * 60 * 60 * 1000);
+
+    let inserted = 0;
+    for (const sched of schedResult.rows) {
+      const tz = sched.timezone || 'UTC';
+      const dayOfWeek = sched.day_of_week; // 0=Sun
+      const [sh, sm] = sched.start_time.split(':').map(Number);
+      const [eh, em] = sched.end_time.split(':').map(Number);
+      const startMinutes = sh * 60 + sm;
+      const endMinutes   = eh * 60 + em;
+      const breakMin     = sched.break_minutes || 0;
+      const stepMin      = slotDuration + breakMin;
+
+      const cursor = new Date(now);
+      cursor.setUTCHours(0, 0, 0, 0);
+      const endDate = new Date(horizon);
+
+      while (cursor <= endDate) {
+        const tzDate = moment(cursor).tz(tz);
+        if (tzDate.day() === dayOfWeek) {
+          let slotStart = startMinutes;
+          while (slotStart + slotDuration <= endMinutes) {
+            const slotMoment = tzDate.clone().startOf('day').add(slotStart, 'minutes');
+            const slotEndMoment = slotMoment.clone().add(slotDuration, 'minutes');
+            if (slotMoment.toDate() > now) {
+              const { rowCount } = await query(
+                `INSERT INTO creator_time_slots
+                   (creator_id, start_utc, end_utc, duration_minutes, package_id, status)
+                 VALUES ($1, $2::timestamptz, $3::timestamptz, $4, $5, 'open')
+                 ON CONFLICT (creator_id, start_utc) DO NOTHING`,
+                [creatorId, slotMoment.toISOString(), slotEndMoment.toISOString(), slotDuration, defaultPkg?.id || null]
+              );
+              inserted += rowCount;
+            }
+            slotStart += stepMin;
+          }
+        }
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      }
+    }
+
+    return res.json({ success: true, inserted });
+  } catch (err) {
+    logger.error('[callBookingController] backfillCreatorTimeSlots error', { error: err.message });
+    return res.status(500).json({ success: false, error: 'Failed to backfill slots' });
+  }
+}
+
+// ── Creator: update booking_intro ────────────────────────────────────────────
+async function updateBookingIntro(req, res) {
+  try {
+    const user = req.session?.user;
+    if (!user) return res.status(401).json({ success: false, error: 'Not authenticated' });
+
+    const raw = req.body?.bookingIntro;
+    if (raw === undefined) {
+      return res.status(400).json({ success: false, error: 'bookingIntro required' });
+    }
+    const bookingIntro = String(raw).trim().slice(0, 280) || null;
+
+    await query(
+      `UPDATE users SET booking_intro = $1, updated_at = NOW() WHERE id = $2`,
+      [bookingIntro, String(user.id)]
+    );
+    return res.json({ success: true, bookingIntro });
+  } catch (err) {
+    logger.error('[callBookingController] updateBookingIntro error', { error: err.message });
+    return res.status(500).json({ success: false, error: 'Failed to update booking intro' });
+  }
+}
+
+// ── Creator: toggle show_on_booking_page for a media item ────────────────────
+async function toggleMediaShowOnBooking(req, res) {
+  try {
+    const user = req.session?.user;
+    if (!user) return res.status(401).json({ success: false, error: 'Not authenticated' });
+
+    const mediaId = Number(req.params.id);
+    if (!Number.isInteger(mediaId) || mediaId < 1) {
+      return res.status(400).json({ success: false, error: 'Invalid media id' });
+    }
+
+    const { show } = req.body;
+    if (show !== true && show !== false && show !== null) {
+      return res.status(400).json({ success: false, error: 'show must be true, false, or null' });
+    }
+
+    const { rows } = await query(
+      `UPDATE creator_media
+       SET show_on_booking_page = $1, updated_at = NOW()
+       WHERE id = $2 AND creator_id = $3
+       RETURNING id, show_on_booking_page`,
+      [show, mediaId, String(user.id)]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Media not found or not owned' });
+    }
+    return res.json({ success: true, id: rows[0].id, showOnBookingPage: rows[0].show_on_booking_page });
+  } catch (err) {
+    logger.error('[callBookingController] toggleMediaShowOnBooking error', { error: err.message });
+    return res.status(500).json({ success: false, error: 'Failed to update media' });
   }
 }
 
@@ -1675,4 +2035,10 @@ module.exports = {
   getUpcomingBookings,
   createCheckoutTokens,
   getPublicCreatorBookingInfo,
+  listCreatorTimeSlots,
+  upsertCreatorTimeSlots,
+  deleteCreatorTimeSlot,
+  backfillCreatorTimeSlots,
+  updateBookingIntro,
+  toggleMediaShowOnBooking,
 };

@@ -332,6 +332,20 @@ async function cronProcessor(job) {
       return;
     }
 
+    case 'release-expired-slot-holds': {
+      const { rowCount } = await pgQuery(`
+        UPDATE creator_time_slots
+        SET status = 'open',
+            hold_expires_at = NULL,
+            held_by_user_id = NULL,
+            updated_at = NOW()
+        WHERE status = 'held'
+          AND hold_expires_at < NOW()
+      `);
+      if (rowCount > 0) logger.info('[BullMQ] released expired slot holds', { count: rowCount });
+      return;
+    }
+
     case 'btcpay-reconcile': {
       // BTCPay/Dash retired 2026-07-31. Worker kept in registry so existing BullMQ jobs drain cleanly.
       logger.info('[BullMQ] btcpay-reconcile: BTCPay retired — no-op');

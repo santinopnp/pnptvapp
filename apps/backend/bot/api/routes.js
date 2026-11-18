@@ -20238,6 +20238,127 @@ app.get('/api/webapp/book/:handle/info',
   publicBookInfoLimiter,
   asyncHandler(callBookingController.getPublicCreatorBookingInfo));
 
+// POST /api/booking/hold — anonymous-friendly slot hold (10-min lease)
+// No auth gate: anon users may hold; if they don't complete checkout the
+// release cron frees the slot after hold_expires_at.
+const slotHoldLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  keyGenerator: (req) => req.session?.user?.id || req.ip,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, error: 'Too many hold attempts' },
+});
+
+// Per-creator cap on simultaneous ANON holds. Stops an attacker from locking
+// every slot on a creator's calendar by rapid-firing anon holds from different IPs.
+const MAX_ANON_HOLDS_PER_CREATOR = 5;
+
+app.post('/api/booking/hold', slotHoldLimiter, asyncHandler(async (req, res) => {
+  const crypto = require('crypto');
+  const slotId    = Number(req.body?.slotId);
+  const packageId = Number(req.body?.packageId);
+
+  if (!Number.isInteger(slotId) || slotId < 1) {
+    return res.status(400).json({ success: false, error: 'slotId required' });
+  }
+  if (!Number.isInteger(packageId) || packageId < 1) {
+    return res.status(400).json({ success: false, error: 'packageId required' });
+  }
+
+  const heldByUserId = req.session?.user?.id ? String(req.session.user.id) : null;
+
+  // Validate package ownership + slot-is-open BEFORE flipping status.
+  // Single JOIN avoids the "flip then rollback" window that would briefly
+  // show a 409 to a concurrent legit booker.
+  const guardResult = await query(
+    `SELECT cts.creator_id, cp.id AS pkg_id, cp.title, cp.sku, cp.price_usd, cp.duration_minutes
+     FROM creator_time_slots cts
+     JOIN call_packages cp ON cp.creator_id = cts.creator_id
+     WHERE cts.id = $1
+       AND cts.status = 'open'
+       AND cp.id = $2
+       AND cp.is_active = true`,
+    [slotId, packageId]
+  );
+  if (guardResult.rowCount === 0) {
+    const stillOpen = await query(
+      `SELECT 1 FROM creator_time_slots WHERE id = $1 AND status = 'open'`,
+      [slotId]
+    );
+    if (stillOpen.rowCount === 0) {
+      return res.status(409).json({ success: false, error: 'slot_taken' });
+    }
+    return res.status(400).json({ success: false, error: 'package_not_valid_for_slot' });
+  }
+
+  const creatorIdForSlot = guardResult.rows[0].creator_id;
+
+  if (heldByUserId === null) {
+    const anonHolds = await query(
+      `SELECT COUNT(*)::int AS n FROM creator_time_slots
+       WHERE creator_id = $1 AND status = 'held' AND held_by_user_id IS NULL
+         AND hold_expires_at > NOW()`,
+      [creatorIdForSlot]
+    );
+    if (anonHolds.rows[0].n >= MAX_ANON_HOLDS_PER_CREATOR) {
+      return res.status(429).json({ success: false, error: 'too_many_anon_holds' });
+    }
+  }
+
+  const holdResult = await query(
+    `UPDATE creator_time_slots
+     SET status = 'held',
+         hold_expires_at = NOW() + INTERVAL '10 minutes',
+         held_by_user_id = $1,
+         updated_at = NOW()
+     WHERE id = $2 AND status = 'open'
+     RETURNING id, creator_id, start_utc, end_utc, duration_minutes, package_id, hold_expires_at`,
+    [heldByUserId, slotId]
+  );
+
+  if (holdResult.rowCount === 0) {
+    return res.status(409).json({ success: false, error: 'slot_taken' });
+  }
+
+  const slot = holdResult.rows[0];
+  const pkg  = {
+    id: guardResult.rows[0].pkg_id,
+    title: guardResult.rows[0].title,
+    sku: guardResult.rows[0].sku,
+    price_usd: guardResult.rows[0].price_usd,
+    duration_minutes: guardResult.rows[0].duration_minutes,
+  };
+  const holdExpiresAt = slot.hold_expires_at;
+
+  // HMAC so the checkout step can verify the hold without an extra DB read.
+  // Format: HMAC-SHA256( "<slotId>:<packageId>:<holdExpiresAt ISO>" , SESSION_SECRET )
+  const secret = resolvedSessionSecret;
+  const hmacInput = `${slotId}:${packageId}:${holdExpiresAt instanceof Date ? holdExpiresAt.toISOString() : String(holdExpiresAt)}`;
+  const holdToken = crypto.createHmac('sha256', secret).update(hmacInput).digest('hex');
+
+  return res.json({
+    success: true,
+    slot: {
+      id: slot.id,
+      creatorId: slot.creator_id,
+      startUtc: slot.start_utc,
+      endUtc: slot.end_utc,
+      durationMinutes: slot.duration_minutes,
+      packageId: slot.package_id || null,
+    },
+    package: {
+      id: pkg.id,
+      title: pkg.title,
+      sku: pkg.sku,
+      priceUsd: Number(pkg.price_usd),
+      durationMinutes: pkg.duration_minutes,
+    },
+    holdExpiresAt,
+    holdToken,
+  });
+}));
+
 // GET /api/webapp/book/:handle/promo-videos — returns newest promo MP4 URLs (no auth).
 // Currently only santinofurioso has a promos directory on the host.
 app.get('/api/webapp/book/:handle/promo-videos', publicBookInfoLimiter, asyncHandler(async (req, res) => {
@@ -20393,6 +20514,44 @@ app.get('/api/webapp/creator/next-show-date',
 app.put('/api/webapp/creator/next-show-date',
   requireSessionAuth, creatorGuard,
   asyncHandler(callBookingController.setNextShowDate));
+
+// ── Creator time-slot CRUD ────────────────────────────────────────────────────
+
+// SC-TS-01: slot writes — 20/min (re-saving a week grid = up to 96 rows × 7 days).
+const slotWriteLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 20,
+  keyGenerator: (req) => String(req.session?.user?.id || req.ip),
+  message: { success: false, error: 'Too many slot updates' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.get('/api/creator/time-slots',
+  requireSessionAuth, creatorGuard,
+  asyncHandler(callBookingController.listCreatorTimeSlots));
+
+app.put('/api/creator/time-slots',
+  requireSessionAuth, creatorGuard, slotWriteLimiter,
+  asyncHandler(callBookingController.upsertCreatorTimeSlots));
+
+app.delete('/api/creator/time-slots/:id',
+  requireSessionAuth, creatorGuard,
+  asyncHandler(callBookingController.deleteCreatorTimeSlot));
+
+app.post('/api/creator/time-slots/from-pattern',
+  requireSessionAuth, creatorGuard, slotWriteLimiter,
+  asyncHandler(callBookingController.backfillCreatorTimeSlots));
+
+// Creator: update booking_intro (280-char blurb on the public booking page)
+app.put('/api/creator/profile/booking-intro',
+  requireSessionAuth, creatorGuard,
+  asyncHandler(callBookingController.updateBookingIntro));
+
+// Creator: toggle show_on_booking_page for a media item
+app.patch('/api/creator/media/:id/show-on-booking',
+  requireSessionAuth, creatorGuard,
+  asyncHandler(callBookingController.toggleMediaShowOnBooking));
 
 // ── Parche — creator collectives for group calls ─────────────────────────────
 // NOTE: parcheController + parchePublicLimiter are already required and registered
@@ -25162,6 +25321,8 @@ app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPri
   const startAt     = str(req.body?.startAt) || null;
   const endAt       = str(req.body?.endAt) || null;
   const clientNotes = req.body?.clientNotes ? String(req.body.clientNotes).slice(0, 1000) : null;
+  const rawSlotId   = req.body?.slotId;
+  const slotId      = rawSlotId !== undefined && rawSlotId !== null ? Number(rawSlotId) : null;
 
   if (!packageId) return res.status(400).json({ ok: false, error: 'package_id_required' });
   if (!creatorId) return res.status(400).json({ ok: false, error: 'creator_id_required' });
@@ -25169,6 +25330,11 @@ app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPri
       || (!!startAt !== !!endAt)) {
     return res.status(400).json({ ok: false, error: 'invalid_slot' });
   }
+  if (slotId !== null && (!Number.isInteger(slotId) || slotId < 1)) {
+    return res.status(400).json({ ok: false, error: 'invalid_slot_id' });
+  }
+
+  const holdToken = typeof req.body?.holdToken === 'string' ? req.body.holdToken.trim() : null;
 
   const { rows: pkgRows } = await query(
     `SELECT id, price_usd, creator_id, is_active FROM call_packages WHERE id = $1`,
@@ -25178,6 +25344,35 @@ app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPri
   if (!pkg) return res.status(400).json({ ok: false, error: 'package_not_found' });
   if (!pkg.is_active) return res.status(410).json({ ok: false, error: 'package_inactive' });
   if (String(pkg.creator_id) !== creatorId) return res.status(400).json({ ok: false, error: 'package_creator_mismatch' });
+
+  if (slotId !== null) {
+    if (!holdToken) return res.status(400).json({ ok: false, error: 'hold_token_required' });
+    const { rows: slotRows } = await query(
+      `SELECT creator_id, hold_expires_at
+       FROM creator_time_slots
+       WHERE id = $1 AND status = 'held'`,
+      [slotId]
+    );
+    if (slotRows.length === 0) return res.status(409).json({ ok: false, error: 'slot_not_held' });
+    if (String(slotRows[0].creator_id) !== creatorId) {
+      return res.status(400).json({ ok: false, error: 'slot_creator_mismatch' });
+    }
+    const crypto = require('crypto');
+    const expiresIso = slotRows[0].hold_expires_at instanceof Date
+      ? slotRows[0].hold_expires_at.toISOString()
+      : String(slotRows[0].hold_expires_at);
+    const expected = crypto
+      .createHmac('sha256', resolvedSessionSecret)
+      .update(`${slotId}:${packageId}:${expiresIso}`)
+      .digest('hex');
+    const expectedBuf = Buffer.from(expected, 'hex');
+    let providedBuf;
+    try { providedBuf = Buffer.from(holdToken, 'hex'); } catch (_) { providedBuf = Buffer.alloc(0); }
+    if (providedBuf.length !== expectedBuf.length
+        || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+      return res.status(403).json({ ok: false, error: 'invalid_hold_token' });
+    }
+  }
 
   const { privyUserId, email, pnptvUserId } = await resolveCheckoutBuyer(req, req.body?.email);
   if (!pnptvUserId) {
@@ -25200,6 +25395,7 @@ app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPri
     amountUsd: Number(pkg.price_usd),
     metadata: {
       packageId: String(pkg.id), creatorId, startAt, endAt, clientNotes,
+      ...(slotId !== null ? { slotId } : {}),
       ...(onrampResultCalls ? { onramp: onrampResultCalls } : {}),
     },
     label: `Call package ${pkg.id}`,
@@ -25210,7 +25406,7 @@ app.post('/api/checkout/calls/verify', checkoutVerifyLimiter, requireCheckoutPri
   }
 
   logger.info('[checkout/calls/verify] pending call purchase recorded', {
-    pnptvUserId, packageId, creatorId, checkoutPaymentId: result.checkoutPaymentId,
+    pnptvUserId, packageId, creatorId, slotId, checkoutPaymentId: result.checkoutPaymentId,
   });
   return res.json({ ok: true, pending: true, checkoutPaymentId: result.checkoutPaymentId || null });
 }));

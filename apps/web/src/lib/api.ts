@@ -1488,6 +1488,8 @@ export interface UserProfile {
   } | null;
   // Wellness: cumulative days of self-care breaks across all sessions
   wellnessDaysAccumulated?: number;
+  // Booking page
+  bookingIntro?: string | null;
   // Legacy Telegram-era persona badges (Cloudy Days group). Rendered by
   // BadgeRow; not awarded to new users.
   badges?: string[] | null;
@@ -9577,6 +9579,12 @@ export interface CreatorMediaItem {
   blurred?: boolean;
   sortOrder?: number;
   createdAt?: string;
+  /**
+   * null = "Auto" (inherits: shown when !isPremium)
+   * true  = always show on booking page
+   * false = always hide from booking page
+   */
+  show_on_booking_page?: boolean | null;
 }
 
 export function listCreatorMedia(
@@ -11906,11 +11914,29 @@ export function getExchangeRates(): Promise<{ rates: Record<string, number>; ts:
 
 export interface PublicBookingPackage {
   id: number;
-  title: string;
+  title: string | null;
   sku: string;
   priceUsd: number;
   durationMinutes: number;
+  quantity: number;
   description: string | null;
+  isActive: boolean;
+}
+
+export interface PublicBookingMediaItem {
+  id: number;
+  type: 'photo' | 'video';
+  url: string;
+  thumbUrl: string | null;
+  caption: string | null;
+}
+
+export interface PublicBookingSlot {
+  id: number;
+  startUtc: string;   // ISO 8601
+  endUtc: string;
+  durationMinutes: number;
+  packageId: number | null; // null = any package compatible
 }
 
 export interface PublicBookingCreator {
@@ -11918,9 +11944,14 @@ export interface PublicBookingCreator {
   displayName: string;
   username: string;
   photoUrl: string | null;
+  coverUrl: string | null;
   bio: string | null;
+  bookingIntro: string | null;
+  timezone: string;
+  acceptingNow: boolean;
 }
 
+/** @deprecated — legacy performer shape; kept for BookCallModal compatibility */
 export interface PublicBookingPerformer {
   id: string;
   userId: string;
@@ -11931,8 +11962,19 @@ export interface PublicBookingPerformer {
 export interface PublicCreatorBookingInfo {
   success: boolean;
   creator: PublicBookingCreator;
-  performer: PublicBookingPerformer | null;
+  /** @deprecated — legacy; may be absent in new endpoint responses */
+  performer?: PublicBookingPerformer | null;
   packages: PublicBookingPackage[];
+  media: PublicBookingMediaItem[];
+  slots: PublicBookingSlot[];
+}
+
+export interface HoldSlotResponse {
+  success: boolean;
+  slot: PublicBookingSlot;
+  package: PublicBookingPackage;
+  holdExpiresAt: string; // ISO 8601
+  holdToken: string;
 }
 
 export function getPublicCreatorBookingInfo(handle: string): Promise<PublicCreatorBookingInfo> {
@@ -11941,6 +11983,13 @@ export function getPublicCreatorBookingInfo(handle: string): Promise<PublicCreat
 
 export function getPromoVideos(handle: string): Promise<{ success: boolean; videos: string[] }> {
   return request(`/api/webapp/book/${encodeURIComponent(handle)}/promo-videos`);
+}
+
+export function holdSlot(slotId: number, packageId: number): Promise<HoldSlotResponse> {
+  return request<HoldSlotResponse>('/api/booking/hold', {
+    method: 'POST',
+    body: { slotId, packageId },
+  });
 }
 
 // ── Parche — creator collectives ──────────────────────────────────────────────
@@ -12161,4 +12210,68 @@ export async function grantFaceMatchConsent(): Promise<void> {
     credentials: 'include',
   });
   if (!res.ok) throw new Error(`http_${res.status}`);
+}
+
+// ── Creator Time Slots ─────────────────────────────────────────────────────────
+
+export type TimeSlotStatus = 'open' | 'held' | 'booked';
+
+export interface CreatorTimeSlot {
+  id: number;
+  startUtc: string;  // ISO 8601
+  endUtc: string;    // ISO 8601
+  durationMinutes: number;
+  packageId: number | null;
+  status: TimeSlotStatus;
+  bookingId: number | null;
+}
+
+export function getCreatorTimeSlots(
+  from: string,
+  to: string
+): Promise<{ slots: CreatorTimeSlot[] }> {
+  return request(`/api/creator/time-slots?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+}
+
+export function upsertCreatorTimeSlots(
+  slots: Array<{ startUtc: string; endUtc: string; packageId?: number | null }>,
+  window?: { from: string; to: string }
+): Promise<{ success: boolean; inserted: number }> {
+  return request('/api/creator/time-slots', {
+    method: 'PUT',
+    body: window ? { slots, window } : { slots },
+  });
+}
+
+export function deleteCreatorTimeSlot(id: number): Promise<{ success: boolean }> {
+  return request(`/api/creator/time-slots/${id}`, { method: 'DELETE' });
+}
+
+export function prefillTimeSlotsFromPattern(
+  weeks = 4
+): Promise<{ success: boolean; created: number }> {
+  return request(`/api/creator/time-slots/from-pattern?weeks=${weeks}`, { method: 'POST' });
+}
+
+// ── Creator Booking Intro ──────────────────────────────────────────────────────
+
+export function updateCreatorBookingIntro(
+  bookingIntro: string
+): Promise<{ success: boolean; bookingIntro: string }> {
+  return request('/api/creator/profile/booking-intro', {
+    method: 'PUT',
+    body: { bookingIntro },
+  });
+}
+
+// ── Creator Media — Booking Page Visibility ────────────────────────────────────
+
+export function setMediaShowOnBookingPage(
+  id: number,
+  show: boolean | null
+): Promise<{ success: boolean }> {
+  return request(`/api/creator/media/${id}/show-on-booking`, {
+    method: 'PATCH',
+    body: { show },
+  });
 }
