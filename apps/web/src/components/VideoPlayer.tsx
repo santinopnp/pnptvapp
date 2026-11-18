@@ -313,11 +313,34 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
       }
 
       if (Hls.isSupported()) {
+        // Extract Bunny token params so we can inject them into every CDN
+        // request. The signed master playlist URL carries ?token=&expires=;
+        // sub-manifests and TS segments are referenced as relative paths
+        // inside the HLS manifest, so HLS.js strips the params. xhrSetup
+        // re-opens each XHR with the token re-appended so the CDN edge
+        // accepts sub-paths that the directory token authorises.
+        let xhrSetup: ((xhr: XMLHttpRequest, url: string) => void) | undefined;
+        if (activeSrc.includes('b-cdn.net')) {
+          try {
+            const pu = new URL(activeSrc);
+            const bt = pu.searchParams.get('token');
+            const be = pu.searchParams.get('expires');
+            if (bt && be) {
+              xhrSetup = (xhr, url) => {
+                if (url.includes('b-cdn.net') && !url.includes('token=')) {
+                  xhr.open('GET', `${url}${url.includes('?') ? '&' : '?'}token=${bt}&expires=${be}`, true);
+                }
+              };
+            }
+          } catch { /* invalid URL, skip token injection */ }
+        }
+
         // VOD tuning — no live-edge params. Generous retries so transient
         // network jitter (Mux CDN hiccup, mobile Wi-Fi flap) self-heals
         // instead of surfacing a fatal error to the user.
         const hls = new Hls({
           enableWorker: true,
+          ...(xhrSetup ? { xhrSetup } : {}),
           manifestLoadingMaxRetry: 6,
           manifestLoadingRetryDelay: 1000,
           levelLoadingMaxRetry: 6,
