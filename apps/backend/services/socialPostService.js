@@ -301,7 +301,8 @@ const _hydrateChannelPromoMedia = async (posts) => {
   let rows = [];
   try {
     const res = await query(
-      `SELECT id, mux_playback_id, mux_status, directus_file_id, thumbnail_url, bunny_guid
+      `SELECT id, mux_playback_id, mux_status, directus_file_id, thumbnail_url,
+              bunny_guid, video_url
          FROM channel_videos
         WHERE id = ANY($1::int[])`,
       [videoIds]
@@ -327,9 +328,19 @@ const _hydrateChannelPromoMedia = async (posts) => {
       && live.mux_status !== 'cancelled';
     const directusId = live.directus_file_id || null;
     const bunnyGuid  = live.bunny_guid || null;
+    // Self-hosted fallback: `/uploads/channels/*.mp4` files written directly
+    // to disk by older upload paths (pre-Bunny/pre-Mux). Nginx serves these
+    // with range support; no signing required.
+    const selfHostedRe = /^(https?:\/\/pnptv\.app)?\/uploads\//i;
+    const selfHostedVideoUrl = (live.video_url && selfHostedRe.test(live.video_url))
+      ? (live.video_url.startsWith('/') ? `https://pnptv.app${live.video_url}` : live.video_url)
+      : null;
+    const selfHostedThumbUrl = (live.thumbnail_url && selfHostedRe.test(live.thumbnail_url))
+      ? (live.thumbnail_url.startsWith('/') ? `https://pnptv.app${live.thumbnail_url}` : live.thumbnail_url)
+      : null;
 
-    // Playback URL — prefer working Mux HLS, then signed Bunny Stream, else
-    // Directus asset. Bunny library uses token auth, so unsigned URLs 403.
+    // Playback URL priority: Mux (if usable) → signed Bunny → Directus asset →
+    // self-hosted /uploads/. Bunny library uses token auth, so unsigned URLs 403.
     const muxService = require('./muxService');
     const bunnyService = require('./bunnyStreamService');
     let freshVideoUrl = null;
@@ -339,6 +350,8 @@ const _hydrateChannelPromoMedia = async (posts) => {
       freshVideoUrl = bunnyService.getPlaybackUrl(bunnyGuid);
     } else if (directusId) {
       freshVideoUrl = `https://cms.pnptv.app/assets/${directusId}`;
+    } else if (selfHostedVideoUrl) {
+      freshVideoUrl = selfHostedVideoUrl;
     }
 
     // Thumbnail URL — same priority as playback.
@@ -352,6 +365,8 @@ const _hydrateChannelPromoMedia = async (posts) => {
       // asset UUID which is world-readable. Falls through to the raw asset
       // if the transformation isn't cached.
       freshThumbUrl = `https://cms.pnptv.app/assets/${directusId}?width=640&height=360&fit=cover&format=jpg`;
+    } else if (selfHostedThumbUrl) {
+      freshThumbUrl = selfHostedThumbUrl;
     }
 
     if (freshThumbUrl) {
