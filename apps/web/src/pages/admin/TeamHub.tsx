@@ -1,6 +1,38 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { UserPlus, Trash2, RefreshCw, ExternalLink, Users, CheckCircle, XCircle, Clock } from "lucide-react";
 
+class TeamHubErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { err: Error | null }
+> {
+  state = { err: null as Error | null };
+  static getDerivedStateFromError(err: Error) { return { err }; }
+  componentDidCatch(err: Error, info: React.ErrorInfo) {
+    // Echo to console so DevTools shows the full component stack.
+    // eslint-disable-next-line no-console
+    console.error("TeamHub crashed:", err, info);
+  }
+  render() {
+    if (!this.state.err) return this.props.children;
+    const err = this.state.err as Error;
+    return (
+      <div className="p-6 max-w-2xl mx-auto">
+        <div className="rounded-xl border border-red-400/30 bg-red-400/5 p-4 space-y-2">
+          <p className="text-sm font-semibold text-red-300">Team Hub crashed on render</p>
+          <p className="text-xs text-red-200/80 break-all">{err.name}: {err.message}</p>
+          <pre className="text-[10px] text-red-200/60 whitespace-pre-wrap max-h-64 overflow-auto">{err.stack}</pre>
+          <button
+            onClick={() => window.location.reload()}
+            className="h-8 px-3 rounded-lg bg-red-500/20 text-red-300 text-xs font-semibold"
+          >
+            Reload
+          </button>
+        </div>
+      </div>
+    );
+  }
+}
+
 const ROLES = [
   { slug: "creator",   label: "Creator",          color: "text-rose-400",   bg: "bg-rose-400/10",   icon: "🎬" },
   { slug: "debugger",  label: "Debugger",          color: "text-blue-400",   bg: "bg-blue-400/10",   icon: "🛠️" },
@@ -43,7 +75,7 @@ function RoleBadge({ role }: { role: string }) {
   );
 }
 
-export default function TeamHub() {
+function TeamHubInner() {
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [loading, setLoading] = useState(true);
@@ -294,5 +326,13 @@ export default function TeamHub() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function TeamHub() {
+  return (
+    <TeamHubErrorBoundary>
+      <TeamHubInner />
+    </TeamHubErrorBoundary>
   );
 }
