@@ -3901,6 +3901,34 @@ const addRecoveryEmail = async (req, res) => {
       } catch (bonusErr) {
         logger.warn('[addRecoveryEmail] campaign bonus skipped', { userId: sessionUser.id, error: bonusErr.message });
       }
+
+      try {
+        const { getRedis } = require('../../../config/redis');
+        const r = getRedis();
+        const MIGRATION_CAMPAIGN = 'unlink-tg-2026-11-18';
+        const MIG_DEDUP   = `pnpapp:broadcast:dedup:${MIGRATION_CAMPAIGN}`;
+        const MIG_AWARDED = `pnpapp:broadcast:awarded:${MIGRATION_CAMPAIGN}`;
+        const inMigAudience = await r.sismember(MIG_DEDUP, String(sessionUser.id));
+        if (inMigAudience) {
+          const added = await r.sadd(MIG_AWARDED, String(sessionUser.id));
+          if (added === 1) {
+            const tokenLedger = require('../../../services/tokenLedgerService');
+            await tokenLedger.credit({
+              userId: sessionUser.id,
+              balanceDelta: 50,
+              reason: 'admin_grant',
+              sourceType: 'campaign',
+              sourceId: MIGRATION_CAMPAIGN,
+              actorId: 'system',
+              metadata: { campaign: MIGRATION_CAMPAIGN, bonus: 50, trigger: 'add-recovery-email' },
+            });
+            await r.expire(MIG_AWARDED, 60 * 86400);
+            logger.info('[addRecoveryEmail] +50 Ru$h migration bonus granted', { userId: sessionUser.id, campaign: MIGRATION_CAMPAIGN });
+          }
+        }
+      } catch (bonusErr) {
+        logger.warn('[addRecoveryEmail] migration bonus skipped', { userId: sessionUser.id, error: bonusErr.message });
+      }
     }
 
     await query(`

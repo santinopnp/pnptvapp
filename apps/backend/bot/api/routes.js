@@ -4804,6 +4804,33 @@ app.post('/api/webapp/settings/change-email', requireSessionAuth, changeEmailLim
     } catch (bonusErr) {
       logger.warn('[change-email] campaign bonus skipped', { userId: user.id, error: bonusErr.message });
     }
+
+    try {
+      const r = getRedis();
+      const MIGRATION_CAMPAIGN = 'unlink-tg-2026-11-18';
+      const MIG_DEDUP   = `pnpapp:broadcast:dedup:${MIGRATION_CAMPAIGN}`;
+      const MIG_AWARDED = `pnpapp:broadcast:awarded:${MIGRATION_CAMPAIGN}`;
+      const inMigAudience = await r.sismember(MIG_DEDUP, String(user.id));
+      if (inMigAudience) {
+        const added = await r.sadd(MIG_AWARDED, String(user.id));
+        if (added === 1) {
+          const tokenLedger = require('../../services/tokenLedgerService');
+          await tokenLedger.credit({
+            userId: user.id,
+            balanceDelta: 50,
+            reason: 'admin_grant',
+            sourceType: 'campaign',
+            sourceId: MIGRATION_CAMPAIGN,
+            actorId: 'system',
+            metadata: { campaign: MIGRATION_CAMPAIGN, bonus: 50, trigger: 'change-email' },
+          });
+          await r.expire(MIG_AWARDED, 60 * 86400);
+          logger.info('[change-email] +50 Ru$h migration bonus granted', { userId: user.id, campaign: MIGRATION_CAMPAIGN });
+        }
+      }
+    } catch (bonusErr) {
+      logger.warn('[change-email] migration bonus skipped', { userId: user.id, error: bonusErr.message });
+    }
   }
 
   // JIT sync to Zoho CRM so /admin + Zoho reflect the new email within seconds.

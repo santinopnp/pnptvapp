@@ -1,4 +1,5 @@
 const { query } = require('../../../config/postgres');
+const { cache } = require('../../../config/redis');
 const logger = require('../../../utils/logger');
 const PlatformBanService = require('../../../services/platformBanService');
 const AuthentikService = require('../../../services/authentikService');
@@ -6,6 +7,19 @@ const { isAdminUser } = require('../../utils/helpers');
 const { enforceDefaultFollows } = require('../../../services/followService');
 const EntitlementAccessService = require('../../../services/entitlementAccessService');
 const crypto = require('crypto');
+
+const TG_AUTH_KILL_SWITCH_KEY = 'auth:telegram:enabled';
+
+async function isTelegramAuthEnabled() {
+  try {
+    const raw = await cache.get(TG_AUTH_KILL_SWITCH_KEY);
+    if (raw === null || raw === undefined) return true;
+    return String(raw) !== '0';
+  } catch (err) {
+    logger.warn('[auth] Telegram kill-switch read failed, defaulting to enabled', { error: err.message });
+    return true;
+  }
+}
 
 /**
  * Validate Telegram WebApp initData HMAC signature
@@ -64,6 +78,15 @@ function validateTelegramWebAppData(initData, botToken) {
  */
 const handleTelegramAuth = async (req, res) => {
   try {
+    if (!(await isTelegramAuthEnabled())) {
+      logger.warn('[auth] Telegram login attempted while kill-switch is off');
+      return res.status(410).json({
+        error: 'telegram_login_retired',
+        message: 'Telegram sign-in has moved. Visit pnptv.app and sign in with your email to continue.',
+        redirect: '/',
+      });
+    }
+
     const { initData } = req.body;
 
     if (!initData) {

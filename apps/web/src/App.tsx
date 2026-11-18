@@ -30,6 +30,7 @@ import { PushNotificationPill } from "@/components/PushNotificationPill";
 import { IosPwaInstallBanner } from "@/components/IosPwaInstallBanner";
 import { PushInterstitial } from "@/components/PushInterstitial";
 import { FlashOfferBanner } from "@/components/FlashOfferBanner";
+import { UnlinkTelegramNudge } from "@/components/UnlinkTelegramNudge";
 import { subscribeToPush } from "@/lib/pushNotifications";
 import { UpdateAvailableModal } from "@/components/UpdateAvailableModal";
 import { useAuth } from "@/hooks/useAuth";
@@ -618,6 +619,7 @@ function AppOverlays() {
   return (
     <>
       <PermissionOnboarding isAuthenticated={isAuthenticated} />
+      <UnlinkTelegramNudge />
       <FlashOfferBanner />
       <InstallPill />
       <TelegramOpenInBrowserBanner />
