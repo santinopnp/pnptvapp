@@ -27,10 +27,11 @@ const logger = require('../utils/logger');
 const API_BASE = 'https://video.bunnycdn.com';
 const TUS_ENDPOINT = 'https://video.bunnycdn.com/tusupload';
 
-const LIBRARY_ID = process.env.BUNNY_STREAM_LIBRARY_ID || '';
-const API_KEY = process.env.BUNNY_STREAM_API_KEY || '';
-const CDN_HOST = process.env.BUNNY_STREAM_CDN_HOSTNAME || '';
-const TOKEN_KEY = process.env.BUNNY_STREAM_TOKEN_KEY || '';
+const LIBRARY_ID    = process.env.BUNNY_STREAM_LIBRARY_ID     || '';
+const API_KEY       = process.env.BUNNY_STREAM_API_KEY         || '';
+const CDN_HOST      = process.env.BUNNY_STREAM_CDN_HOSTNAME    || '';
+const TOKEN_KEY     = process.env.BUNNY_STREAM_TOKEN_KEY       || '';
+const COLLECTION_ID = process.env.BUNNY_STREAM_COLLECTION_ID   || '';
 
 /** Subida TUS: 6 h de margen. Un slot de 2 h por conexión lenta puede tardar. */
 const TUS_EXPIRY_SECONDS = 6 * 60 * 60;
@@ -76,8 +77,10 @@ async function _api(method, path, body) {
 /** Crea el objeto de vídeo (aún sin bytes) y devuelve su guid. */
 async function createVideo(title) {
   const clean = String(title || 'untitled').slice(0, 200);
-  const v = await _api('POST', '/videos', { title: clean });
-  logger.info('[bunny] vídeo creado', { guid: v.guid, title: clean });
+  const body = { title: clean };
+  if (COLLECTION_ID) body.collectionId = COLLECTION_ID;
+  const v = await _api('POST', '/videos', body);
+  logger.info('[bunny] vídeo creado', { guid: v.guid, title: clean, collectionId: COLLECTION_ID || null });
   return v;
 }
 
