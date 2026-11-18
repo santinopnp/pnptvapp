@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && bash ../../scripts/finalize-sw.sh dist && node scripts/precompile-marketing.mjs && find dist -type f \\( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.svg' -o -name '*.json' \\) -exec gzip -9 -k {} \\;",
+    "build": "node scripts/prebuild-clean.mjs && vite build && bash ../../scripts/finalize-sw.sh dist && node scripts/precompile-marketing.mjs && find dist -type f \\( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.svg' -o -name '*.json' \\) -exec gzip -9 -k {} \\;",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
   },

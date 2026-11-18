@@ -45,6 +45,11 @@ export default defineConfig({
     // so users still on iOS 14 (~1-2% of active devices) don't get a blank
     // page — Vite transpiles / splits legacy chunks as needed.
     target: ["chrome87", "safari14", "firefox78", "edge88"],
+    // Preserve old hashed chunks across rebuilds so users whose cached
+    // index.html points at a prior build's chunks don't 404. Non-hashed
+    // files (index.html, sw.js, manifest.json) are explicitly cleared by
+    // scripts/prebuild-clean.mjs — see that file for the whitelist.
+    emptyOutDir: false,
     sourcemap: false,
     rollupOptions: {
       output: {

@@ -97,11 +97,31 @@ if (resetInProgress) {
   document.body.innerHTML = "";
 }
 
-// Vite 4.4+ emits this when a dynamic import chunk fails to load (stale build hash).
-// Silently reload once — the new build's chunks will be fetched fresh.
-window.addEventListener("vite:preloadError", () => {
-  if (sessionStorage.getItem("pnptv:stale-chunk-reload") === "1") return;
-  sessionStorage.setItem("pnptv:stale-chunk-reload", "1");
+// Stale-chunk recovery. Users whose cached index.html references a chunk
+// hash that no longer exists (deployed-over) hit 404s on dynamic import.
+// We detect three variants (SDK event, uncaught error, uncaught rejection)
+// and reload once with ?update=1 so main.tsx's reset flow at the top clears
+// the SW + browser caches before re-fetching a fresh index.html.
+const STALE_RELOAD_FLAG = "pnptv:stale-chunk-reload";
+const STALE_RELOAD_TTL_MS = 60_000;
+
+function markReloadAttempt(): boolean {
+  // Returns true if we should reload now, false if we already tried within TTL.
+  try {
+    const raw = sessionStorage.getItem(STALE_RELOAD_FLAG);
+    if (raw) {
+      const ts = Number(raw);
+      if (Number.isFinite(ts) && Date.now() - ts < STALE_RELOAD_TTL_MS) return false;
+    }
+    sessionStorage.setItem(STALE_RELOAD_FLAG, String(Date.now()));
+  } catch {
+    // Storage disabled — allow the reload anyway, better than a blank page.
+  }
+  return true;
+}
+
+function reloadForStaleChunk(): void {
+  if (!markReloadAttempt()) return;
   clearClientCaches()
     .catch(() => undefined)
     .finally(() => {
@@ -109,26 +129,46 @@ window.addEventListener("vite:preloadError", () => {
       retryUrl.searchParams.set("update", "1");
       window.location.replace(retryUrl.toString());
     });
+}
+
+function isStaleChunkMessage(message: string, file: string): boolean {
+  if (!message && !file) return false;
+  const m = message.toLowerCase();
+  // Message patterns across Chrome/Firefox/Safari/WebKit.
+  if (m.includes("failed to fetch dynamically imported module")) return true;
+  if (m.includes("importing a module script failed")) return true;
+  if (m.includes("error loading dynamically imported module")) return true;
+  if (m.includes("unable to preload css")) return true;
+  if (file.includes("/assets/") && (m.includes("unexpected token") || m.includes("syntaxerror"))) return true;
+  // Chat-* chunk-specific legacy guard (kept from prior implementation).
+  if (file.includes("/assets/Chat-") && (m.includes("before initialization") || m.includes("is not defined"))) return true;
+  return false;
+}
+
+// Vite 4.4+ emits this when a dynamic import chunk fails to load (stale build hash).
+window.addEventListener("vite:preloadError", () => {
+  reloadForStaleChunk();
 });
 
+// Uncaught synchronous errors — e.g. a module script that 404'd and the parser
+// failed to resolve its referenced symbols.
 window.addEventListener("error", (event) => {
   const message = String(event.error?.message || event.message || "");
   const file = String(event.filename || "");
-  const isStaleChunk =
-    file.includes("/assets/") &&
-    (message.includes("Failed to fetch dynamically imported module") ||
-     message.includes("Importing a module script failed") ||
-     (file.includes("/assets/Chat-") && (message.includes("before initialization") || message.includes("is not defined"))));
-  if (!isStaleChunk || sessionStorage.getItem("pnptv:stale-chunk-reload") === "1") return;
+  if (isStaleChunkMessage(message, file)) {
+    reloadForStaleChunk();
+  }
+});
 
-  sessionStorage.setItem("pnptv:stale-chunk-reload", "1");
-  clearClientCaches()
-    .catch(() => undefined)
-    .finally(() => {
-      const retryUrl = new URL(window.location.href);
-      retryUrl.searchParams.set("update", "1");
-      window.location.replace(retryUrl.toString());
-    });
+// Uncaught promise rejections — dynamic import() rejects rather than throws,
+// so React's lazy() and route-level lazy loads land here.
+window.addEventListener("unhandledrejection", (event) => {
+  const reason = event.reason as { message?: unknown; name?: unknown; url?: unknown } | null | undefined;
+  const message = String(reason?.message ?? event.reason ?? "");
+  const url = String(reason?.url ?? "");
+  if (isStaleChunkMessage(message, url)) {
+    reloadForStaleChunk();
+  }
 });
 
 // ── Patch DOM to prevent "removeChild" / "insertBefore" crashes ──────────────
