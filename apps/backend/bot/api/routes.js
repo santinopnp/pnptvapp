@@ -12738,7 +12738,7 @@ app.get('/api/webapp/channels/:channelId/videos/:videoId/stream', softAuth, asyn
 
   try {
     const { rows } = await getPool().query(
-      `SELECT cv.directus_file_id, cv.video_url, cv.mux_playback_id, cv.mux_status, cv.bunny_guid, cc.creator_id
+      `SELECT cv.directus_file_id, cv.video_url, cv.mux_playback_id, cv.mux_status, cv.bunny_guid, cv.bunny_library_id, cc.creator_id
        FROM channel_videos cv
        JOIN creator_channels cc ON cc.id = cv.channel_id
        WHERE cv.id = $1 AND cv.channel_id = $2 AND cv.status = 'published'`,
@@ -12789,7 +12789,7 @@ app.get('/api/webapp/channels/:channelId/videos/:videoId/stream', softAuth, asyn
       // is set and falls back to the plain URL when it isn't.
       const bunnyService = require('../../services/bunnyStreamService');
       if (bunnyService.isConfigured()) {
-        return res.redirect(302, bunnyService.getPlaybackUrl(video.bunny_guid));
+        return res.redirect(302, bunnyService.getPlaybackUrl(video.bunny_guid, { libraryId: video.bunny_library_id }));
       }
     }
 

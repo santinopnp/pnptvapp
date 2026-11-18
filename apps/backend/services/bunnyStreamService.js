@@ -33,6 +33,19 @@ const CDN_HOST      = process.env.BUNNY_STREAM_CDN_HOSTNAME    || '';
 const TOKEN_KEY     = process.env.BUNNY_STREAM_TOKEN_KEY       || '';
 const COLLECTION_ID = process.env.BUNNY_STREAM_COLLECTION_ID   || '';
 
+// Legacy library 810604 — still has token auth enabled; old videos remain there.
+// New uploads go to LIBRARY_ID (814031). Dispatch by bunny_library_id from DB.
+const LEGACY_LIBRARY_ID = '810604';
+const LEGACY_CDN_HOST   = process.env.BUNNY_STREAM_LEGACY_CDN_HOSTNAME || '';
+const LEGACY_TOKEN_KEY  = process.env.BUNNY_STREAM_LEGACY_TOKEN_KEY    || '';
+
+function _cdnConfig(libraryId) {
+  if (String(libraryId) === LEGACY_LIBRARY_ID && LEGACY_CDN_HOST) {
+    return { cdnHost: LEGACY_CDN_HOST, tokenKey: LEGACY_TOKEN_KEY };
+  }
+  return { cdnHost: CDN_HOST, tokenKey: TOKEN_KEY };
+}
+
 /** Subida TUS: 6 h de margen. Un slot de 2 h por conexión lenta puede tardar. */
 const TUS_EXPIRY_SECONDS = 6 * 60 * 60;
 /** Reproducción firmada: 4 h, suficiente para ver un loop de 2 h entero. */
@@ -201,11 +214,11 @@ function hasFailed(video) {
  * segmentos .ts que HLS.js descarga en paralelo, sin necesidad de firmar
  * cada URL individualmente.
  */
-function _signDirToken(guid, expires) {
+function _signDirToken(guid, expires, tokenKey) {
   const dirPath = `/${guid}/`;
   return crypto
     .createHash('sha256')
-    .update(`${TOKEN_KEY}${dirPath}${expires}`)
+    .update(`${tokenKey}${dirPath}${expires}`)
     .digest('base64')
     .replace(/\n/g, '')
     .replace(/\+/g, '-')
@@ -213,22 +226,24 @@ function _signDirToken(guid, expires) {
     .replace(/=/g, '');
 }
 
-function getPlaybackUrl(guid, { expirySeconds = PLAYBACK_EXPIRY_SECONDS } = {}) {
+function getPlaybackUrl(guid, { expirySeconds = PLAYBACK_EXPIRY_SECONDS, libraryId } = {}) {
   _assertConfigured();
+  const { cdnHost, tokenKey } = _cdnConfig(libraryId);
   const file = `/${guid}/playlist.m3u8`;
-  if (!TOKEN_KEY) return `https://${CDN_HOST}${file}`;
+  if (!tokenKey) return `https://${cdnHost}${file}`;
   const expires = Math.floor(Date.now() / 1000) + expirySeconds;
-  const token = _signDirToken(guid, expires);
-  return `https://${CDN_HOST}${file}?token=${token}&expires=${expires}`;
+  const token = _signDirToken(guid, expires, tokenKey);
+  return `https://${cdnHost}${file}?token=${token}&expires=${expires}`;
 }
 
-function getThumbnailUrl(guid, { expirySeconds = PLAYBACK_EXPIRY_SECONDS } = {}) {
+function getThumbnailUrl(guid, { expirySeconds = PLAYBACK_EXPIRY_SECONDS, libraryId } = {}) {
   _assertConfigured();
+  const { cdnHost, tokenKey } = _cdnConfig(libraryId);
   const file = `/${guid}/thumbnail.jpg`;
-  if (!TOKEN_KEY) return `https://${CDN_HOST}${file}`;
+  if (!tokenKey) return `https://${cdnHost}${file}`;
   const expires = Math.floor(Date.now() / 1000) + expirySeconds;
-  const token = _signDirToken(guid, expires);
-  return `https://${CDN_HOST}${file}?token=${token}&expires=${expires}`;
+  const token = _signDirToken(guid, expires, tokenKey);
+  return `https://${cdnHost}${file}?token=${token}&expires=${expires}`;
 }
 
 module.exports = {
