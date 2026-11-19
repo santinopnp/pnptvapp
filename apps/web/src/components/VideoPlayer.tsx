@@ -145,6 +145,9 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
     const [captionTracks, setCaptionTracks] = useState<{ label: string; language: string; index: number }[]>([]);
     const [captionTrack, setCaptionTrack] = useState(-1);
 
+    const [castMsg, setCastMsg] = useState<string | null>(null);
+    const castMsgTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
     const [orientationLocked, setOrientationLocked] = useState(false);
     const orientationSupported = typeof window !== "undefined" &&
       typeof (screen.orientation as ScreenOrientation & { lock?(o: string): Promise<void> }).lock === "function";
@@ -486,11 +489,9 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
     };
 
     const { castReady, castVideo } = useCast();
-    const castSupported = typeof window !== "undefined" && (
-      castReady ||
-      "remote" in HTMLVideoElement.prototype ||
-      "webkitShowPlaybackTargetPicker" in HTMLVideoElement.prototype
-    );
+    // Always show the cast button — handleCast shows a guidance message on browsers
+    // that don't support any native casting API.
+    const castSupported = typeof window !== "undefined";
     const pipSupported = typeof window !== "undefined" && !!document.pictureInPictureEnabled;
     const showOverlayControls = !showPaywall && !accessLoading && introDone && !playbackError;
 
@@ -538,6 +539,11 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
           if (err instanceof DOMException && err.name === "AbortError") return;
         }
       }
+
+      // No casting API available — guide the user.
+      if (castMsgTimer.current) clearTimeout(castMsgTimer.current);
+      setCastMsg("Open in Chrome to cast (Chromecast) or Safari for AirPlay.");
+      castMsgTimer.current = setTimeout(() => setCastMsg(null), 4000);
     }, [castReady, castVideo, normalizedPoster, rest.title]);
 
     const handlePiP = useCallback(async () => {
@@ -679,6 +685,16 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
               <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
             </svg>
             {fmtViews(viewCount)}
+          </div>
+        )}
+
+        {/* Cast guidance toast — shown when no native casting API is available */}
+        {!hideOverlayControls && castMsg && (
+          <div
+            className="absolute bottom-10 left-1/2 -translate-x-1/2 z-[16] px-3 py-2 rounded-xl text-xs text-white/90 text-center pointer-events-none"
+            style={{ background: "rgba(10,10,20,0.92)", border: "1px solid rgba(255,255,255,0.1)", backdropFilter: "blur(8px)", maxWidth: "calc(100% - 2rem)" }}
+          >
+            {castMsg}
           </div>
         )}
 

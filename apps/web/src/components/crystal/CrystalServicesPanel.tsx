@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, Link } from "react-router-dom";
 import { Phone, Camera, MessageSquareHeart, Radio, Layers, Lock } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { WalletPayCard } from "@/components/payments/PayInWalletChips";
@@ -22,6 +22,8 @@ interface Service {
 interface Props {
   creatorId: string;
   creatorUsername: string | null;
+  /** When set, all individual Book buttons are hidden and a single "Book a Call" link pointing here is shown at the bottom. */
+  bookingUrl?: string;
 }
 
 const TYPE_ICON: Record<ServiceType, React.ElementType> = {
@@ -44,7 +46,7 @@ function centsToUsd(cents: number): string {
  * which tier is required. Lower-tier viewers see all rows so they know
  * what's waiting for them if they upgrade audience.
  */
-export function CrystalServicesPanel({ creatorId, creatorUsername }: Props) {
+export function CrystalServicesPanel({ creatorId, creatorUsername, bookingUrl }: Props) {
   const t = useI18n();
   const es = t.lang === "es";
   const [services, setServices] = useState<Service[]>([]);
@@ -224,36 +226,38 @@ export function CrystalServicesPanel({ creatorId, creatorUsername }: Props) {
                     {desc}
                   </p>
                 )}
-                <div className="mt-2">
-                  {s.canBook ? (
-                    <button
-                      type="button"
-                      onClick={() => handleBook(s)}
-                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold transition-transform hover:scale-[1.03] active:scale-95"
-                      style={{
-                        background: openBookingId === s.id
-                          ? "linear-gradient(135deg, #10b981, #059669)"
-                          : "linear-gradient(135deg, #d8b9ff, #6b4c7f)",
-                        color: "#0a0612",
-                        boxShadow: "0 2px 8px rgba(60,26,77,0.5)",
-                      }}
-                    >
-                      {openBookingId === s.id
-                        ? (es ? "Cerrar" : "Close")
-                        : t.profile.crystalServices.book}
-                    </button>
-                  ) : (
-                    <span
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold"
-                      style={{ color: "rgba(245,240,255,0.7)" }}
-                    >
-                      <Lock size={11} />
-                      {lockLabel(s.minAudience)}
-                    </span>
-                  )}
-                </div>
+                {!bookingUrl && (
+                  <div className="mt-2">
+                    {s.canBook ? (
+                      <button
+                        type="button"
+                        onClick={() => handleBook(s)}
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold transition-transform hover:scale-[1.03] active:scale-95"
+                        style={{
+                          background: openBookingId === s.id
+                            ? "linear-gradient(135deg, #10b981, #059669)"
+                            : "linear-gradient(135deg, #d8b9ff, #6b4c7f)",
+                          color: "#0a0612",
+                          boxShadow: "0 2px 8px rgba(60,26,77,0.5)",
+                        }}
+                      >
+                        {openBookingId === s.id
+                          ? (es ? "Cerrar" : "Close")
+                          : t.profile.crystalServices.book}
+                      </button>
+                    ) : (
+                      <span
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold"
+                        style={{ color: "rgba(245,240,255,0.7)" }}
+                      >
+                        <Lock size={11} />
+                        {lockLabel(s.minAudience)}
+                      </span>
+                    )}
+                  </div>
+                )}
 
-                {openBookingId === s.id && s.canBook && (
+                {!bookingUrl && openBookingId === s.id && s.canBook && (
                   <div
                     ref={bookingPanelRef}
                     className="mt-3 pt-3 border-t border-white/10"
@@ -312,6 +316,18 @@ export function CrystalServicesPanel({ creatorId, creatorUsername }: Props) {
           );
         })}
       </ul>
+
+      {bookingUrl && (
+        <div className="mt-4">
+          <Link
+            to={bookingUrl}
+            className="w-full flex items-center justify-center py-3 rounded-2xl text-sm font-bold text-white transition-opacity hover:opacity-90 active:scale-[0.98]"
+            style={{ background: "linear-gradient(135deg, #D4007A, #7B61FF)" }}
+          >
+            {es ? "Reservar una llamada" : "Book a Call"}
+          </Link>
+        </div>
+      )}
     </section>
   );
 }

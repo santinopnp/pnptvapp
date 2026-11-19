@@ -5,6 +5,7 @@ import { Button } from "@pnptv/ui-kit";
 import { useAuth } from "@/hooks/useAuth";
 import { useTier } from "@/hooks/useTier";
 import { useTutorial } from "@/hooks/useTutorial";
+import { useCast } from "@/hooks/useCast";
 
 import { TutorialOverlay } from "@/components/tutorial/TutorialOverlay";
 import { VideoPlayer } from "@/components/VideoPlayer";
@@ -237,6 +238,7 @@ function ChannelDetailView({
   const isAdmin = user?.role === "admin" || user?.role === "superadmin";
   const { isPrime } = useTier();
   const { openMiniPlayer } = useMiniPlayer();
+  const { castReady, castVideo } = useCast();
   const [loading, setLoading] = useState(true);
   const [channel, setChannel] = useState<CreatorChannel | null>(null);
   const [videos, setVideos] = useState<ChannelVideo[]>([]);
@@ -292,10 +294,8 @@ function ChannelDetailView({
     "webkitRequestFullscreen" in HTMLElement.prototype ||
     "webkitEnterFullscreen" in HTMLVideoElement.prototype
   );
-  const castSupported = typeof window !== "undefined" && (
-    "remote" in HTMLVideoElement.prototype ||
-    "webkitShowPlaybackTargetPicker" in HTMLVideoElement.prototype
-  );
+  // Always show cast button — guides users to Chrome/Safari if their browser can't cast.
+  const castSupported = typeof window !== "undefined";
   const [castToast, setCastToast] = useState<string | null>(null);
   const castToastRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showCastToast = (msg: string) => {
@@ -317,11 +317,14 @@ function ChannelDetailView({
       webkitVideo.webkitShowPlaybackTargetPicker();
       return;
     }
-    // Chrome / Chromium — Remote Playback API (Chromecast + DLNA on same network).
-    // HLS.js backs the video with a blob:/MediaSource src so video.remote.prompt()
-    // throws NotSupportedError. Use a throwaway element with the real m3u8 URL so
-    // the cast device can fetch it directly from the CDN.
     const realUrl = playingVideoUrlRef.current;
+    // Google Cast SDK — Chromecast and Cast-enabled devices (requires Chrome/Edge).
+    if (castReady && realUrl) {
+      const sent = await castVideo({ src: realUrl, title: playingVideo?.title });
+      if (sent) return;
+      return; // user cancelled the picker
+    }
+    // Remote Playback API fallback (older Chromium without Cast SDK).
     if ("remote" in HTMLVideoElement.prototype && realUrl) {
       const castEl = document.createElement("video");
       castEl.src = realUrl;
@@ -330,12 +333,11 @@ function ChannelDetailView({
         return;
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        // NotAllowedError / NotFoundError — no devices on this network
       }
     }
-    // No remote device found or source format not supported.
-    showCastToast("No se encontraron dispositivos en tu red. Asegúrate de que el dispositivo esté encendido y en la misma red Wi-Fi.");
-  }, []);
+    // No casting API available on this browser.
+    showCastToast("Para transmitir a tu TV, abre esta página en Chrome (Chromecast) o Safari (AirPlay).");
+  }, [castReady, castVideo, playingVideo?.title]);
 
   // ── CC / Subtitles ─────────────────────────────────────────────────────────
   const [ccActive, setCcActive] = useState(false);

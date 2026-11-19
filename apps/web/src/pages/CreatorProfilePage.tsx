@@ -1780,7 +1780,15 @@ export default function CreatorProfilePage() {
           {/* Crystal Creator direct-services panel — renders nothing when the
               creator has no services (i.e., non-Crystal). Audience-gated. */}
           {CRYSTAL_UI_ENABLED && (
-            <CrystalServicesPanel creatorId={creator.id} creatorUsername={creator.username || null} />
+            <CrystalServicesPanel
+              creatorId={creator.id}
+              creatorUsername={creator.username || null}
+              bookingUrl={
+                !isOwnProfile && username && ["santinofurioso", "pnplatinoboy"].includes(username.toLowerCase())
+                  ? `/book/${encodeURIComponent(username)}`
+                  : undefined
+              }
+            />
           )}
 
           {/* Crystal Creator CTA block — three mutually exclusive branches:
@@ -2099,7 +2107,7 @@ export default function CreatorProfilePage() {
             </div>
           )}
 
-          {callPackages.length > 0 && username && (
+          {(callPackages.length > 0 || (!isOwnProfile && ["santinofurioso", "pnplatinoboy"].includes((username ?? "").toLowerCase()))) && username && (
             <div className="mb-4 lg:max-w-md">
               <Link
                 to={`/book/${encodeURIComponent(username)}`}
