@@ -21051,12 +21051,13 @@ app.get('/api/webapp/stage-tv/status', requireSessionAuth, (req, res) => {
       `SELECT cv.*
          FROM channel_videos cv
         WHERE cv.channel_id = 209
+          AND cv.status != 'removed'
         ORDER BY cv.created_at DESC
         LIMIT $1 OFFSET $2`,
       [limit, offset]
     );
     const { rows: countRows } = await getPool().query(
-      `SELECT COUNT(*) AS total FROM channel_videos WHERE channel_id = 209`
+      `SELECT COUNT(*) AS total FROM channel_videos WHERE channel_id = 209 AND status != 'removed'`
     );
     const total = parseInt(countRows[0]?.total || '0', 10);
 

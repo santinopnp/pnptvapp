@@ -10639,6 +10639,12 @@ export async function updateChannelVideo(
     { method: "PATCH", body: fields },
   );
 }
+export async function removeChannelVideo(channelId: number, videoId: number) {
+  return request<{ success: boolean }>(
+    `/api/webapp/channels/${channelId}/videos/${videoId}`,
+    { method: "PATCH", body: { status: "removed" } },
+  );
+}
 export async function publishChannelVideo(channelId: number, videoId: number) {
   return request<{ success: boolean; video: ChannelVideo }>(
     `/api/webapp/channels/${channelId}/videos/${videoId}/publish`,
