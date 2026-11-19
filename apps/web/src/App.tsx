@@ -19,6 +19,8 @@ import { FloatingCallProvider } from "@/context/FloatingCallContext";
 import { BuyRushProvider } from "@/context/BuyRushContext";
 import { CategoryLauncherProvider } from "@/context/CategoryLauncherContext";
 import { FloatingCallOverlay } from "@/components/call/FloatingCallOverlay";
+import { MiniPlayerProvider } from "@/context/MiniPlayerContext";
+import { MiniPlayer } from "@/components/MiniPlayer";
 import { router } from "@/router";
 import { useI18n } from "@/lib/i18n";
 import ErrorBoundary from "@/components/ErrorBoundary";
@@ -627,6 +629,7 @@ function AppOverlays() {
       <PushInterstitial isAuthenticated={isAuthenticated} />
       <UpdateAvailableModal />
       <FloatingCallOverlay />
+      <MiniPlayer />
       {showUpsell && (
         <div className="fixed top-0 left-0 right-0 z-[250] flex items-center justify-between gap-2 px-4 py-2" style={{ background: "linear-gradient(90deg, #9B00B0, #D4007A)" }}>
           <p className="flex-1 text-xs font-semibold text-white text-center leading-snug truncate">
@@ -869,6 +872,7 @@ export default function App() {
                 */}
                 <MainStageProvider>
                   <FloatingCallProvider>
+                  <MiniPlayerProvider>
                   <PrivyProvider
                     appId={import.meta.env.VITE_PRIVY_APP_ID as string}
                     config={{
@@ -945,6 +949,7 @@ export default function App() {
                       </CategoryLauncherProvider>
                     </BuyRushProvider>
                   </PrivyProvider>
+                  </MiniPlayerProvider>
                   </FloatingCallProvider>
                 </MainStageProvider>
               </MusicPlayerProvider>
