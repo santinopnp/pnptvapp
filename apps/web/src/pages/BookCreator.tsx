@@ -634,18 +634,19 @@ function ScheduleSection({
   holdingSlotId,
   noPackagesAvailable,
 }: ScheduleSectionProps) {
-  const now = useMemo(() => new Date(), []);
+  const nowRef = useRef(new Date());
 
   // Build 7-day strip starting TODAY
   const days = useMemo(() => {
+    nowRef.current = new Date();
     const result: Date[] = [];
     for (let i = 0; i < 7; i++) {
-      const d = new Date(now);
+      const d = new Date(nowRef.current);
       d.setDate(d.getDate() + i);
       result.push(startOfLocalDay(d));
     }
     return result;
-  }, [now]);
+  }, [slots]);
 
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
 
@@ -653,11 +654,12 @@ function ScheduleSection({
 
   // Filter slots that belong to the selected day and are still in the future
   const visibleSlots = useMemo(() => {
+    nowRef.current = new Date();
     return slots.filter((s) => {
       const start = parseDate(s.startUtc);
-      return start > now && isSameLocalDay(start, selectedDay);
+      return start > nowRef.current && isSameLocalDay(start, selectedDay);
     });
-  }, [slots, selectedDay, now]);
+  }, [slots, selectedDay]);
 
   // Slots compatible with the selected package
   const compatibleSlotIds = useMemo(() => {
@@ -685,8 +687,6 @@ function ScheduleSection({
     return groups;
   }, [visibleSlots]);
 
-  if (noPackagesAvailable) return null;
-
   return (
     <section aria-label="Available time slots" className="px-4">
       <h2 className="text-sm font-black text-white mb-3 uppercase tracking-wide" style={{ fontSize: "11px", letterSpacing: "0.08em" }}>
@@ -706,7 +706,7 @@ function ScheduleSection({
           // Count compatible slots on this day for the dot indicator
           const daySlots = slots.filter((s) => {
             const start = parseDate(s.startUtc);
-            return start > now && isSameLocalDay(start, day);
+            return start > nowRef.current && isSameLocalDay(start, day);
           });
           const hasSlots = daySlots.length > 0;
 
@@ -904,8 +904,8 @@ export default function BookCreator() {
         setSlots(res.slots ?? []);
         setLoadState("ready");
       })
-      .catch(() => {
-        setErrorMsg("Could not load this booking page. Please try again.");
+      .catch((err: any) => {
+        setErrorMsg(err?.response?.data?.message ?? err?.message ?? 'Could not load this booking page. Please try again.');
         setLoadState("error");
       });
   }, [handle]);

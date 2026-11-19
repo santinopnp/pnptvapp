@@ -111,7 +111,7 @@ export default function BookParche() {
       })
       .catch(() => setError(t.parcheBookLoadError))
       .finally(() => setLoading(false));
-  }, [slug, isAuthenticated]);
+  }, [slug, isAuthenticated, t]);
 
   const selectedPkg = parche?.packages.find((p) => p.id === selectedPkgId) ?? null;
 

@@ -176,8 +176,9 @@ export default function BookingConfirmation() {
     if (!startTime) return false;
     return Date.now() >= startTime.getTime() - 15 * 60 * 1000;
   });
+  const [tick, setTick] = useState(0);
 
-  // Bug M-05: re-evaluate canJoin every 30 seconds so the Join button enables automatically
+  // Re-evaluate canJoin every 10 seconds so the Join button enables automatically
   useEffect(() => {
     // Sync initial value whenever booking loads
     if (booking?.start_at) {
@@ -189,7 +190,8 @@ export default function BookingConfirmation() {
         const start = new Date(booking.start_at);
         setCanJoin(Date.now() >= start.getTime() - 15 * 60 * 1000);
       }
-    }, 30000);
+      setTick(t => t + 1); // force countdown recompute
+    }, 10000);
     return () => clearInterval(interval);
   }, [booking?.start_at]);
 
@@ -201,7 +203,7 @@ export default function BookingConfirmation() {
     if (mins < 60) return s.startsInMin.replace("{n}", String(mins));
     const hrs = Math.floor(mins / 60);
     return s.startsInHr.replace("{h}", String(hrs)).replace("{m}", String(mins % 60));
-  }, [startTime, s]);
+  }, [startTime, s, tick]);
 
   const handleCallEnd = () => {
     setShowSurvey(true);
@@ -224,7 +226,7 @@ export default function BookingConfirmation() {
       <div className="min-h-dvh flex flex-col items-center justify-center gap-4 px-4" style={{ background: "var(--pnp-background, #121212)" }}>
         <p className="text-sm" style={{ color: "#FF6B6B" }}>{error || s.bookingNotFound}</p>
         <button
-          onClick={() => navigate(-1)}
+          onClick={() => window.history.length > 1 ? navigate(-1) : navigate('/hangouts')}
           className="px-6 py-2 rounded-xl text-sm font-medium text-white"
           style={{ background: "var(--pnp-surface-hover, #1F1F1F)" }}
         >
@@ -313,7 +315,15 @@ export default function BookingConfirmation() {
             </div>
 
             {scheduleError && (
-              <p className="text-xs text-red-400">{scheduleError}</p>
+              <div className="text-xs text-red-400">
+                <p>{scheduleError}</p>
+                <button
+                  onClick={() => loadSlots(0)}
+                  className="mt-2 text-sm underline"
+                >
+                  Try again
+                </button>
+              </div>
             )}
 
             {!scheduleLoading && scheduleOptions && (
@@ -338,7 +348,7 @@ export default function BookingConfirmation() {
                       const isSelected = selectedSlot === slot.startUtc;
                       return (
                         <button
-                          key={slot.startUtc}
+                          key={`${slot.startUtc}-${slot.durationMinutes ?? ''}`}
                           onClick={() => setSelectedSlot(isSelected ? null : slot.startUtc)}
                           disabled={!slot.available}
                           className="w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium transition-all disabled:opacity-40"
