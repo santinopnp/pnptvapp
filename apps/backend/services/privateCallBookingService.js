@@ -319,6 +319,26 @@ class PrivateCallBookingService {
         if (session) {
           await CallSessionModel.destroy(session.id);
         }
+
+        // CALL-M-06: Post-cancel cleanup — mark associated payment refunded and
+        // void creator earnings so a cancelled booking is never paid out.
+        try {
+          await query(
+            `UPDATE booking_payments
+                SET status = 'refunded', updated_at = NOW()
+              WHERE booking_id = $1 AND status NOT IN ('refunded', 'cancelled')`,
+            [bookingId]
+          );
+
+          await query(
+            `UPDATE creator_earnings
+                SET status = 'cancelled', updated_at = NOW()
+              WHERE source_booking_id = $1 AND status NOT IN ('paid', 'cancelled')`,
+            [bookingId]
+          );
+        } catch (cleanupErr) {
+          logger.warn('[privateCallBookingService] cancelBooking cleanup failed', { bookingId, error: cleanupErr.message });
+        }
       }
 
       return result;
@@ -448,6 +468,23 @@ class PrivateCallBookingService {
       const _booking = booking;
       ;(async () => {
         try {
+          // CALL-H-03: NX lock prevents duplicate notification dispatch when both
+          // handlePaymentComplete (here) and onCallPaymentSuccess (callCheckoutService)
+          // fire for the same booking on the wallet path. Whichever fires first wins.
+          try {
+            const { getRedis: _gr } = require('../config/redis');
+            const _rr = _gr();
+            const _nk = `booking:notif:sent:${_bookingId}`;
+            const _la = await _rr.set(_nk, '1', 'EX', 300, 'NX');
+            if (!_la) {
+              logger.info('[privateCallBookingService] notification already dispatched for booking, skipping', { bookingId: _bookingId });
+              return;
+            }
+          } catch (_le) {
+            // Redis down — proceed rather than silently drop all notifications
+            logger.warn('[privateCallBookingService] notification dedup lock failed, proceeding', { bookingId: _bookingId, error: _le.message });
+          }
+
           const sendSystemDM = require('./sendSystemDM');
           const SYSTEM_ID = process.env.SYSTEM_DM_SENDER_ID || '8552451957'; // PNPTVADMIN
 
@@ -784,30 +821,36 @@ You can visit the link 15 minutes before the call. You will see a waiting room a
   static formatNotificationMessage(notification) {
     const { type, payload, startTimeUtc, performerName, durationMinutes } = notification;
 
+    // CALL-L-01: Escape Markdown special characters in user-supplied performerName
+    // to prevent injection into Telegram Markdown-formatted messages.
+    const escapeMd = (s) => String(s ?? '').replace(/[_*`[\]()]/g, '\\$&');
+    const safeName = escapeMd(performerName);
+    const safePayloadName = escapeMd(payload?.performerName);
+
     switch (type) {
       case 'reminder_60':
         return `🔔 *Reminder: Private Call in 60 minutes*\n\n` +
-          `🎭 With: ${performerName}\n` +
+          `🎭 With: ${safeName}\n` +
           `⏱ Duration: ${durationMinutes} minutes\n\n` +
           `Get ready for your call!`;
 
       case 'reminder_15':
         return `🔔 *Reminder: Private Call in 15 minutes*\n\n` +
-          `🎭 With: ${performerName}\n` +
+          `🎭 With: ${safeName}\n` +
           `⏱ Duration: ${durationMinutes} minutes\n\n` +
           `Make sure you're in a quiet place with good internet.`;
 
       case 'reminder_5':
         return `⚡ *Your call starts in 5 minutes!*\n\n` +
-          `🎭 With: ${performerName}\n\n` +
+          `🎭 With: ${safeName}\n\n` +
           `Tap the button below to join when ready.`;
 
       case 'followup':
-        return `✅ *Hope you enjoyed your call with ${payload?.performerName}!*\n\n` +
+        return `✅ *Hope you enjoyed your call with ${safePayloadName}!*\n\n` +
           `If you have any feedback, we'd love to hear it.`;
 
       case 'feedback_request':
-        return `⭐ *How was your call with ${payload?.performerName}?*\n\n` +
+        return `⭐ *How was your call with ${safePayloadName}?*\n\n` +
           `Your feedback helps us improve. Would you like to rate your experience?`;
 
       default:
