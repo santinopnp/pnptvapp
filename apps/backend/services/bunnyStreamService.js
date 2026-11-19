@@ -27,10 +27,24 @@ const logger = require('../utils/logger');
 const API_BASE = 'https://video.bunnycdn.com';
 const TUS_ENDPOINT = 'https://video.bunnycdn.com/tusupload';
 
-const LIBRARY_ID = process.env.BUNNY_STREAM_LIBRARY_ID || '';
-const API_KEY = process.env.BUNNY_STREAM_API_KEY || '';
-const CDN_HOST = process.env.BUNNY_STREAM_CDN_HOSTNAME || '';
-const TOKEN_KEY = process.env.BUNNY_STREAM_TOKEN_KEY || '';
+const LIBRARY_ID    = process.env.BUNNY_STREAM_LIBRARY_ID     || '';
+const API_KEY       = process.env.BUNNY_STREAM_API_KEY         || '';
+const CDN_HOST      = process.env.BUNNY_STREAM_CDN_HOSTNAME    || '';
+const TOKEN_KEY     = process.env.BUNNY_STREAM_TOKEN_KEY       || '';
+const COLLECTION_ID = process.env.BUNNY_STREAM_COLLECTION_ID   || '';
+
+// Legacy library 810604 — still has token auth enabled; old videos remain there.
+// New uploads go to LIBRARY_ID (814031). Dispatch by bunny_library_id from DB.
+const LEGACY_LIBRARY_ID = '810604';
+const LEGACY_CDN_HOST   = process.env.BUNNY_STREAM_LEGACY_CDN_HOSTNAME || '';
+const LEGACY_TOKEN_KEY  = process.env.BUNNY_STREAM_LEGACY_TOKEN_KEY    || '';
+
+function _cdnConfig(libraryId) {
+  if (String(libraryId) === LEGACY_LIBRARY_ID && LEGACY_CDN_HOST) {
+    return { cdnHost: LEGACY_CDN_HOST, tokenKey: LEGACY_TOKEN_KEY };
+  }
+  return { cdnHost: CDN_HOST, tokenKey: TOKEN_KEY };
+}
 
 /** Subida TUS: 6 h de margen. Un slot de 2 h por conexión lenta puede tardar. */
 const TUS_EXPIRY_SECONDS = 6 * 60 * 60;
@@ -76,8 +90,10 @@ async function _api(method, path, body) {
 /** Crea el objeto de vídeo (aún sin bytes) y devuelve su guid. */
 async function createVideo(title) {
   const clean = String(title || 'untitled').slice(0, 200);
-  const v = await _api('POST', '/videos', { title: clean });
-  logger.info('[bunny] vídeo creado', { guid: v.guid, title: clean });
+  const body = { title: clean };
+  if (COLLECTION_ID) body.collectionId = COLLECTION_ID;
+  const v = await _api('POST', '/videos', body);
+  logger.info('[bunny] vídeo creado', { guid: v.guid, title: clean, collectionId: COLLECTION_ID || null });
   return v;
 }
 
@@ -192,42 +208,42 @@ function hasFailed(video) {
 }
 
 /**
- * URL HLS. Si la librería tiene Token Authentication activado (recomendado:
- * es contenido de pago) hace falta BUNNY_STREAM_TOKEN_KEY o el CDN devuelve
- * 403. Sin esa env se devuelve la URL sin firmar, que solo funciona con token
- * auth desactivado.
+ * Genera un token CDN firmado para el directorio del vídeo (/{guid}/).
+ * Firmar el directorio (no un archivo específico) permite que el mismo token
+ * autorice la playlist maestra, los sub-manifiestos (360p/video.m3u8…) y los
+ * segmentos .ts que HLS.js descarga en paralelo, sin necesidad de firmar
+ * cada URL individualmente.
  */
-function getPlaybackUrl(guid, { expirySeconds = PLAYBACK_EXPIRY_SECONDS } = {}) {
-  _assertConfigured();
-  const path = `/${guid}/playlist.m3u8`;
-  if (!TOKEN_KEY) return `https://${CDN_HOST}${path}`;
-  const expires = Math.floor(Date.now() / 1000) + expirySeconds;
-  const token = crypto
+function _signDirToken(guid, expires, tokenKey) {
+  const dirPath = `/${guid}/`;
+  return crypto
     .createHash('sha256')
-    .update(`${TOKEN_KEY}${path}${expires}`)
+    .update(`${tokenKey}${dirPath}${expires}`)
     .digest('base64')
     .replace(/\n/g, '')
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=/g, '');
-  return `https://${CDN_HOST}${path}?token=${token}&expires=${expires}`;
 }
 
-function getThumbnailUrl(guid, { expirySeconds = PLAYBACK_EXPIRY_SECONDS } = {}) {
+function getPlaybackUrl(guid, { expirySeconds = PLAYBACK_EXPIRY_SECONDS, libraryId } = {}) {
   _assertConfigured();
-  const path = `/${guid}/thumbnail.jpg`;
-  if (!TOKEN_KEY) return `https://${CDN_HOST}${path}`;
-  // Bunny library token auth gates thumbnails too — unsigned returns 403.
+  const { cdnHost, tokenKey } = _cdnConfig(libraryId);
+  const file = `/${guid}/playlist.m3u8`;
+  if (!tokenKey) return `https://${cdnHost}${file}`;
   const expires = Math.floor(Date.now() / 1000) + expirySeconds;
-  const token = crypto
-    .createHash('sha256')
-    .update(`${TOKEN_KEY}${path}${expires}`)
-    .digest('base64')
-    .replace(/\n/g, '')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=/g, '');
-  return `https://${CDN_HOST}${path}?token=${token}&expires=${expires}`;
+  const token = _signDirToken(guid, expires, tokenKey);
+  return `https://${cdnHost}${file}?token=${token}&expires=${expires}`;
+}
+
+function getThumbnailUrl(guid, { expirySeconds = PLAYBACK_EXPIRY_SECONDS, libraryId } = {}) {
+  _assertConfigured();
+  const { cdnHost, tokenKey } = _cdnConfig(libraryId);
+  const file = `/${guid}/thumbnail.jpg`;
+  if (!tokenKey) return `https://${cdnHost}${file}`;
+  const expires = Math.floor(Date.now() / 1000) + expirySeconds;
+  const token = _signDirToken(guid, expires, tokenKey);
+  return `https://${cdnHost}${file}?token=${token}&expires=${expires}`;
 }
 
 module.exports = {

@@ -10206,6 +10206,30 @@ export function listAdminPrimeVideos(
   return request(`/api/webapp/admin/prime-videos?page=${page}&limit=${limit}`);
 }
 
+export function previewBunnyVideo(guid: string): Promise<{
+  guid: string;
+  title: string;
+  status: number;
+  available: boolean;
+  thumbnailUrl?: string;
+  duration?: number;
+  error?: string;
+}> {
+  return request(`/api/webapp/admin/prime-videos/bunny-preview?guid=${encodeURIComponent(guid)}`);
+}
+
+export function importBunnyVideo(data: {
+  guid: string;
+  title: string;
+  description?: string;
+  tags?: string[];
+}): Promise<{ success: boolean; video: ChannelVideo }> {
+  return request('/api/webapp/admin/prime-videos/import-bunny', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
 export function updateAdminPrimeVideo(
   id: number,
   patch: Partial<Pick<AdminPrimeVideo, "title" | "description" | "status" | "is_featured" | "is_explicit" | "category" | "tags">>,

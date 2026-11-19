@@ -302,7 +302,7 @@ const _hydrateChannelPromoMedia = async (posts) => {
   try {
     const res = await query(
       `SELECT id, mux_playback_id, mux_status, directus_file_id, thumbnail_url,
-              bunny_guid, video_url
+              bunny_guid, bunny_library_id, video_url
          FROM channel_videos
         WHERE id = ANY($1::int[])`,
       [videoIds]
@@ -327,7 +327,8 @@ const _hydrateChannelPromoMedia = async (posts) => {
       && live.mux_status !== 'errored'
       && live.mux_status !== 'cancelled';
     const directusId = live.directus_file_id || null;
-    const bunnyGuid  = live.bunny_guid || null;
+    const bunnyGuid      = live.bunny_guid       || null;
+    const bunnyLibraryId = live.bunny_library_id || null;
     // Self-hosted fallback: `/uploads/channels/*.mp4` files written directly
     // to disk by older upload paths (pre-Bunny/pre-Mux). Nginx serves these
     // with range support; no signing required.
@@ -347,7 +348,7 @@ const _hydrateChannelPromoMedia = async (posts) => {
     if (muxUsable) {
       freshVideoUrl = muxService.getPlaybackUrl(live.mux_playback_id);
     } else if (bunnyGuid && bunnyService.isConfigured()) {
-      freshVideoUrl = bunnyService.getPlaybackUrl(bunnyGuid);
+      freshVideoUrl = bunnyService.getPlaybackUrl(bunnyGuid, { libraryId: bunnyLibraryId });
     } else if (directusId) {
       freshVideoUrl = `https://cms.pnptv.app/assets/${directusId}`;
     } else if (selfHostedVideoUrl) {
@@ -359,7 +360,7 @@ const _hydrateChannelPromoMedia = async (posts) => {
     if (muxUsable) {
       freshThumbUrl = muxService.getThumbnailUrl(live.mux_playback_id, { width: 640, fitMode: 'smartcrop', percentage: 25 });
     } else if (bunnyGuid && bunnyService.isConfigured()) {
-      freshThumbUrl = bunnyService.getThumbnailUrl(bunnyGuid);
+      freshThumbUrl = bunnyService.getThumbnailUrl(bunnyGuid, { libraryId: bunnyLibraryId });
     } else if (directusId) {
       // Directus thumbnail transformation is available; still points to the
       // asset UUID which is world-readable. Falls through to the raw asset
