@@ -27,6 +27,15 @@ const BROADCAST_ID     = 'remitly-recovery-2026-11-12';
 
 const CHECKOUT_BASE = 'https://pnptv.app/subscribe';
 
+const REMITLY_LINKS = {
+  'prime-week-pass-7d':      'https://remit.ly/28ph3107',
+  'monthly-pass':            'https://remit.ly/1e8wq0ja',
+  'prime-diamond-pass-365d': 'https://remit.ly/2gc69pbr',
+  'prime-lifetime-249':      'https://remit.ly/32i1l4js',
+  'lifetime50':              'https://www.remitly.com/us/es/landing/payment-request?linkToken=MRYbBx5z3wpxLLPIIe5LHQ',
+  'lifetime100':             'https://www.remitly.com/us/es/landing/payment-request?linkToken=zrsxPUjEpY4rLOjhdPnzxw',
+};
+
 function _checkoutUrl(planId) {
   return planId ? `${CHECKOUT_BASE}?plan=${encodeURIComponent(planId)}` : CHECKOUT_BASE;
 }
@@ -34,18 +43,25 @@ function _checkoutUrl(planId) {
 function _buildCopy(lang, amount, planLabel, planId) {
   const amt = `$${Number(amount).toFixed(2)}`;
   const link = _checkoutUrl(planId);
+  const remitly = planId ? REMITLY_LINKS[planId] : null;
   if (lang === 'es') {
     return `Hola — vi que iniciaste tu pago de ${amt} por ${planLabel} y no se completó.
 
 Puedes intentarlo de nuevo aquí:
-👉 ${link}
+👉 ${link}${remitly ? `
+
+O envía por Remitly (desde USA):
+💸 ${remitly}` : ''}
 
 — Santino`;
   }
   return `Hey — I noticed you started your ${amt} payment for ${planLabel} and it didn't go through.
 
 You can try again here:
-👉 ${link}
+👉 ${link}${remitly ? `
+
+Or pay via Remitly (from USA):
+💸 ${remitly}` : ''}
 
 — Santino`;
 }
