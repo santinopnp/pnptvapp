@@ -106,8 +106,9 @@ class PNPLiveAvailabilityService {
     try {
       await query(
         `UPDATE performers
-         SET is_available = TRUE, updated_at = NOW()
-         WHERE id = $1`,
+           SET updated_at = NOW()
+         WHERE id = $1
+           AND is_available = TRUE`,
         [modelId]
       );
       return true;

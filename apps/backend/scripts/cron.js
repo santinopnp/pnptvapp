@@ -1490,17 +1490,6 @@ const startCronJobs = async (bot = null) => {
       }
     });
 
-    // DB-scheduled call notification reminders — every 5 minutes
-    // Dispatches booking_notifications rows whose scheduled_for has passed.
-    // Covers reminder_60, reminder_15, reminder_5 for both member and performer.
-    cron.schedule('*/5 * * * *', async () => {
-      try {
-        await sendPendingNotifications();
-      } catch (err) {
-        logger.error('[callNotifications] sendPendingNotifications cron error', { error: err.message });
-      }
-    });
-
     // H-05: Auto-end overdue live (and stuck-scheduled) call sessions — every 5 min.
     // CallSessionModel.getOverdueSessions now catches both 'live' and 'scheduled' rows
     // that are 15+ min past their end time (H-09 fix), so this single cron handles both.

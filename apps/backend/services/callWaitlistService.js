@@ -101,14 +101,25 @@ async function notifyAvailable(creatorId) {
     if (!username) return { notified: 0 };
 
     const { rows: waiting } = await query(
-      `SELECT w.id, w.member_id, w.duration_min, u.telegram
-         FROM call_booking_waitlist w
-         LEFT JOIN users u ON u.id::text = w.member_id
-        WHERE w.creator_id = $1::text AND w.notified_at IS NULL
-        LIMIT 500`,
+      `UPDATE call_booking_waitlist
+          SET notified_at = NOW()
+        WHERE creator_id = $1::text
+          AND notified_at IS NULL
+        RETURNING id, member_id, duration_min`,
       [String(creatorId)]
     );
     if (!waiting.length) return { notified: 0 };
+
+    // Enrich with telegram IDs for the claimed rows
+    const memberIds = waiting.map((w) => String(w.member_id));
+    const { rows: userRows } = await query(
+      `SELECT id::text AS id, telegram FROM users WHERE id::text = ANY($1)`,
+      [memberIds]
+    );
+    const telegramById = Object.fromEntries(userRows.map((u) => [u.id, u.telegram]));
+    for (const w of waiting) {
+      w.telegram = telegramById[String(w.member_id)] || null;
+    }
 
     let sent = 0;
     const pushTargets = [];
@@ -161,12 +172,6 @@ async function notifyAvailable(creatorId) {
         logger.warn('[callWaitlist] push falló', { error: err.message });
       }
     }
-
-    await query(
-      `UPDATE call_booking_waitlist SET notified_at = NOW()
-        WHERE id = ANY($1::bigint[])`,
-      [waiting.map((w) => w.id)]
-    );
 
     logger.info('[callWaitlist] avisos enviados', { creatorId: String(creatorId), sent });
     return { notified: sent };
