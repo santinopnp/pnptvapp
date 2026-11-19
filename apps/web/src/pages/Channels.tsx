@@ -282,6 +282,7 @@ function ChannelDetailView({
   const [videoPlayerError, setVideoPlayerError] = useState(false);
 
   const channelVideoRef = useRef<HTMLVideoElement>(null);
+  const playingVideoUrlRef = useRef<string | null | undefined>(undefined);
   const pipSupported = typeof window !== "undefined" && !!document.pictureInPictureEnabled;
   const fullscreenSupported = typeof window !== "undefined" && (
     "requestFullscreen" in HTMLElement.prototype ||
@@ -300,6 +301,10 @@ function ChannelDetailView({
     castToastRef.current = setTimeout(() => setCastToast(null), 3500);
   };
 
+  // Keep URL ref in sync so handleChannelCast always has the current URL
+  // without needing to be in the closure (avoids stale-closure bugs).
+  useEffect(() => { playingVideoUrlRef.current = playingVideo?.url; }, [playingVideo?.url]);
+
   const handleChannelCast = useCallback(async () => {
     const video = channelVideoRef.current;
     if (!video) return;
@@ -313,20 +318,21 @@ function ChannelDetailView({
     // HLS.js backs the video with a blob:/MediaSource src so video.remote.prompt()
     // throws NotSupportedError. Use a throwaway element with the real m3u8 URL so
     // the cast device can fetch it directly from the CDN.
-    if ("remote" in HTMLVideoElement.prototype && playingVideo?.url) {
+    const realUrl = playingVideoUrlRef.current;
+    if ("remote" in HTMLVideoElement.prototype && realUrl) {
       const castEl = document.createElement("video");
-      castEl.src = playingVideo.url;
+      castEl.src = realUrl;
       try {
         await (castEl as HTMLVideoElement & { remote: { prompt(): Promise<void> } }).remote.prompt();
         return;
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        // NotAllowedError / NotSupportedError — no devices or not castable
+        // NotAllowedError / NotFoundError — no devices on this network
       }
     }
     // No remote device found or source format not supported.
     showCastToast("No se encontraron dispositivos en tu red. Asegúrate de que el dispositivo esté encendido y en la misma red Wi-Fi.");
-  }, [playingVideo?.title]);
+  }, []);
 
   // ── CC / Subtitles ─────────────────────────────────────────────────────────
   const [ccActive, setCcActive] = useState(false);
