@@ -4390,14 +4390,6 @@ app.post('/api/webapp/auth/register', registerLimiter, asyncHandler(async (req, 
     username: userRow.username,
     sub,
   });
-  // Founders funnel: grant 3-day PRIME trial + schedule year50 follow-up DM
-  void (async () => {
-    try {
-      const { grantFoundersFunnel } = require('../../services/foundersFunnelService');
-      await grantFoundersFunnel(userRow.id);
-    } catch (_) { /* non-fatal — account creation must not fail */ }
-  })();
-
   // ── 7. Establish session ─────────────────────────────────────────────────────
   await new Promise((resolve, reject) => {
     req.session.regenerate((err) => (err ? reject(err) : resolve()));
