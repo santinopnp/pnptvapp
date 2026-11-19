@@ -434,25 +434,40 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
     const pipSupported = typeof window !== "undefined" && !!document.pictureInPictureEnabled;
     const showOverlayControls = !showPaywall && !accessLoading && introDone && !playbackError;
 
+    // Track the real m3u8 URL in a ref so handleCast can access it without
+    // being in the closure — needed because HLS.js backs the <video> with a
+    // blob:/MediaSource src and video.remote.prompt() throws NotSupportedError.
+    const activeSrcRef = useRef<string | undefined>(
+      typeof src === "string" ? src : undefined
+    );
+    useEffect(() => { activeSrcRef.current = activeSrc; }, [activeSrc]);
+
     const handleCast = useCallback(async () => {
       const video = localRef.current;
       if (!video) return;
-      // Safari / iOS — AirPlay picker
+      // Safari / iOS — native AirPlay picker (works because iOS sets video.src directly)
       const webkitVideo = video as HTMLVideoElement & { webkitShowPlaybackTargetPicker?(): void };
       if (typeof webkitVideo.webkitShowPlaybackTargetPicker === "function") {
         webkitVideo.webkitShowPlaybackTargetPicker();
         return;
       }
-      // Chrome / Chromium — Remote Playback API
-      try {
-        const remoteVideo = video as HTMLVideoElement & { remote?: { prompt(): Promise<void> } };
-        if (remoteVideo.remote) {
-          await remoteVideo.remote.prompt();
-          return;
+      // Chrome / Chromium — Remote Playback API.
+      // HLS.js uses blob:/MediaSource so video.remote.prompt() throws NotSupportedError.
+      // Create a throwaway element with the real m3u8 URL so cast devices can fetch it.
+      if ("remote" in HTMLVideoElement.prototype) {
+        const realSrc = activeSrcRef.current;
+        const castEl: HTMLVideoElement & { remote?: { prompt(): Promise<void> } } = realSrc
+          ? Object.assign(document.createElement("video"), { src: realSrc })
+          : (video as HTMLVideoElement & { remote?: { prompt(): Promise<void> } });
+        try {
+          if (castEl.remote) {
+            await castEl.remote.prompt();
+            return;
+          }
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          // NotAllowedError / NotFoundError — no devices on this network, fall through
         }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        // NotSupportedError (hls.js blob src) or other — nothing to do
       }
     }, []);
 
