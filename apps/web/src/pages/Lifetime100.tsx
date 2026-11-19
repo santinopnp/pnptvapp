@@ -16,11 +16,12 @@ interface PlanPageConfig {
   apiSlug: string;
   basePath: string;
   totalSlots: number;
+  remitlyUrl: string;
 }
 const PLAN_CONFIGS: Record<string, PlanPageConfig> = {
-  "yearly50": { planId: "yearly50", priceUsd: 50, apiSlug: "yearly50", basePath: "/yearly50", totalSlots: 50 },
-  "lifetime50": { planId: "lifetime50", priceUsd: 50, apiSlug: "lifetime100", basePath: "/lifetime50", totalSlots: 100 },
-  "lifetime100": { planId: "lifetime100", priceUsd: 99.99, apiSlug: "lifetime100", basePath: "/lifetime100", totalSlots: 10 },
+  "yearly50":    { planId: "yearly50",    priceUsd: 50,    apiSlug: "yearly50",    basePath: "/yearly50",    totalSlots: 50,  remitlyUrl: "https://remit.ly/3bin4gm6" },
+  "lifetime50":  { planId: "lifetime50",  priceUsd: 50,    apiSlug: "lifetime100", basePath: "/lifetime50",  totalSlots: 100, remitlyUrl: "https://remit.ly/3bin4gm6" },
+  "lifetime100": { planId: "lifetime100", priceUsd: 99.99, apiSlug: "lifetime100", basePath: "/lifetime100", totalSlots: 10,  remitlyUrl: "https://remit.ly/32i1l4js" },
 };
 const PlanConfigContext = React.createContext<PlanPageConfig>(PLAN_CONFIGS.lifetime100);
 function usePlanConfig(): PlanPageConfig { return React.useContext(PlanConfigContext); }
@@ -920,7 +921,7 @@ function HeroView({ s, available, availabilityLoading, lang, onLangChange, onOpe
           {/* Remitly bank transfer — USA senders */}
           {!isClosed && (
             <a
-              href="https://remit.ly/32i1l4js"
+              href={cfg.remitlyUrl}
               target="_blank"
               rel="noopener noreferrer"
               style={{
