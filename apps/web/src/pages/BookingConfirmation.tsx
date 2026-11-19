@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from "react";
 // Note: joining state removed — call now opens Telegram directly
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { getCallBooking, getBookingOptions, bookCallWithCredit } from "@/lib/api";
-import type { BookingSlot, BookingOptionsResponse } from "@/lib/api";
+import type { BookingSlot, BookingOptionsResponse, CallBooking } from "@/lib/api";
 import { PostCallSurveyModal } from "@/components/creators/PostCallSurveyModal";
 import { useI18n } from "@/lib/i18n";
 
@@ -83,7 +83,7 @@ export default function BookingConfirmation() {
   const [searchParams] = useSearchParams();
   const i18n = useI18n();
   const s = STRINGS[i18n.lang === "es" ? "es" : "en"];
-  const [booking, setBooking] = useState<any>(null);
+  const [booking, setBooking] = useState<CallBooking | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Open survey if coming from the post-call notification deep-link (?survey=1)
@@ -146,9 +146,11 @@ export default function BookingConfirmation() {
     setScheduling(true);
     setScheduleError(null);
     try {
+      const numericId = parseInt(bookingId, 10);
+      const creditId = Number.isNaN(numericId) ? bookingId : numericId;
       const result = await bookCallWithCredit({
         creatorId: String(booking.creator_id),
-        creditId: parseInt(bookingId, 10),
+        creditId,
         startAt: selectedSlot,
         durationMinutes: booking.duration_minutes || 30,
       });

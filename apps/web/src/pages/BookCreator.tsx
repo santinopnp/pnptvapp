@@ -15,6 +15,7 @@ import {
   type PublicBookingPackage,
   type PublicBookingSlot,
 } from "@/lib/api";
+import { useAuth } from "@/hooks/useAuth";
 
 // ─── Utility helpers ──────────────────────────────────────────────────────────
 
@@ -863,6 +864,7 @@ type LoadState = "loading" | "error" | "ready";
 export default function BookCreator() {
   const { handle } = useParams<{ handle: string }>();
   const navigate = useNavigate();
+  const { isAuthenticated } = useAuth();
 
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -914,6 +916,16 @@ export default function BookCreator() {
 
   const handleSlotTap = useCallback(
     async (slot: PublicBookingSlot) => {
+      if (!isAuthenticated) {
+        // Store intent so we can restore it after login
+        sessionStorage.setItem('pnptv:pending_booking', JSON.stringify({
+          creatorHandle: creator?.username,
+          pkgId: selectedPkgId,
+          slotId: slot.id,
+        }));
+        navigate('/login?return=' + encodeURIComponent(window.location.pathname + window.location.search));
+        return;
+      }
       if (!selectedPkgId) return;
       setHoldingSlotId(slot.id);
       try {
@@ -935,7 +947,8 @@ export default function BookCreator() {
         };
         try { sessionStorage.setItem("pnptv:call_intent", JSON.stringify(intent)); }
         catch (_) { /* storage blocked — Checkout will show an error */ }
-        navigate(`/checkout?type=call&return=/booking-confirm`);
+        setHoldingSlotId(null);
+        navigate(`/checkout?type=call&return=/book-a-call/confirm`);
       } catch (err: unknown) {
         setHoldingSlotId(null);
         // Detect 409 conflict
@@ -948,7 +961,7 @@ export default function BookCreator() {
         }
       }
     },
-    [selectedPkgId, creator, navigate, fetchInfo]
+    [selectedPkgId, creator, navigate, fetchInfo, packages, isAuthenticated]
   );
 
   const noPackagesAvailable = packages.filter((p) => p.isActive).length === 0;

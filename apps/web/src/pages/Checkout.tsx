@@ -1540,7 +1540,7 @@ function CheckoutInner() {
         subtitle: "Your call has been confirmed.",
         pendingSubtitle: "Your card was accepted. Your call is booked automatically in a few minutes, once the payment settles. We'll notify you when it's confirmed.",
         ctaLabel: "Go home →",
-        returnUrl: "/",
+        returnUrl,
       };
     }
     if (checkoutType === "creator_sub") {
