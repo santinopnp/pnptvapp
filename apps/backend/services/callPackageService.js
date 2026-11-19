@@ -112,11 +112,23 @@ async function grantCallCredits(memberId, packageId, paymentId = null) {
     `INSERT INTO call_credits
        (member_id, creator_id, package_id, quantity_total, payment_id)
      VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (payment_id) WHERE payment_id IS NOT NULL DO NOTHING
      RETURNING *`,
     [memberId, creator_id, packageId, quantity, paymentId]
   );
+
+  // ON CONFLICT path: row already exists for this payment_id — fetch and return it.
+  if (!result.rows[0] && paymentId) {
+    const existing = await query(
+      `SELECT * FROM call_credits WHERE payment_id = $1 LIMIT 1`,
+      [paymentId]
+    );
+    logger.info('call_credits already granted (idempotent)', { memberId, packageId, paymentId });
+    return existing.rows[0] || null;
+  }
+
   logger.info('call_credits granted', { memberId, packageId, quantity });
-  return result.rows[0];
+  return result.rows[0] || null;
 }
 
 /** Get a member's available (unused/partial) credits for a specific creator. */

@@ -60,15 +60,16 @@ class PrivateCallBookingService {
       }
 
       // Check membership (require prime for private calls).
-      // M-10: Use entitlement system as source of truth; fall back to users.tier on error.
+      // Fail-closed: if the entitlement service errors, deny access rather than
+      // falling back to the potentially stale users.tier column.
       let hasPrime = false;
       try {
         const EntitlementAccessService = require('./entitlementAccessService');
         hasPrime = await EntitlementAccessService.hasEntitlement(userId, 'prime')
           || (user.tier || '').toLowerCase() === 'admin';
       } catch (entErr) {
-        logger.warn('[privateCallBookingService] entitlement check failed, falling back to users.tier', { userId, error: entErr.message });
-        hasPrime = (user.tier || '').toLowerCase() === 'prime' || (user.tier || '').toLowerCase() === 'admin';
+        logger.error('[privateCallBookingService] entitlement check failed — denying (fail-closed)', { userId, error: entErr.message });
+        reasons.push('entitlement_check_failed');
       }
 
       if (!hasPrime) {
@@ -334,7 +335,15 @@ class PrivateCallBookingService {
   /**
    * Create payment link for booking
    */
-  static async createPaymentLink(bookingId, provider = 'epayco', expiresMinutes = 10) {
+  static async createPaymentLink(bookingId, provider = 'wallet_usdc', expiresMinutes = 10) {
+    // ePayco was removed as an active payment rail. Only wallet_usdc is supported.
+    if (provider !== 'wallet_usdc') {
+      throw Object.assign(
+        new Error(`Payment provider '${provider}' is no longer supported. Use wallet_usdc.`),
+        { code: 'UNSUPPORTED_PROVIDER', status: 400 }
+      );
+    }
+
     try {
       const booking = await BookingModel.getById(bookingId);
       if (!booking) {
@@ -361,40 +370,9 @@ class PrivateCallBookingService {
         },
       });
 
-      // Generate payment link based on provider
-      let paymentLink = '';
       const paymentId = payment.id;
       const domain = process.env.BOT_WEBHOOK_DOMAIN || 'https://pnptv.app';
-
-      switch (provider) {
-        case 'epayco': {
-          // Bridge booking_payments → payments so the existing /payment/:id
-          // ePayco checkout page (which reads from PaymentModel) can serve the
-          // booking payment. ePayco webhook routes back to this booking via
-          // metadata.type === 'private_call_booking'.
-          const PaymentModel = require('../models/paymentModel');
-          const usdAmount = Number(booking.priceCents) / 100;
-          const paymentsRow = await PaymentModel.create({
-            userId: String(booking.userId),
-            planId: 'private_call_booking',
-            provider: 'epayco',
-            amount: usdAmount,
-            currency: 'USD',
-            metadata: {
-              type: 'private_call_booking',
-              bookingPaymentId: paymentId,
-              bookingId,
-              performerName: booking.performerName,
-              durationMinutes: booking.durationMinutes,
-            },
-          });
-          paymentLink = `${domain}/payment/${paymentsRow.id}`;
-          break;
-        }
-
-        default:
-          paymentLink = `${domain}/checkout/${paymentId}`;
-      }
+      const paymentLink = `${domain}/checkout/${paymentId}`;
 
       // Update payment with link
       await BookingModel.updatePaymentLink(paymentId, paymentLink);
@@ -516,8 +494,11 @@ class PrivateCallBookingService {
           const creatorTimeLabel = timeLabel(_booking.startTimeUtc, creatorInfo.timezone);
           const memberTimeLabel  = timeLabel(_booking.startTimeUtc, memberInfo.timezone);
 
+          // Escape Markdown special characters in user-supplied content to prevent
+          // injection into Telegram Markdown-formatted messages.
+          const escapeMd = (s) => String(s ?? '').replace(/[_*`[\]()]/g, '\\$&');
           const clientNotesBlock = _booking.clientNotes
-            ? `\n📝 Client notes:\n${_booking.clientNotes}\n`
+            ? `\n📝 Client notes:\n${escapeMd(_booking.clientNotes)}\n`
             : '';
 
           const dmForCreator =
@@ -894,7 +875,7 @@ You can visit the link 15 minutes before the call. You will see a waiting room a
             `INSERT INTO creator_earnings
                (creator_id, amount_gross, amount_creator, amount_platform, status, available_at, source_payment_id, period_month)
              VALUES ($1, $2, $3, $4, 'holding', NOW() + ($5 || ' hours')::interval, $6, date_trunc('month', CURRENT_DATE))
-             ON CONFLICT DO NOTHING`,
+             ON CONFLICT (source_payment_id, creator_id) WHERE source_payment_id IS NOT NULL DO NOTHING`,
             [performer.userId, grossAmount, amountCreator, amountPlatform, String(EARNINGS_HOLD_HOURS), sourcePaymentId]
           );
           logger.info('[privateCallBookingService] creator earnings recorded on completion', {
