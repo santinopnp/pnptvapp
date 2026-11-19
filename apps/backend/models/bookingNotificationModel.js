@@ -72,7 +72,13 @@ class BookingNotificationModel {
    */
   static async createBatch(notifications) {
     try {
-      if (!notifications || notifications.length === 0) return [];
+      if (!Array.isArray(notifications) || notifications.length === 0) return [];
+      if (notifications.length > 500) {
+        throw Object.assign(
+          new Error(`createBatch: batch too large (${notifications.length} items, max 500)`),
+          { code: 'BATCH_TOO_LARGE', status: 400 }
+        );
+      }
 
       const values = [];
       const placeholders = [];

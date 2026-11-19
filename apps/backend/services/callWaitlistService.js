@@ -78,9 +78,9 @@ async function recordMiss({ memberId, creatorId, durationMinutes = null }) {
          SET created_at = NOW(),
              duration_min = EXCLUDED.duration_min,
              notified_at = CASE
-               WHEN call_booking_waitlist.notified_at < NOW() - INTERVAL '${RENOTIFY_COOLDOWN_HOURS} hours'
+               WHEN call_booking_waitlist.notified_at < NOW() - ($4 * INTERVAL '1 hour')
                THEN NULL ELSE call_booking_waitlist.notified_at END`,
-      [String(memberId), String(creatorId), durationMinutes]
+      [String(memberId), String(creatorId), durationMinutes, RENOTIFY_COOLDOWN_HOURS]
     );
   } catch (err) {
     // Nunca romper la carga del modal por no poder anotar una espera.
@@ -121,40 +121,51 @@ async function notifyAvailable(creatorId) {
       w.telegram = telegramById[String(w.member_id)] || null;
     }
 
+    const safeUsername = username
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
     let sent = 0;
     const pushTargets = [];
     for (const w of waiting) {
-      const dur = w.duration_min || 30;
-      const url = `https://pnptv.app/c/${username}?action=book&duration=${dur}`;
-      const text = [
-        `@${username} está disponible ahora para llamadas.`,
-        ``,
-        `Intentaste reservar cuando no estaba. Ya puedes:`,
-        url,
-      ].join('\n');
-      let reached = false;
-
-      // 1. DM in-app — queda como registro dentro de la app.
       try {
-        await sendSystemDM(SYSTEM_SENDER, w.member_id, text, query);
-        reached = true;
-      } catch (err) {
-        logger.warn('[callWaitlist] DM falló', { memberId: w.member_id, error: err.message });
-      }
+        const dur = w.duration_min || 30;
+        const bookUrl = `https://pnptv.app/c/${encodeURIComponent(username)}?action=book&duration=${dur}`;
+        const plainText = [
+          `@${username} está disponible ahora para llamadas.`,
+          ``,
+          `Intentaste reservar cuando no estaba. Ya puedes:`,
+          bookUrl,
+        ].join('\n');
+        let reached = false;
 
-      // 2. Telegram — donde de verdad se lee. Falla solo para quien bloqueó al
-      //    bot o tiene la cuenta desactivada; no afecta a los demás.
-      if (w.telegram) {
-        const okTg = await tgSend(
-          w.telegram,
-          `<b>@${username} está disponible ahora</b>\n\nIntentaste reservar cuando no estaba.`,
-          url
-        );
-        if (okTg) reached = true;
-      }
+        // 1. DM in-app — queda como registro dentro de la app.
+        try {
+          await sendSystemDM(SYSTEM_SENDER, w.member_id, plainText, query);
+          reached = true;
+        } catch (err) {
+          logger.warn('[callWaitlist] DM falló', { memberId: w.member_id, error: err.message });
+        }
 
-      if (reached) sent++;
-      pushTargets.push(w.member_id);
+        // 2. Telegram — donde de verdad se lee. Falla solo para quien bloqueó al
+        //    bot o tiene la cuenta desactivada; no afecta a los demás.
+        if (w.telegram) {
+          const okTg = await tgSend(
+            w.telegram,
+            `<b>@${safeUsername} está disponible ahora</b>\n\nIntentaste reservar cuando no estaba.`,
+            bookUrl
+          );
+          if (okTg) reached = true;
+        }
+
+        if (reached) sent++;
+        pushTargets.push(w.member_id);
+      } catch (dmErr) {
+        logger.warn('[callWaitlistService] failed to notify waitlist user', { userId: w.member_id, error: dmErr.message });
+      }
+      await new Promise((r) => setTimeout(r, 60)); // ~16 DMs/sec, within Telegram limits
     }
 
     // 3. Push en un solo lote: sendToUsers consulta las suscripciones de golpe

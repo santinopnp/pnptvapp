@@ -83,8 +83,7 @@ async function sendBookingConfirmed(parcheMembers, buyer, booking, parche, packa
 
   let scheduleInfo = '';
   if (booking.scheduled_at) {
-    const dt = new Date(booking.scheduled_at);
-    scheduleInfo = `\n📅 Scheduled: <b>${dt.toUTCString()}</b>`;
+    scheduleInfo = `\n📅 Scheduled: <b>${new Date(booking.scheduled_at).toISOString().replace('T', ' ').replace('.000Z', ' UTC')}</b>`;
   }
 
   const text = [
@@ -105,7 +104,10 @@ async function sendBookingConfirmed(parcheMembers, buyer, booking, parche, packa
 function registerParcheCallbacks(bot) {
   bot.action(/^parche_accept_(.+)$/, async (ctx) => {
     try {
-      const parcheId = ctx.match[1];
+      const parcheId = ctx.match?.[1];
+      if (!parcheId || !/^[0-9a-f-]{36}$/.test(parcheId)) {
+        return ctx.answerCbQuery('Invalid request').catch(() => {});
+      }
       const telegramId = ctx.from?.id;
       if (!telegramId) return ctx.answerCbQuery('Could not identify you.');
 
@@ -131,7 +133,10 @@ function registerParcheCallbacks(bot) {
 
   bot.action(/^parche_decline_(.+)$/, async (ctx) => {
     try {
-      const parcheId = ctx.match[1];
+      const parcheId = ctx.match?.[1];
+      if (!parcheId || !/^[0-9a-f-]{36}$/.test(parcheId)) {
+        return ctx.answerCbQuery('Invalid request').catch(() => {});
+      }
       const telegramId = ctx.from?.id;
       if (!telegramId) return ctx.answerCbQuery('Could not identify you.');
 
