@@ -6,6 +6,7 @@
 const { query, getClient } = require('../config/postgres');
 const { cache } = require('../config/redis');
 const logger = require('../utils/logger');
+const moment = require('moment-timezone');
 
 // Constants
 const HOLD_DURATION_MINUTES = 10; // How long a slot is held during payment
@@ -381,25 +382,29 @@ class PNPLiveAvailabilityService {
     }
 
     try {
-      const startOfDay = new Date(date);
-      startOfDay.setHours(0, 0, 0, 0);
+      // HIGH-04: guard — return nothing if the performer has marked themselves unavailable
+      const availRow = await query(
+        `SELECT is_available FROM performers WHERE id = $1`,
+        [modelId]
+      );
+      if (!availRow.rows[0]?.is_available) return [];
 
-      const endOfDay = new Date(date);
-      endOfDay.setHours(23, 59, 59, 999);
+      const startOfDay = moment.utc(date).startOf('day');
+      const endOfDay = moment.utc(date).endOf('day');
 
       // Check if day is blocked
       const blocked = await query(
         `SELECT 1 FROM pnp_model_blocked_dates
          WHERE model_id = $1 AND blocked_date = $2`,
-        [modelId, startOfDay]
+        [modelId, startOfDay.toDate()]
       );
 
       if (blocked.rows?.length > 0) {
         return [];
       }
 
-      // Check day of week
-      const dayOfWeek = startOfDay.getDay();
+      // Check day of week (CRIT-02: use moment.utc — avoids local-time .getDay() drift)
+      const dayOfWeek = startOfDay.day();
       if (!VALID_DAYS.includes(dayOfWeek)) {
         return [];
       }
@@ -411,7 +416,7 @@ class PNPLiveAvailabilityService {
          WHERE model_id = $1
          AND DATE(booking_time) = DATE($2)
          AND status NOT IN ('cancelled', 'refunded')`,
-        [modelId, date]
+        [modelId, startOfDay.toISOString()]
       );
 
       // Get held slots
@@ -422,39 +427,37 @@ class PNPLiveAvailabilityService {
          AND DATE(available_from) = DATE($2)
          AND hold_user_id IS NOT NULL
          AND hold_expires_at > NOW()`,
-        [modelId, date]
+        [modelId, startOfDay.toISOString()]
       );
 
-      // Generate time slots
+      // Generate time slots (CRIT-02: all construction via moment.utc — no local setHours)
       const slots = [];
-      const now = new Date();
+      const nowUtc = moment.utc();
       const slotDurationWithBuffer = durationMinutes + SLOT_BUFFER_MINUTES;
+      const endBoundaryMinutes = OPERATING_HOURS.end * 60;
 
       for (let hour = OPERATING_HOURS.start; hour < OPERATING_HOURS.end; hour++) {
         for (let minute = 0; minute < 60; minute += slotDurationWithBuffer) {
-          const slotStart = new Date(startOfDay);
-          slotStart.setHours(hour, minute, 0, 0);
+          const slotStart = startOfDay.clone().hour(hour).minute(minute).second(0).millisecond(0);
+          const slotEnd = slotStart.clone().add(durationMinutes, 'minutes');
 
-          const slotEnd = new Date(slotStart);
-          slotEnd.setMinutes(slotEnd.getMinutes() + durationMinutes);
-
-          // Skip if slot ends after operating hours (minute-based to handle midnight wrapping)
-          if (slotEnd.getHours() * 60 + slotEnd.getMinutes() > OPERATING_HOURS.end * 60) {
+          // Skip if slot ends after operating hours
+          const slotEndMinutes = slotEnd.hours() * 60 + slotEnd.minutes();
+          if (slotEndMinutes > endBoundaryMinutes) {
             continue;
           }
 
           // Skip if in the past
-          if (slotStart <= now) {
+          if (slotStart.isSameOrBefore(nowUtc)) {
             continue;
           }
 
           // Check for booking conflicts
           const hasBookingConflict = existingBookings.rows?.some(booking => {
-            const bookingStart = new Date(booking.booking_time);
-            const bookingEnd = new Date(bookingStart);
-            bookingEnd.setMinutes(bookingEnd.getMinutes() + booking.duration_minutes);
+            const bookingStart = moment.utc(booking.booking_time);
+            const bookingEnd = bookingStart.clone().add(booking.duration_minutes, 'minutes');
 
-            return (slotStart < bookingEnd && slotEnd > bookingStart);
+            return slotStart.isBefore(bookingEnd) && slotEnd.isAfter(bookingStart);
           });
 
           if (hasBookingConflict) {
@@ -463,10 +466,10 @@ class PNPLiveAvailabilityService {
 
           // Check for hold conflicts
           const hasHoldConflict = heldSlots.rows?.some(hold => {
-            const holdStart = new Date(hold.available_from);
-            const holdEnd = new Date(hold.available_to);
+            const holdStart = moment.utc(hold.available_from);
+            const holdEnd = moment.utc(hold.available_to);
 
-            return (slotStart < holdEnd && slotEnd > holdStart);
+            return slotStart.isBefore(holdEnd) && slotEnd.isAfter(holdStart);
           });
 
           if (hasHoldConflict) {
@@ -475,8 +478,8 @@ class PNPLiveAvailabilityService {
 
           slots.push({
             model_id: modelId,
-            available_from: slotStart,
-            available_to: slotEnd,
+            available_from: slotStart.toDate(),
+            available_to: slotEnd.toDate(),
             duration_minutes: durationMinutes,
             is_available: true
           });
@@ -603,15 +606,30 @@ class PNPLiveAvailabilityService {
    */
   static async releaseExpiredHolds() {
     try {
-      // Capture affected users before releasing so we can notify them
-      const expiredRows = await query(
-        `SELECT DISTINCT hold_user_id FROM pnp_availability
-         WHERE hold_user_id IS NOT NULL AND hold_expires_at <= NOW()`
+      // MED-01: Atomic UPDATE … RETURNING eliminates the TOCTOU race between
+      // the old SELECT (capturing users) and the subsequent stored-proc call.
+      // A slot that was just successfully booked (status flipped away from 'held'
+      // before this UPDATE runs) is never matched, so its user is never notified.
+      const { rows: expired } = await query(
+        `UPDATE pnp_availability
+            SET status = 'open',
+                hold_user_id = NULL,
+                hold_expires_at = NULL,
+                updated_at = NOW()
+          WHERE hold_expires_at <= NOW()
+            AND status = 'held'
+          RETURNING hold_user_id`,
+        []
       );
-      const affectedUserIds = expiredRows.rows.map(r => r.hold_user_id).filter(Boolean);
+      const affectedUserIds = [...new Set(expired.map(r => r.hold_user_id).filter(Boolean))];
+      const count = expired.length;
 
-      const result = await query(`SELECT release_expired_holds() as count`);
-      const count = result.rows?.[0]?.count || 0;
+      // Let the stored proc handle any additional DB-side cleanup it owns
+      // (index maintenance, audit rows, etc.) but do NOT use its count —
+      // we already have the atomic count from RETURNING.
+      await query(`SELECT release_expired_holds() as count`).catch((err) => {
+        logger.warn('release_expired_holds() proc error (non-fatal, UPDATE already applied)', { error: err.message });
+      });
 
       if (count > 0) {
         logger.info('Released expired holds', { count });

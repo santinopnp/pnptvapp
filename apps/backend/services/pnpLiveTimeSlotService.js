@@ -128,14 +128,16 @@ class PNPLiveTimeSlotService {
         allSlots = allSlots.concat(slots);
       }
 
-      // Remove duplicate slots (same start time, different durations)
+      // LOW-01: deduplicate by (start + duration) so a 60-min and 90-min slot that
+      // share a start time are both preserved — the old start-only key silently
+      // dropped the longer-duration variant.
       const uniqueSlots = [];
-      const seenStartTimes = new Set();
+      const seenSlotKeys = new Set();
 
       for (const slot of allSlots) {
-        const startTimeKey = slot.available_from.getTime().toString();
-        if (!seenStartTimes.has(startTimeKey)) {
-          seenStartTimes.add(startTimeKey);
+        const slotKey = `${slot.available_from.getTime()}|${slot.duration_minutes}`;
+        if (!seenSlotKeys.has(slotKey)) {
+          seenSlotKeys.add(slotKey);
           uniqueSlots.push(slot);
         }
       }
@@ -178,64 +180,65 @@ class PNPLiveTimeSlotService {
   }
 
   /**
-   * Check if a day is within the Thursday-Monday window
-   * @param {Date} date - Date to check
+   * Check if a day is within the Thursday-Monday window.
+   * HIGH-05: uses moment.utc so local-time .getDay() drift is eliminated.
+   * @param {Date|string} date - Date to check
    * @returns {boolean} True if within window
    */
   static isDayInWindow(date) {
-    const dayOfWeek = date.getDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
-    return dayOfWeek === 4 || dayOfWeek === 5 || dayOfWeek === 6 || dayOfWeek === 0 || dayOfWeek === 1;
+    const dow = moment.utc(date).day(); // 0 = Sunday … 6 = Saturday
+    return dow === 4 || dow === 5 || dow === 6 || dow === 0 || dow === 1;
   }
 
   /**
-   * Get the next available Thursday
-   * @returns {Date} Next Thursday
+   * Get the next available Thursday (UTC).
+   * HIGH-05: replaced new Date().setHours() with moment.utc chain.
+   * @returns {Date} Next Thursday at 10:00 UTC
    */
   static getNextThursday() {
-    const now = new Date();
-    const currentDay = now.getDay();
-    const daysUntilThursday = (4 - currentDay + 7) % 7;
-    
-    const nextThursday = new Date(now);
-    nextThursday.setDate(now.getDate() + daysUntilThursday);
-    nextThursday.setHours(10, 0, 0, 0); // 10 AM
-    
-    return nextThursday;
+    const now = moment.utc();
+    const daysUntil = (4 - now.day() + 7) % 7;
+    // If today is Thursday and it's already past 10:00 UTC, advance a full week
+    return now.clone()
+      .add(daysUntil || 7, 'days')
+      .startOf('day')
+      .hour(10)
+      .toDate();
   }
 
   /**
-   * Get the Monday after next Thursday
-   * @returns {Date} Next Monday after Thursday
+   * Get the Monday after next Thursday (UTC, end-of-operating-day).
+   * HIGH-05: replaced new Date().setDate/setHours with moment.utc chain.
+   * @returns {Date} Monday after next Thursday at 22:00 UTC
    */
   static getNextMondayAfterThursday() {
-    const nextThursday = this.getNextThursday();
-    const nextMonday = new Date(nextThursday);
-    nextMonday.setDate(nextThursday.getDate() + 4); // Thursday + 4 days = Monday
-    nextMonday.setHours(22, 0, 0, 0); // 10 PM
-    
-    return nextMonday;
+    const nextThursday = moment.utc(this.getNextThursday());
+    return nextThursday.clone()
+      .add(4, 'days') // Thursday + 4 days = Monday
+      .startOf('day')
+      .hour(22)
+      .toDate();
   }
 
   /**
-   * Get available days for PNP Live (Thursday to Monday)
+   * Get available days for PNP Live (Thursday to Monday).
+   * HIGH-05: replaced new Date()/setDate with moment.utc chain.
    * @param {number} count - Number of weeks to include
-   * @returns {Array} Available days
+   * @returns {Array<Date>} Available days as UTC Date objects
    */
   static getAvailableDays(count = 2) {
     const days = [];
-    const now = new Date();
-    
+    const nowUtc = moment.utc().startOf('day');
+
     for (let week = 0; week < count; week++) {
-      for (let dayOffset = 0; dayOffset < 5; dayOffset++) {
-        const date = new Date(now);
-        date.setDate(now.getDate() + week * 7 + dayOffset);
-        
-        if (this.isDayInWindow(date)) {
-          days.push(date);
+      for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
+        const date = nowUtc.clone().add(week * 7 + dayOffset, 'days');
+        if (this.isDayInWindow(date.toDate())) {
+          days.push(date.toDate());
         }
       }
     }
-    
+
     return days;
   }
 

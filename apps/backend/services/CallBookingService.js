@@ -175,13 +175,17 @@ class CallBookingService {
         throw { statusCode: 409, message: 'Slot is no longer available', code: 'SLOT_OCCUPIED' };
       }
 
-      // 4. Double check the performer exists and is active
+      // 4. Double check the performer exists, is active, and is currently available
+      // HIGH-01: add is_available guard so an offline creator cannot receive new bookings
       const performerResult = await client.query(
-        'SELECT id FROM performers WHERE user_id = $1 AND status = \'active\'',
+        `SELECT id FROM performers
+          WHERE user_id = $1
+            AND status = 'active'
+            AND is_available = true`,
         [creatorId]
       );
       if (performerResult.rows.length === 0) {
-        throw { statusCode: 404, message: 'Creator not found or not accepting calls' };
+        throw { statusCode: 409, message: 'Creator is not currently available for bookings.', code: 'CREATOR_OFFLINE' };
       }
       const performerId = performerResult.rows[0].id;
 
