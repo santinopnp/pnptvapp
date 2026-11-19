@@ -3879,9 +3879,19 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
   // Auto-load join request counts for all creator-owned private groups (Change 2)
   useEffect(() => {
     if (!user?.dbId || groups.length === 0) return;
-    const ownedPrivate = groups.filter((g) => canReviewJoinRequests(g, user.dbId));
+    const ownedPrivate = groups.filter((g) => canReviewJoinRequests(g, user.dbId, isAdmin));
     ownedPrivate.forEach((g) => loadJoinRequests(g.id));
   }, [groups, user?.dbId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Refresh join requests when the active group changes — ensures the badge
+  // appears immediately when navigating to a group via deep link (email notification)
+  // rather than waiting for the groups-list effect to fire.
+  useEffect(() => {
+    if (!activeGroup || !user?.dbId) return;
+    if (canReviewJoinRequests(activeGroup, user.dbId, isAdmin)) {
+      loadJoinRequests(activeGroup.id);
+    }
+  }, [activeGroup?.id, user?.dbId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ─── Chat view open/close ──────────────────────────────────────────
 
@@ -4595,6 +4605,24 @@ export default function Chat({ embeddedMode = false }: { embeddedMode?: boolean 
         <span aria-live="polite" className="sr-only">
           {activeTopic ? `Now viewing topic: ${activeTopic.name}` : ''}
         </span>
+
+        {/* Pending join requests banner — shown below the header for group reviewers */}
+        {canReviewJoinRequests(activeGroup, user?.dbId, isAdmin) && (joinRequests[activeGroup.id] || []).length > 0 && !showJoinRequestsPanel && (
+          <button
+            onClick={() => { setShowJoinRequestsPanel(true); loadJoinRequests(activeGroup.id); }}
+            className="flex items-center gap-2 px-4 py-2 w-full text-left transition-colors flex-shrink-0"
+            style={{ background: "rgba(212,0,122,0.12)", borderBottom: "1px solid rgba(212,0,122,0.25)" }}
+          >
+            <span className="flex-shrink-0 w-5 h-5 rounded-full bg-pnp-accent flex items-center justify-center text-[10px] font-bold text-white">
+              {(joinRequests[activeGroup.id] || []).length}
+            </span>
+            <span className="text-xs font-medium" style={{ color: "#f9a8d4" }}>
+              {(joinRequests[activeGroup.id] || []).length === 1
+                ? "1 person is waiting to join — tap to review"
+                : `${(joinRequests[activeGroup.id] || []).length} people are waiting to join — tap to review`}
+            </span>
+          </button>
+        )}
 
         {/* About this Hangout — bottom sheet */}
         {showAboutPanel && (
