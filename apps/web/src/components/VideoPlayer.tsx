@@ -20,6 +20,7 @@ import { IntroPlayer } from "@/components/intro";
 import { VideoPaywallOverlay } from "@/components/VideoPaywallOverlay";
 import { getVideoAccess, type VideoAccessInfo } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
+import { useCast } from "@/hooks/useCast";
 
 /**
  * Metadata burned into the IntroPlayer curtain that plays before qualifying
@@ -484,7 +485,9 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
       onPlay?.(e);
     };
 
+    const { castReady, castVideo } = useCast();
     const castSupported = typeof window !== "undefined" && (
+      castReady ||
       "remote" in HTMLVideoElement.prototype ||
       "webkitShowPlaybackTargetPicker" in HTMLVideoElement.prototype
     );
@@ -492,8 +495,8 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
     const showOverlayControls = !showPaywall && !accessLoading && introDone && !playbackError;
 
     // Track the real m3u8 URL in a ref so handleCast can access it without
-    // being in the closure — needed because HLS.js backs the <video> with a
-    // blob:/MediaSource src and video.remote.prompt() throws NotSupportedError.
+    // being in the closure — HLS.js backs the <video> with a blob:/MediaSource
+    // src so we can't use video.src directly.
     const activeSrcRef = useRef<string | undefined>(
       typeof src === "string" ? src : undefined
     );
@@ -502,15 +505,25 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
     const handleCast = useCallback(async () => {
       const video = localRef.current;
       if (!video) return;
-      // Safari / iOS — native AirPlay picker (works because iOS sets video.src directly)
+
+      // Safari / iOS — native AirPlay picker
       const webkitVideo = video as HTMLVideoElement & { webkitShowPlaybackTargetPicker?(): void };
       if (typeof webkitVideo.webkitShowPlaybackTargetPicker === "function") {
         webkitVideo.webkitShowPlaybackTargetPicker();
         return;
       }
-      // Chrome / Chromium — Remote Playback API.
-      // HLS.js uses blob:/MediaSource so video.remote.prompt() throws NotSupportedError.
-      // Create a throwaway element with the real m3u8 URL so cast devices can fetch it.
+
+      // Google Cast SDK — Chromecast (and other Cast devices on the LAN)
+      if (castReady && activeSrcRef.current) {
+        const sent = await castVideo({
+          src: activeSrcRef.current,
+          title: typeof rest.title === "string" ? rest.title : undefined,
+          poster: normalizedPoster,
+        });
+        if (sent) return;
+      }
+
+      // Fallback: Remote Playback API (older Chrome without Cast SDK)
       if ("remote" in HTMLVideoElement.prototype) {
         const realSrc = activeSrcRef.current;
         const castEl: HTMLVideoElement & { remote?: { prompt(): Promise<void> } } = realSrc
@@ -523,10 +536,9 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
           }
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") return;
-          // NotAllowedError / NotFoundError — no devices on this network, fall through
         }
       }
-    }, []);
+    }, [castReady, castVideo, normalizedPoster, rest.title]);
 
     const handlePiP = useCallback(async () => {
       const video = localRef.current;
