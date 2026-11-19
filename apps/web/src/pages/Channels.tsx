@@ -234,6 +234,7 @@ function ChannelDetailView({
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
+  const isAdmin = user?.role === "admin" || user?.role === "superadmin";
   const { isPrime } = useTier();
   const { openMiniPlayer } = useMiniPlayer();
   const [loading, setLoading] = useState(true);
@@ -1881,15 +1882,15 @@ function ChannelDetailView({
               {/* Access type selector */}
               <div>
                 <label className="block text-xs text-white/50 mb-2">Access Type</label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   {([
-                    { value: "free" as const, label: "Free", color: "#5ED1C4", bg: "rgba(94,209,196,0.15)" },
-                    { value: "subscription" as const, label: "Paid", color: "#D4007A", bg: "rgba(212,0,122,0.15)" },
-                  ]).map(({ value, label, color, bg }) => (
+                    { value: "free" as const, label: "Free", color: "#5ED1C4", bg: "rgba(94,209,196,0.15)", adminOnly: false },
+                    { value: "subscription" as const, label: "Paid", color: "#D4007A", bg: "rgba(212,0,122,0.15)", adminOnly: false },
+                    { value: "prime" as const, label: "PRIME", color: "#A78BFA", bg: "rgba(167,139,250,0.15)", adminOnly: true },
+                  ]).filter(opt => !opt.adminOnly || isAdmin).map(({ value, label, color, bg }) => (
                     <button
                       key={value}
                       type="button"
-                      disabled={channel?.accessType === "prime"}
                       onClick={() => setEditForm((p) => ({ ...p, accessType: value, priceUsd: 0 }))}
                       className="py-2 px-3 rounded-lg text-xs font-medium transition-all border"
                       style={editForm.accessType === value

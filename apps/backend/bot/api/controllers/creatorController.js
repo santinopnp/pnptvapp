@@ -1229,23 +1229,21 @@ const updateChannel = async (req, res) => {
       updates.push(`bridge_enabled = $${idx++}`); params.push(bridgeEnabled === true);
     }
 
-    // Access tier + price. Creator self-service is limited to paid | subscription per
-    // Phase 1: free channels were removed (migration 333) and prime is admin-only
-    // (system channel 209, never demotable). Reject any other transition with 403.
+    // Access tier + price. Creator self-service is limited to paid | subscription.
+    // Admins/superadmins can set any valid type including 'prime' and can unlock
+    // previously-locked prime/system channels.
     if (accessType !== undefined || priceUsd !== undefined) {
       const CREATOR_ALLOWED = new Set(['paid', 'subscription']);
+      const ADMIN_ALLOWED = new Set(['free', 'paid', 'subscription', 'prime', 'bts']);
       const currentAccessType = chRes.rows[0].access_type;
-      // Superadmins editing a system channel may re-send the current access_type
-      // (form round-trip) but cannot change it — access_type transitions on
-      // system / prime channels stay locked.
-      const isNoOpAccessType = accessType === undefined || accessType === currentAccessType;
-      if (accessType !== undefined && !CREATOR_ALLOWED.has(accessType) && !(isSuperadmin && isNoOpAccessType)) {
+      const allowedTypes = isSuperadmin ? ADMIN_ALLOWED : CREATOR_ALLOWED;
+      if (accessType !== undefined && !allowedTypes.has(accessType)) {
         return res.status(403).json({
           error: 'Creators can only set access to paid or subscription.',
           code: 'ACCESS_TYPE_FORBIDDEN',
         });
       }
-      if ((currentAccessType === 'prime' || chRes.rows[0].is_system) && !(isSuperadmin && isNoOpAccessType)) {
+      if ((currentAccessType === 'prime' || chRes.rows[0].is_system) && !isSuperadmin) {
         return res.status(403).json({
           error: 'System channels cannot be reconfigured.',
           code: 'SYSTEM_CHANNEL_LOCKED',
