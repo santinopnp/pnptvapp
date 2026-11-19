@@ -12571,7 +12571,7 @@ app.get('/api/webapp/channels/:channelId', softAuth, asyncHandler(async (req, re
                 COALESCE(cv.tagged_creator_ids, '{}') AS tagged_creator_ids,
                 COALESCE(cv.ai_generated_meta, '{}') AS ai_generated_meta,
                 cv.mux_playback_id, cv.mux_status,
-                cv.bunny_guid,
+                cv.bunny_guid, cv.bunny_library_id,
                 (cv.promo_post_id IS NOT NULL AND cv.post_to_feed = false) AS is_mirrored,
                 u.username AS uploader_username,
                 COALESCE(NULLIF(TRIM(CONCAT(u.first_name, ' ', u.last_name)), ''), u.username) AS uploader_display_name,
@@ -12633,7 +12633,7 @@ app.get('/api/webapp/channels/:channelId', softAuth, asyncHandler(async (req, re
           // (DB may hold an unsigned URL that returns 403 under library token auth).
           // Null out Directus thumbnail when it points to the video file itself.
           thumbnail_url: (() => {
-            if (useBunny) return bunnySvc.getThumbnailUrl(cv.bunny_guid);
+            if (useBunny) return bunnySvc.getThumbnailUrl(cv.bunny_guid, { libraryId: cv.bunny_library_id });
             if (!cv.thumbnail_url) return null;
             if (cv.directus_file_id) {
               const m = cv.thumbnail_url.match(/assets\/([a-f0-9-]{36})/i);
@@ -12651,7 +12651,7 @@ app.get('/api/webapp/channels/:channelId', softAuth, asyncHandler(async (req, re
           video_url: muxUsable
             ? require('../../services/muxService').getPlaybackUrl(cv.mux_playback_id)
             : useBunny
-              ? bunnySvc.getPlaybackUrl(cv.bunny_guid)
+              ? bunnySvc.getPlaybackUrl(cv.bunny_guid, { libraryId: cv.bunny_library_id })
               : `/api/webapp/channels/${channelId}/videos/${cv.id}/stream`,
           mux_playback_id: cv.mux_playback_id ?? null,
           mux_status: cv.mux_status ?? null,
@@ -21062,24 +21062,36 @@ app.get('/api/webapp/stage-tv/status', requireSessionAuth, (req, res) => {
     const total = parseInt(countRows[0]?.total || '0', 10);
 
     const _directusBase = (process.env.DIRECTUS_URL || process.env.DIRECTUS_INTERNAL_URL || 'http://directus:8055').replace(/\/$/, '');
-    const shaped = items.map((row) => ({
-      id:            row.id,
-      title:         row.title,
-      description:   row.description,
-      status:        row.status,
-      tags:          row.tags || [],
-      duration_sec:  row.duration_sec,
-      is_featured:   row.is_featured ?? false,
-      post_to_feed:  row.post_to_feed ?? true,
-      thumbnail_url: row.thumbnail_url,
-      gif_url:       row.gif_url,
-      video_url:     row.video_url || (row.directus_file_id ? `https://cms.pnptv.app/assets/${row.directus_file_id}` : null),
-      filesize_bytes: row.filesize_bytes ? Number(row.filesize_bytes) : null,
-      channel_id:    row.channel_id,
-      promo_post_id: row.promo_post_id ? Number(row.promo_post_id) : null,
-      ai_generated_meta: row.ai_generated_meta || {},
-      created_at:    row.created_at,
-    }));
+    const bunnySvc = require('../../services/bunnyStreamService');
+    const shaped = items.map((row) => {
+      const libId = row.bunny_library_id ? Number(row.bunny_library_id) : null;
+      const videoUrl = row.bunny_guid
+        ? bunnySvc.getPlaybackUrl(row.bunny_guid, { libraryId: libId })
+        : row.video_url || (row.directus_file_id ? `https://cms.pnptv.app/assets/${row.directus_file_id}` : null);
+      const thumbUrl = row.bunny_guid
+        ? bunnySvc.getThumbnailUrl(row.bunny_guid, { libraryId: libId })
+        : row.thumbnail_url;
+      return {
+        id:            row.id,
+        title:         row.title,
+        description:   row.description,
+        status:        row.status,
+        tags:          row.tags || [],
+        duration_sec:  row.duration_sec,
+        is_featured:   row.is_featured ?? false,
+        post_to_feed:  row.post_to_feed ?? true,
+        thumbnail_url: thumbUrl,
+        gif_url:       row.gif_url,
+        video_url:     videoUrl,
+        bunny_guid:    row.bunny_guid || null,
+        bunny_library_id: libId,
+        filesize_bytes: row.filesize_bytes ? Number(row.filesize_bytes) : null,
+        channel_id:    row.channel_id,
+        promo_post_id: row.promo_post_id ? Number(row.promo_post_id) : null,
+        ai_generated_meta: row.ai_generated_meta || {},
+        created_at:    row.created_at,
+      };
+    });
 
     res.json({ success: true, items: shaped, total });
   }));
