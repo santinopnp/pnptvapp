@@ -25,36 +25,27 @@ const USER_DEDUP_HRS   = 24;
 const MAX_PER_RUN      = 100;
 const BROADCAST_ID     = 'remitly-recovery-2026-11-12';
 
-const REMITLY_ACCT     = '3028573797';
-const REMITLY_BENE     = 'Carlos Jimenez';
-const REMITLY_URL      = 'https://remitly.com';
+const CHECKOUT_BASE = 'https://pnptv.app/subscribe';
 
-function _buildCopy(lang, amount, planLabel) {
+function _checkoutUrl(planId) {
+  return planId ? `${CHECKOUT_BASE}?plan=${encodeURIComponent(planId)}` : CHECKOUT_BASE;
+}
+
+function _buildCopy(lang, amount, planLabel, planId) {
   const amt = `$${Number(amount).toFixed(2)}`;
+  const link = _checkoutUrl(planId);
   if (lang === 'es') {
     return `Hola — vi que iniciaste tu pago de ${amt} por ${planLabel} y no se completó.
 
-Si tu tarjeta tuvo problemas, puedes pagar por Remitly:
-
-1. Abre ${REMITLY_URL}
-2. Enviar a Colombia · método: Breve
-3. Cuenta: ${REMITLY_ACCT} (${REMITLY_BENE})
-4. Monto: ${amt} USD
-
-Cuando lo envíes, mándame por aquí una captura y te activo PRIME al toque 🤝
+Puedes intentarlo de nuevo aquí:
+👉 ${link}
 
 — Santino`;
   }
   return `Hey — I noticed you started your ${amt} payment for ${planLabel} and it didn't go through.
 
-If your card had issues, you can pay via Remitly instead:
-
-1. Open ${REMITLY_URL}
-2. Send to Colombia · method: Breve
-3. Account: ${REMITLY_ACCT} (${REMITLY_BENE})
-4. Amount: ${amt} USD
-
-When you send it, DM me here with a screenshot and I'll activate your PRIME right away 🤝
+You can try again here:
+👉 ${link}
 
 — Santino`;
 }
@@ -203,7 +194,7 @@ async function runSweep() {
     const lang = String(row.language || '').toLowerCase().startsWith('es') ? 'es' : 'en';
     const amount = Number(row.amount_usd);
     const planLabel = row.plan_label || row.plan_id || 'PRIME';
-    const content = _buildCopy(lang, amount, planLabel);
+    const content = _buildCopy(lang, amount, planLabel, row.plan_id);
     const isOrphan = !row.pnptv_user_id;
 
     try {
