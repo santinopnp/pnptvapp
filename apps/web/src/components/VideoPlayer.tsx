@@ -682,10 +682,12 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
           </div>
         )}
 
-        {/* Cast / PiP / Settings controls — top-right, only when video is active.
-            Suppressed via hideOverlayControls when the parent renders them
+        {/* Cast / PiP / Orientation / Settings controls — top-right.
+            Settings (quality, speed, CC) always render when video is active.
+            Cast, PiP, and orientation are conditional on device support.
+            Suppressed via hideOverlayControls when the parent renders controls
             outside the video element (avoids iOS native-controls z-conflict). */}
-        {!hideOverlayControls && showOverlayControls && (castSupported || pipSupported || orientationSupported) && (
+        {!hideOverlayControls && showOverlayControls && (
           <div className="absolute top-2 right-2 z-[15] flex items-center gap-1">
             {orientationSupported && (
               <button
