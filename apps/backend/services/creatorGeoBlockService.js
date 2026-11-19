@@ -106,6 +106,27 @@ async function addException(creatorId, userId) {
 }
 
 /**
+ * Returns true if userId has role 'admin' or 'superadmin'. Cached 5 min.
+ */
+async function isAdmin(userId) {
+  if (!userId) return false;
+  const key = `cgb:admin:${userId}`;
+  try {
+    const cached = await redis.get(key);
+    if (cached !== null) return cached === '1';
+  } catch { /* fall through */ }
+  const { rows } = await query(
+    "SELECT 1 FROM users WHERE id=$1::text AND role IN ('admin','superadmin') LIMIT 1",
+    [String(userId)]
+  );
+  const result = rows.length > 0;
+  try {
+    await redis.set(key, result ? '1' : '0', 'EX', 300);
+  } catch { /* non-fatal */ }
+  return result;
+}
+
+/**
  * Core gate: should a request with this IP be blocked from seeing creatorId?
  *
  * Returns true  → block (HTTP 451)
@@ -123,12 +144,17 @@ async function isBlocked(creatorId, req, requestingUserId) {
     const excluded = await getExcludedCountries(creatorId);
     if (!excluded.length) return false;
 
-    // Authenticated users with a permanent exception always pass through
-    if (requestingUserId && await isException(creatorId, requestingUserId)) return false;
-
-    // Creators who have geo exclusions themselves are never blocked
-    // (e.g. SantinoFurioso + PNPLATINOBOY — they must be able to see everyone)
     if (requestingUserId) {
+      // The content's own author always bypasses
+      if (String(requestingUserId) === String(creatorId)) return false;
+
+      // Explicit DM exception
+      if (await isException(creatorId, requestingUserId)) return false;
+
+      // Admins and superadmins bypass all geo blocks
+      if (await isAdmin(requestingUserId)) return false;
+
+      // Creators who have geo exclusions themselves are never blocked
       const requesterExcluded = await getExcludedCountries(String(requestingUserId));
       if (requesterExcluded.length > 0) return false;
     }
