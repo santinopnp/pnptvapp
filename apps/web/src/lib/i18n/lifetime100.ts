@@ -407,66 +407,6 @@ export const strings = {
 
 export type Lifetime100Strings = (typeof strings)["en"];
 
-const yearly50Overrides = {
-  en: {
-    pageTitle: "Annual PRIME — PNPtv!",
-    heroTitle: "PRIME Annual",
-    heroSubtitle: "Full access for a year — just $100.",
-    oldPrice: "",
-    newPrice: "$100",
-    limitedBadge: "PRIME ANNUAL · LIMITED SPOTS",
-    cryptoModalTitle: "Pay Annual PRIME with crypto",
-    cryptoModalSubtitle:
-      "Enter your email, pick your coin, and complete the payment. PRIME activates automatically the moment your payment confirms — no waiting on a code.",
-    benefits: [
-      "1 full year of PRIME access — everything included.",
-      "✨ Prime Channel access: exclusive creator content.",
-      "Private sessions with creators.",
-      "Priority support, always.",
-      "Renew next year at the same price.",
-    ],
-    noticeFundraising: "Your $100 goes directly to building PNPtv — annual price while we grow.",
-    noticeEarlyAccess: "Lock in a full year of PRIME access for just $100.",
-    ctaGetAccess: "CLAIM YOUR SPOT — $100",
-    ctaPayWithCrypto: "₿ Apps & wallets — $100",
-    ctaPayWithCard: "💳 PAY WITH CARD — $100",
-    ctaPayWithWallet: "💳 Card · Apple Pay · Wallet — $100",
-    walletPayLabel: "Pay $100 · PRIME Annual",
-    signupCheckoutNote: "After signup you'll go directly to checkout — $100.",
-    activateSuccessBody: "Your annual PRIME membership is now active. Redirecting you to the app...",
-    errorCodeExpired: "This code has expired. Please request a new payment link at /yearly50.",
-    errorPoolEmpty: "All spots have been claimed. Join our waitlist to be notified if a spot opens up.",
-  },
-  es: {
-    pageTitle: "PRIME Anual — PNPtv!",
-    heroTitle: "PRIME Anual",
-    heroSubtitle: "Acceso total por un año — solo $100.",
-    oldPrice: "",
-    newPrice: "$100",
-    limitedBadge: "PRIME ANUAL · CUPOS LIMITADOS",
-    cryptoModalTitle: "Paga PRIME Anual con cripto",
-    cryptoModalSubtitle:
-      "Escribe tu correo, escoge la moneda y completa el pago. PRIME se activa automáticamente en cuanto tu pago confirme — sin esperar códigos.",
-    benefits: [
-      "1 año completo de acceso PRIME — todo incluido.",
-      "✨ Acceso al Prime Channel: contenido exclusivo de creadores.",
-      "Sesiones privadas con creadores.",
-      "Soporte prioritario, siempre.",
-      "Renueva el próximo año al mismo precio.",
-    ],
-    noticeFundraising: "Tus $100 van directamente a construir PNPtv — precio anual mientras crecemos.",
-    noticeEarlyAccess: "Asegura un año completo de PRIME por solo $100.",
-    ctaGetAccess: "RECLAMA TU LUGAR — $100",
-    ctaPayWithCrypto: "₿ Apps y wallets — $100",
-    ctaPayWithCard: "💳 PAGAR CON TARJETA — $100",
-    ctaPayWithWallet: "💳 Tarjeta · Apple Pay · Wallet — $100",
-    walletPayLabel: "Pagar $100 · PRIME Anual",
-    signupCheckoutNote: "Después de registrarte irás directo al checkout — $100.",
-    activateSuccessBody: "Tu membresía PRIME anual está activa. Redirigiendo a la app...",
-    errorCodeExpired: "Este código ha expirado. Solicita un nuevo enlace de pago en /yearly50.",
-    errorPoolEmpty: "Todos los lugares han sido reclamados. Únete a la lista de espera para ser notificado si hay disponibilidad.",
-  },
-};
 
 // lifetime50Overrides removed 2026-11-17 — it was stale $100 copy that
 // shadowed the correct $50 base strings during the current flash promo.
@@ -514,9 +454,6 @@ const lifetime100Overrides = {
 export function useLifetime100Strings(lang?: string, planId?: string): Lifetime100Strings {
   const key = (lang || "es").toLowerCase().startsWith("en") ? "en" : "es";
   const base = strings[key as keyof typeof strings];
-  if (planId === "yearly50") {
-    return { ...base, ...yearly50Overrides[key as keyof typeof yearly50Overrides] };
-  }
   if (planId === "lifetime100") {
     return { ...base, ...lifetime100Overrides[key as keyof typeof lifetime100Overrides] };
   }

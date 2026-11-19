@@ -674,8 +674,6 @@ services:
         condition: service_healthy
       authentik-server:
         condition: service_healthy
-      directus:
-        condition: service_healthy
     deploy:
       resources:
         limits:

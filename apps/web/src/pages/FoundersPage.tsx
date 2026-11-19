@@ -3,7 +3,7 @@ import { Helmet } from "react-helmet-async";
 // ── Constants ──────────────────────────────────────────────────────────────────
 
 const PLANS = {
-  annual: { id: "yearly50",     price: 50.00,  rushBonus: 0    },
+  annual: { id: "lifetime50",    price: 50.00,  rushBonus: 0    },
   lifetime: { id: "lifetime-pass", price: 99.99, rushBonus: 2000 },
 } as const;
 type PlanKey = keyof typeof PLANS;

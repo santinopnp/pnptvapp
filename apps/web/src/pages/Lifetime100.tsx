@@ -19,8 +19,7 @@ interface PlanPageConfig {
   remitlyUrl: string;
 }
 const PLAN_CONFIGS: Record<string, PlanPageConfig> = {
-  "yearly50":    { planId: "yearly50",    priceUsd: 50,    apiSlug: "yearly50",    basePath: "/yearly50",    totalSlots: 50,  remitlyUrl: "https://remit.ly/3bin4gm6" },
-  "lifetime50":  { planId: "lifetime50",  priceUsd: 50,    apiSlug: "lifetime100", basePath: "/lifetime50",  totalSlots: 100, remitlyUrl: "https://remit.ly/3bin4gm6" },
+  "lifetime50":  { planId: "lifetime50",  priceUsd: 50,    apiSlug: "lifetime100", basePath: "/lifetime50",  totalSlots: 100, remitlyUrl: "https://remit.ly/1kxfb19l" },
   "lifetime100": { planId: "lifetime100", priceUsd: 99.99, apiSlug: "lifetime100", basePath: "/lifetime100", totalSlots: 10,  remitlyUrl: "https://remit.ly/32i1l4js" },
 };
 const PlanConfigContext = React.createContext<PlanPageConfig>(PLAN_CONFIGS.lifetime100);
@@ -980,23 +979,6 @@ function HeroView({ s, available, availabilityLoading, lang, onLangChange, onOpe
           />
         )}
 
-        {/* Secondary option — annual plan upsell, only shown on the lifetime page */}
-        {cfg.planId !== "yearly50" && (
-          <div style={{ textAlign: "center", padding: "6px 20px 2px" }}>
-            <a
-              href="/yearly50"
-              style={{
-                fontSize: 12,
-                color: "rgba(207,207,212,0.5)",
-                textDecoration: "none",
-                borderBottom: "1px solid rgba(207,207,212,0.2)",
-                paddingBottom: 1,
-              }}
-            >
-              {s.upsellAnnualLink}
-            </a>
-          </div>
-        )}
       </div>
 
     </div>
@@ -1643,11 +1625,9 @@ export default function Lifetime100() {
   const location = useLocation();
 
   // Pick plan config based on current path
-  const cfg = location.pathname.startsWith("/yearly50")
-    ? PLAN_CONFIGS.yearly50
-    : location.pathname.startsWith("/lifetime50")
-      ? PLAN_CONFIGS.lifetime50
-      : PLAN_CONFIGS.lifetime100;
+  const cfg = location.pathname.startsWith("/lifetime50")
+    ? PLAN_CONFIGS.lifetime50
+    : PLAN_CONFIGS.lifetime100;
 
   // Determine display mode
   const isActivatePath = location.pathname.includes("/activate");

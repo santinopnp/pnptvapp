@@ -1502,7 +1502,7 @@ export const router = createBrowserRouter([
       </ModuleLoader>
     ),
   },
-  { path: "/lifetime80", element: <Navigate to="/yearly50" replace /> },
+  { path: "/lifetime80", element: <Navigate to="/lifetime100" replace /> },
   {
     path: "/lifetime100",
     element: (
@@ -1519,22 +1519,8 @@ export const router = createBrowserRouter([
       </ModuleLoader>
     ),
   },
-  {
-    path: "/yearly50",
-    element: (
-      <ModuleLoader>
-        <Lifetime100 />
-      </ModuleLoader>
-    ),
-  },
-  {
-    path: "/yearly50/activate",
-    element: (
-      <ModuleLoader>
-        <Lifetime100 />
-      </ModuleLoader>
-    ),
-  },
+  { path: "/yearly50", element: <Navigate to="/lifetime50" replace /> },
+  { path: "/yearly50/activate", element: <Navigate to="/lifetime50" replace /> },
   {
     path: "/crypto-guide",
     element: (
@@ -1596,7 +1582,7 @@ export const router = createBrowserRouter([
   },
   // Public alias — /lifetime → /subscribe (offer closed)
   { path: "/lifetime", element: <Navigate to="/subscribe" replace /> },
-  { path: "/lifetime100b", element: <Navigate to="/yearly50" replace /> },
+  { path: "/lifetime100b", element: <Navigate to="/lifetime100" replace /> },
   // lifetime50 offer re-opened 2026-11-17 (indefinite $50 flash — marketed as 6h/10 spots).
   // Component (Lifetime100.tsx) auto-detects the path and swaps to PLAN_CONFIGS.lifetime50.
   // Backend enforces via FLASH50_ENABLED + window env vars.

@@ -25,16 +25,16 @@ import { connectSocket } from "@/lib/socket";
 const MEMBER_PLAN_IDS = new Set(["member_monthly"]);
 // These are filtered at the backend too (planModel.getPublicPlans HIDDEN_LEGACY_IDS).
 // Frontend set is kept as a second safety net for any plan that slips through.
-const HIDDEN_PLAN_IDS = new Set(["prime-trial-3d", "lifetime80", "monthly-pass-promo-15", "yearly50", "lifetime50", "lifetime-pass", "mondays_spundays_promo_20", "lifetime100"]);
+const HIDDEN_PLAN_IDS = new Set(["prime-trial-3d", "lifetime80", "monthly-pass-promo-15", "lifetime50", "lifetime-pass", "mondays_spundays_promo_20", "lifetime100"]);
 
 const RECURRING_PLANS = new Set(["prime-week-pass-7d", "monthly-pass", "prime-diamond-pass-365d", "prime-lifetime-249"]);
 
 const REMITLY_LINKS: Record<string, { url: string }> = {
   "prime-week-pass-7d":      { url: "https://remit.ly/28ph3107" },
-  "monthly-pass":            { url: "https://remit.ly/1e8wq0ja" },
+  "monthly-pass":            { url: "https://remit.ly/asnwiz5k" },
   "prime-diamond-pass-365d": { url: "https://remit.ly/2gc69pbr" },
   "lifetime100":             { url: "https://remit.ly/32i1l4js" },
-  "lifetime50":              { url: "https://remit.ly/3bin4gm6" },
+  "lifetime50":              { url: "https://remit.ly/1kxfb19l" },
 };
 
 const RECOMMENDED_PLAN_FALLBACK = "prime-diamond-pass-365d";
@@ -620,7 +620,7 @@ export default function Subscribe() {
       {/* Current tier status banner */}
       {renderTierBanner()}
 
-      {/* ── Promo deals section — yearly50 + lifetime100 ───────────────── */}
+      {/* ── Promo deals section ───────────────────────────────────────── */}
       {promoPlans.length > 0 && (user?.tier || "free").toLowerCase() !== "prime" && (
         <div className="mb-5">
           {/* Section header */}
@@ -651,7 +651,7 @@ export default function Subscribe() {
             )}
           </div>
 
-          {/* Two-card grid — yearly50 only (lifetime100 is popup-only) */}
+          {/* Two-card grid — promo plans (lifetime100 is popup-only) */}
           <div className="grid grid-cols-2 gap-2.5">
             {promoPlans
               .filter((plan) => !isLifetimePlan(plan))
