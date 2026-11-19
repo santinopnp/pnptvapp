@@ -86,6 +86,7 @@ export default function BookingConfirmation() {
   const [booking, setBooking] = useState<CallBooking | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   // Open survey if coming from the post-call notification deep-link (?survey=1)
   const [showSurvey, setShowSurvey] = useState(() => searchParams.get("survey") === "1");
   // ── Scheduling state (used when booking has no start_at — token-purchased credits) ──
@@ -121,7 +122,7 @@ export default function BookingConfirmation() {
       })
       .catch((err) => setError(err instanceof Error ? err.message : s.failedToLoad))
       .finally(() => setLoading(false));
-  }, [bookingId, s.invalidBooking, s.failedToLoad]);
+  }, [bookingId, retryCount, s.invalidBooking, s.failedToLoad]);
 
   // Load available slots when booking has no scheduled time (token-purchased credit)
   const loadSlots = useCallback((offset = 0) => {
@@ -225,13 +226,24 @@ export default function BookingConfirmation() {
     return (
       <div className="min-h-dvh flex flex-col items-center justify-center gap-4 px-4" style={{ background: "var(--pnp-background, #121212)" }}>
         <p className="text-sm" style={{ color: "#FF6B6B" }}>{error || s.bookingNotFound}</p>
-        <button
-          onClick={() => window.history.length > 1 ? navigate(-1) : navigate('/hangouts')}
-          className="px-6 py-2 rounded-xl text-sm font-medium text-white"
-          style={{ background: "var(--pnp-surface-hover, #1F1F1F)" }}
-        >
-          {s.goBack}
-        </button>
+        <div className="flex gap-3">
+          {error && (
+            <button
+              onClick={() => { setError(null); setLoading(true); setRetryCount((n) => n + 1); }}
+              className="px-6 py-2 rounded-xl text-sm font-medium text-white"
+              style={{ background: "rgba(212,0,122,0.18)", border: "1px solid rgba(212,0,122,0.4)" }}
+            >
+              Try again
+            </button>
+          )}
+          <button
+            onClick={() => window.history.length > 1 ? navigate(-1) : navigate('/hangouts')}
+            className="px-6 py-2 rounded-xl text-sm font-medium text-white"
+            style={{ background: "var(--pnp-surface-hover, #1F1F1F)" }}
+          >
+            {s.goBack}
+          </button>
+        </div>
       </div>
     );
   }
