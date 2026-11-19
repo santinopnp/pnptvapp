@@ -23,6 +23,7 @@ const { resolveUserId } = require('../../utils/helpers');
 const { archivePromotedSourceForSocialPost } = require('../utils/promotedPostDeletion');
 const IdentityVerificationService = require('../../../services/identityVerificationService');
 const EntitlementAccessService = require('../../../services/entitlementAccessService');
+const creatorGeoBlockService = require('../../../services/creatorGeoBlockService');
 
 /**
  * Bust the Redis profile-page cache for a given user id.
@@ -203,6 +204,17 @@ const getFeed = async (req, res) => {
     if (liveCard && Array.isArray(result.posts) && result.posts.length > 0) {
       result.posts.splice(1, 0, liveCard);
     }
+
+    // Creator geo-block: strip posts from creators whose country exclusion list
+    // includes the viewer's IP country (e.g. CO block for Santino/Lex).
+    // Creators with their own geo exclusions (Santino/Lex) are never filtered.
+    // Fire-and-forget — empty set on error so feed is never broken.
+    try {
+      const blockedCreatorIds = await creatorGeoBlockService.getBlockedCreatorIds(req, req.session?.user?.id ?? null);
+      if (blockedCreatorIds.size > 0 && Array.isArray(result.posts)) {
+        result.posts = result.posts.filter(p => !blockedCreatorIds.has(String(p.author_id ?? p.userId ?? p.user_id)));
+      }
+    } catch { /* non-fatal — fail open */ }
 
     return res.json({ success: true, freeUserLimited: false, filter, ...result });
   } catch (err) {
@@ -1846,16 +1858,36 @@ const getHomeFeed = async (req, res) => {
   try {
     const { getRedis } = require('../../../config/redis');
     const cacheKey = 'home_feed:v1';
+    let payload;
     try {
       const redis = getRedis();
       const raw = await redis.get(cacheKey);
-      if (raw) return res.json(JSON.parse(raw));
+      if (raw) {
+        payload = JSON.parse(raw);
+      }
     } catch { /* Redis down — fall through */ }
 
-    const result = await SocialPostService.getHomeFeed(req.query.limit);
-    const payload = { success: true, ...result };
+    if (!payload) {
+      const result = await SocialPostService.getHomeFeed(req.query.limit);
+      payload = { success: true, ...result };
+      try { await getRedis().set(cacheKey, JSON.stringify(payload), 'EX', 30); } catch { /* non-fatal */ }
+    }
 
-    try { await getRedis().set(cacheKey, JSON.stringify(payload), 'EX', 30); } catch { /* non-fatal */ }
+    // Creator geo-block: filter posts per request AFTER the shared cache is read.
+    // We never store a geo-filtered payload in the cache so the cache remains correct
+    // for all IPs; we only trim before sending to this specific requester.
+    // Creators with their own geo exclusions (Santino/Lex) are never filtered.
+    try {
+      const blockedCreatorIds = await creatorGeoBlockService.getBlockedCreatorIds(req, req.session?.user?.id ?? null);
+      if (blockedCreatorIds.size > 0 && Array.isArray(payload.posts)) {
+        // Clone posts array — do not mutate the shared cached reference
+        payload = {
+          ...payload,
+          posts: payload.posts.filter(p => !blockedCreatorIds.has(String(p.author_id ?? p.userId ?? p.user_id))),
+        };
+      }
+    } catch { /* non-fatal — fail open */ }
+
     return res.json(payload);
   } catch (err) {
     logger.error('getHomeFeed error', err);
@@ -2767,6 +2799,14 @@ const getHashtagFeed = async (req, res) => {
     const result = await SocialPostService.getHashtagFeed(
       user.id, tag, req.query.cursor, req.query.limit, viewerTier, isAdmin, blockedIds
     );
+    // Creator geo-block: strip posts from geo-excluded creators
+    // Creators with their own geo exclusions (Santino/Lex) are never filtered.
+    try {
+      const blockedCreatorIds = await creatorGeoBlockService.getBlockedCreatorIds(req, req.session?.user?.id ?? null);
+      if (blockedCreatorIds.size > 0 && Array.isArray(result.posts)) {
+        result.posts = result.posts.filter(p => !blockedCreatorIds.has(String(p.author_id ?? p.userId ?? p.user_id)));
+      }
+    } catch { /* non-fatal — fail open */ }
     return res.json({ success: true, ...result });
   } catch (err) {
     logger.error('getHashtagFeed error', err);

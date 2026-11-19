@@ -33,6 +33,7 @@ const { getRedis } = require('../config/redis');
 const grokService = require('./grokService');
 const logger = require('../utils/logger');
 const EntitlementAccessService = require('./entitlementAccessService');
+const creatorGeoBlockService = require('./creatorGeoBlockService');
 const muxService = require('./muxService');
 
 // Local storage for channel videos — avoids Directus dependency
@@ -684,6 +685,7 @@ async function broadcastNewVideo({ videoId, channelId, channelSlug, creatorId, t
   try {
     const { rows } = await query(
       `SELECT u.id, u.telegram, u.email, u.first_name, u.username, u.language,
+              u.country,
               u.notification_preferences
          FROM user_follows uf
          JOIN users u ON u.id = uf.follower_id
@@ -697,6 +699,15 @@ async function broadcastNewVideo({ videoId, channelId, channelSlug, creatorId, t
     logger.warn('broadcastNewVideo: failed to load followers', { creatorId, error: err.message });
     return;
   }
+
+  // Creator geo-block: skip followers whose country is in the creator's excluded list.
+  // We use the stored users.country field (IP-based lookups are not available at broadcast time).
+  try {
+    const excludedCountries = await creatorGeoBlockService.getExcludedCountries(String(creatorId));
+    if (excludedCountries.length > 0) {
+      followers = followers.filter(f => !excludedCountries.includes(f.country));
+    }
+  } catch { /* non-fatal — if lookup fails, deliver to all */ }
 
   // ── Telegram DMs — opt-in only ────────────────────────────────────────────
   // Followers who have BOTH linked Telegram AND ticked

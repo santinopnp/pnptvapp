@@ -17,6 +17,7 @@ const logger = require('../utils/logger');
 const { query } = require('../config/postgres');
 const { getRedis } = require('../config/redis');
 const { Markup } = require('telegraf');
+const creatorGeoBlockService = require('./creatorGeoBlockService');
 
 const FOLLOWER_CAP       = 5_000;
 const DM_RATE_DELAY_MS   = 50;          // 50 ms between Telegram DMs
@@ -86,6 +87,7 @@ async function loadFollowers(creatorId) {
     `SELECT
        u.id,
        u.telegram,
+       u.country,
        COALESCE(
          (u.notification_preferences->'going_live'->>'bot')::boolean,
          true
@@ -118,7 +120,7 @@ async function loadFollowers(creatorId) {
  */
 async function loadPushFollowers(creatorId) {
   const { rows } = await query(
-    `SELECT u.id
+    `SELECT u.id, u.country
      FROM user_follows uf
      JOIN users u ON u.id = uf.follower_id
      WHERE uf.following_id = $1
@@ -416,7 +418,7 @@ async function broadcastGoingLive(bot, creatorId, channelRef, opts = {}, streamI
     }
     const skipPushFanout = claimedSharedKey === null && redis !== null;
 
-    const [creatorName, dmFollowers, pushFollowers, creatorPhotoUrl] = await Promise.all([
+    let [creatorName, dmFollowers, pushFollowers, creatorPhotoUrl] = await Promise.all([
       resolveCreatorName(creatorId),
       loadFollowers(creatorId),
       loadPushFollowers(creatorId),
@@ -428,6 +430,17 @@ async function broadcastGoingLive(bot, creatorId, channelRef, opts = {}, streamI
         [String(creatorId)]
       ).then(r => r.rows[0]?.photo_url || null).catch(() => null),
     ]);
+
+    // Creator geo-block: skip followers whose stored country is in the creator's
+    // excluded countries list (e.g. CO for Santino/Lex). We use users.country
+    // since we have no IP address at broadcast time.
+    try {
+      const excludedCountries = await creatorGeoBlockService.getExcludedCountries(String(creatorId));
+      if (excludedCountries.length > 0) {
+        dmFollowers = dmFollowers.filter(f => !excludedCountries.includes(f.country));
+        pushFollowers = pushFollowers.filter(f => !excludedCountries.includes(f.country));
+      }
+    } catch { /* non-fatal — if lookup fails, deliver to all */ }
 
     const customMessage = opts?.message || null;
 

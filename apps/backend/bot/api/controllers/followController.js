@@ -9,6 +9,7 @@ const { validateTierFresh } = require('../../../services/accessService');
 const { resolveUserId } = require('../../utils/helpers');
 const { invalidateForYouCache } = require('../../../services/discoverService');
 const EntitlementAccessService = require('../../../services/entitlementAccessService');
+const creatorGeoBlockService = require('../../../services/creatorGeoBlockService');
 
 const authGuard = (req, res) => {
   const user = req.session?.user;
@@ -424,9 +425,19 @@ const getFollowingFeed = async (req, res) => {
       };
     });
 
+    // Creator geo-block: strip posts from geo-excluded creators
+    // Creators with their own geo exclusions (Santino/Lex) are never filtered.
+    let filteredPosts = posts;
+    try {
+      const blockedCreatorIds = await creatorGeoBlockService.getBlockedCreatorIds(req, req.session?.user?.id ?? null);
+      if (blockedCreatorIds.size > 0) {
+        filteredPosts = posts.filter(p => !blockedCreatorIds.has(String(p.author_id)));
+      }
+    } catch { /* non-fatal — fail open */ }
+
     return res.json({
       success: true,
-      posts,
+      posts: filteredPosts,
       nextCursor: hasMore ? String(result.rows[limit - 1].id) : null,
     });
   } catch (err) {

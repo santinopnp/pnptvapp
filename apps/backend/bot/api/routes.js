@@ -595,47 +595,67 @@ app.use((req, res, next) => {
 // landing page. Cached 5 min in Redis. No auth required.
 app.get('/api/public/featured-creators', asyncHandler(async (req, res) => {
   const cacheKey = 'pnpapp:public:featured-creators';
+  let payload;
   try {
     const cached = await getRedis().get(cacheKey);
-    if (cached) return res.json(JSON.parse(cached));
+    if (cached) payload = JSON.parse(cached);
   } catch { /* Redis miss/down — fetch fresh */ }
 
-  // Only verified, active creators. Order by follower_count desc so the most
-  // popular float up. Cap at 12.
-  const { rows } = await query(
-    `SELECT id, username, first_name, bio,
-            CASE
-              WHEN photo_file_id IS NULL           THEN NULL
-              WHEN photo_file_id LIKE 'http%'      THEN photo_file_id
-              WHEN photo_file_id LIKE '/uploads/%' THEN photo_file_id
-              ELSE '/uploads/avatars/' || photo_file_id
-            END AS avatar_url,
-            followers_count, creator_verified
-       FROM users
-      WHERE creator_status = 'active'
-        AND creator_verified = TRUE
-        AND username IS NOT NULL
-        AND photo_file_id IS NOT NULL
-        AND COALESCE(subscription_status, '') <> 'banned'
-      ORDER BY followers_count DESC NULLS LAST, created_at DESC
-      LIMIT 12`
-  );
-  const payload = {
+  if (!payload) {
+    // Only verified, active creators. Order by follower_count desc so the most
+    // popular float up. Cap at 12.
+    const { rows } = await query(
+      `SELECT id, username, first_name, bio,
+              CASE
+                WHEN photo_file_id IS NULL           THEN NULL
+                WHEN photo_file_id LIKE 'http%'      THEN photo_file_id
+                WHEN photo_file_id LIKE '/uploads/%' THEN photo_file_id
+                ELSE '/uploads/avatars/' || photo_file_id
+              END AS avatar_url,
+              followers_count, creator_verified
+         FROM users
+        WHERE creator_status = 'active'
+          AND creator_verified = TRUE
+          AND username IS NOT NULL
+          AND photo_file_id IS NOT NULL
+          AND COALESCE(subscription_status, '') <> 'banned'
+        ORDER BY followers_count DESC NULLS LAST, created_at DESC
+        LIMIT 12`
+    );
+    payload = {
+      success: true,
+      // _id is stored in cache for geo-block filtering and stripped before sending
+      creators: rows.map((r) => ({
+        _id:             String(r.id),
+        username:        r.username,
+        display_name:    r.first_name || r.username,
+        bio:             r.bio ? String(r.bio).slice(0, 140) : null,
+        avatar_url:      r.avatar_url,
+        followers_count: Number(r.followers_count) || 0,
+        is_verified:     true,
+        is_fam:          false,
+        profile_url:     `/c/${r.username}`,
+      })),
+      count: rows.length,
+    };
+    try { await getRedis().set(cacheKey, JSON.stringify(payload), 'EX', 300); } catch { /* ignore */ }
+  }
+
+  // Creator geo-block: filter per request AFTER the shared cache is read.
+  // Strip the internal _id field before sending to clients.
+  let creators = payload.creators || [];
+  try {
+    const blockedCreatorIds = await creatorGeoBlockService.getBlockedCreatorIds(req);
+    if (blockedCreatorIds.size > 0) {
+      creators = creators.filter(c => !blockedCreatorIds.has(c._id));
+    }
+  } catch { /* non-fatal — fail open */ }
+
+  return res.json({
     success: true,
-    creators: rows.map((r) => ({
-      username:        r.username,
-      display_name:    r.first_name || r.username,
-      bio:             r.bio ? String(r.bio).slice(0, 140) : null,
-      avatar_url:      r.avatar_url,
-      followers_count: Number(r.followers_count) || 0,
-      is_verified:     true,
-      is_fam:          false,
-      profile_url:     `/c/${r.username}`,
-    })),
-    count: rows.length,
-  };
-  try { await getRedis().set(cacheKey, JSON.stringify(payload), 'EX', 300); } catch { /* ignore */ }
-  return res.json(payload);
+    creators: creators.map(({ _id, ...rest }) => rest),
+    count: creators.length,
+  });
 }));
 
 // Public platform stats — cached 15 min. Numbers rounded to signal-only
@@ -1757,6 +1777,68 @@ app.use('/api/', limiter);
 // colombiaAccessGate() is left defined (unused) so this can be re-mounted
 // in one line if the restriction needs to come back.
 // app.use(colombiaAccessGate);
+
+// ── Creator-level geo-block ─────────────────────────────────────────────────
+// Individual creators can list country codes in users.geo_excluded_countries.
+// Colombian IPs are blocked from seeing SantinoFurioso + PNPLATINOBOY.
+// Authenticated users who received a direct DM from the creator have a
+// permanent exception stored in Redis.
+const creatorGeoBlockService = require('../../services/creatorGeoBlockService');
+
+/**
+ * Middleware factory: returns 451 if the request IP is in one of the
+ * creator's excluded countries and no DM exception exists.
+ * Fails open — any error falls through to the next handler.
+ *
+ * @param {function} getCreatorId  — (req) => string|null
+ */
+function creatorGeoBlock(getCreatorId) {
+  return async (req, res, next) => {
+    try {
+      const creatorId = getCreatorId(req);
+      if (!creatorId) return next();
+      const userId = req.session?.user?.id || null;
+      if (await creatorGeoBlockService.isBlocked(creatorId, req, userId)) {
+        return res.status(451).json({ error: 'geo_blocked' });
+      }
+    } catch { /* fail open */ }
+    return next();
+  };
+}
+
+/**
+ * Inline middleware: looks up the social post's author then checks the geo-block.
+ * Used on GET /api/webapp/social/posts/:postId and GET /api/public/social/posts/:postId.
+ */
+async function postGeoBlock(req, res, next) {
+  try {
+    const { rows } = await query('SELECT user_id FROM social_posts WHERE id=$1', [req.params.postId]);
+    if (rows[0]) {
+      const userId = req.session?.user?.id || null;
+      if (await creatorGeoBlockService.isBlocked(rows[0].user_id, req, userId)) {
+        return res.status(451).json({ error: 'geo_blocked' });
+      }
+    }
+  } catch { /* fail open */ }
+  return next();
+}
+
+/**
+ * Inline middleware: looks up the channel's creator_id then checks the geo-block.
+ * Used on GET /api/webapp/channels/:channelId and the stream sub-route.
+ */
+async function channelGeoBlock(req, res, next) {
+  try {
+    const { rows } = await query('SELECT creator_id FROM creator_channels WHERE id=$1', [req.params.channelId]);
+    if (rows[0]) {
+      const userId = req.session?.user?.id || null;
+      if (await creatorGeoBlockService.isBlocked(rows[0].creator_id, req, userId)) {
+        return res.status(451).json({ error: 'geo_blocked' });
+      }
+    }
+  } catch { /* fail open */ }
+  return next();
+}
 
 const ageVerificationUpload = multer({
   storage: multer.memoryStorage(),
@@ -2939,12 +3021,12 @@ app.post(
 // ── Creator subscription user-facing routes ───────────────────────────────────
 
 const creatorController = require('./controllers/creatorController');
-app.get('/api/webapp/creator/:creatorId/subscription-status', requireSessionAuth, asyncHandler(creatorController.getSubscriptionStatus));
+app.get('/api/webapp/creator/:creatorId/subscription-status', requireSessionAuth, creatorGeoBlock(r => r.params.creatorId), asyncHandler(creatorController.getSubscriptionStatus));
 app.post('/api/webapp/creator/:creatorId/subscribe', requireSessionAuth, creatorSubscriptionLimiter, asyncHandler(creatorController.subscribeToCreator));
 app.post('/api/webapp/creator/:creatorId/unsubscribe', requireSessionAuth, creatorSubscriptionLimiter, asyncHandler(creatorController.unsubscribeFromCreator));
 
 // GET /api/webapp/creator/:creatorId/subscription-preview — public preview for the subscribe confirmation modal
-app.get('/api/webapp/creator/:creatorId/subscription-preview', softAuth, asyncHandler(async (req, res) => {
+app.get('/api/webapp/creator/:creatorId/subscription-preview', softAuth, creatorGeoBlock(r => r.params.creatorId), asyncHandler(async (req, res) => {
   const { creatorId } = req.params;
   const { rows } = await getPool().query(
     `SELECT
@@ -5577,7 +5659,7 @@ const calcomSlotsLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many slot requests — try again shortly' },
 });
-app.get('/api/webapp/creator/:creatorId/calcom-slots', softAuth, calcomSlotsLimiter, asyncHandler(async (req, res) => {
+app.get('/api/webapp/creator/:creatorId/calcom-slots', softAuth, creatorGeoBlock(r => r.params.creatorId), calcomSlotsLimiter, asyncHandler(async (req, res) => {
   try {
     const calcomService = require('../../services/calcomService');
     const { creatorId } = req.params;
@@ -6021,7 +6103,7 @@ const broadcastLiveLimiter = rateLimit({
 app.post('/api/webapp/live/broadcast-live-now', requireSessionAuth, roleGuard('model', 'creator', 'admin', 'superadmin'), broadcastLiveLimiter, asyncHandler(webappLiveController.broadcastLiveNow));
 
 // VOD replay recordings
-app.get('/api/webapp/creators/:creatorId/recordings', softAuth, asyncHandler(webappLiveController.listCreatorRecordings));
+app.get('/api/webapp/creators/:creatorId/recordings', softAuth, creatorGeoBlock(r => r.params.creatorId), asyncHandler(webappLiveController.listCreatorRecordings));
 app.delete('/api/webapp/recordings/:id', requireSessionAuth, roleGuard('model', 'creator', 'admin', 'superadmin'), asyncHandler(webappLiveController.deleteRecordingEndpoint));
 app.patch('/api/webapp/recordings/:id', requireSessionAuth, roleGuard('model', 'creator', 'admin', 'superadmin'), asyncHandler(webappLiveController.updateRecordingEndpoint));
 
@@ -10117,10 +10199,10 @@ app.get('/api/webapp/social/home-feed', pageLimiter, asyncHandler(socialControll
 app.get('/api/webapp/social/feed', requireSessionAuth, asyncHandler(socialController.getFeed));
 // Hashtag feed — posts containing a specific #tag (?tag=pnp)
 app.get('/api/webapp/social/hashtag-feed', requireSessionAuth, asyncHandler(socialController.getHashtagFeed));
-app.get('/api/webapp/social/wall/:userId', asyncHandler(socialController.getWall));
+app.get('/api/webapp/social/wall/:userId', creatorGeoBlock(r => r.params.userId), asyncHandler(socialController.getWall));
 // FIX 2 (audit 2026-09-04): posts tagging/mentioning this user (chronological desc)
-app.get('/api/webapp/social/tagged-in/:userId', requireSessionAuth, asyncHandler(socialController.getTaggedIn));
-app.get('/api/webapp/social/profile/:userId', asyncHandler(socialController.getPublicProfile));
+app.get('/api/webapp/social/tagged-in/:userId', requireSessionAuth, creatorGeoBlock(r => r.params.userId), asyncHandler(socialController.getTaggedIn));
+app.get('/api/webapp/social/profile/:userId', creatorGeoBlock(r => r.params.userId), asyncHandler(socialController.getPublicProfile));
 // M-10: 2257 compliance check middleware — enforced for active creators only
 const require2257ForCreators = asyncHandler(async (req, res, next) => {
   const userId = req.session?.user?.id;
@@ -10932,7 +11014,7 @@ app.delete('/api/webapp/social/posts/:postId', requireSessionAuth, socialActionL
 app.patch('/api/webapp/social/posts/:postId', requireSessionAuth, socialActionLimiter, asyncHandler(socialController.editPost));
 app.post('/api/webapp/social/posts/:postId/assign-channel', requireSessionAuth, socialActionLimiter, asyncHandler(socialController.assignPostToChannel));
 app.delete('/api/webapp/social/posts/:postId/assign-channel', requireSessionAuth, socialActionLimiter, asyncHandler(socialController.unassignPostFromChannel));
-app.get('/api/webapp/social/posts/:postId', asyncHandler(socialController.getPost));
+app.get('/api/webapp/social/posts/:postId', postGeoBlock, asyncHandler(socialController.getPost));
 app.get('/api/webapp/social/posts/:postId/replies', requireSessionAuth, asyncHandler(socialController.getReplies));
 app.get('/api/webapp/social/mentions/search', requireSessionAuth, asyncHandler(socialController.searchMentions));
 app.post('/api/webapp/social/posts/:postId/mastodon', requireSessionAuth, socialActionLimiter, asyncHandler(socialController.postToMastodon));
@@ -12232,6 +12314,14 @@ app.get('/api/webapp/channels', softAuth, asyncHandler(async (req, res) => {
         };
       });
 
+      // Creator geo-block: hide channels whose creator is in the blocked set for this IP
+      try {
+        const blockedCreatorIds = await creatorGeoBlockService.getBlockedCreatorIds(req);
+        if (blockedCreatorIds.size > 0) {
+          channels = channels.filter(ch => !blockedCreatorIds.has(String(ch.creatorId)));
+        }
+      } catch { /* non-fatal — fail open */ }
+
       const nextPage = offset + limit < total ? page + 1 : null;
       return res.json({ success: true, channels, nextPage, total });
     } catch (err) {
@@ -12330,6 +12420,14 @@ app.get('/api/webapp/channels', softAuth, asyncHandler(async (req, res) => {
     if (liveOnly) {
       channels = [];
     }
+
+    // Creator geo-block: hide creators whose IP country matches their geo_excluded_countries
+    try {
+      const blockedCreatorIds = await creatorGeoBlockService.getBlockedCreatorIds(req);
+      if (blockedCreatorIds.size > 0) {
+        channels = channels.filter(ch => !blockedCreatorIds.has(String(ch.id)));
+      }
+    } catch { /* non-fatal — fail open */ }
 
     const nextPage = offset + limit < total ? page + 1 : null;
 
@@ -12444,7 +12542,7 @@ app.post('/api/webapp/channels/:channelId/purchase', requireSessionAuth, channel
   return res.status(400).json({ error: 'Unsupported provider. Use wallet_usdc.' });
 }));
 
-app.get('/api/webapp/channels/:channelId', softAuth, asyncHandler(async (req, res) => {
+app.get('/api/webapp/channels/:channelId', softAuth, channelGeoBlock, asyncHandler(async (req, res) => {
   const channelId = parseInt(req.params.channelId, 10);
   if (!Number.isFinite(channelId)) return res.status(400).json({ error: 'Invalid channel ID' });
 
@@ -12723,7 +12821,7 @@ app.get('/api/webapp/channels/:channelId', softAuth, asyncHandler(async (req, re
 // Stream a channel video through the backend so that:
 //  1. Range requests return proper 206 (Safari/iOS requires this)
 //  2. The actual bytes are gated by hasResourceAccess (Directus URLs were public)
-app.get('/api/webapp/channels/:channelId/videos/:videoId/stream', softAuth, asyncHandler(async (req, res) => {
+app.get('/api/webapp/channels/:channelId/videos/:videoId/stream', softAuth, channelGeoBlock, asyncHandler(async (req, res) => {
   const { channelId, videoId } = req.params;
   const viewerId = req.session?.user?.id;
   const viewerRole = req.session?.user?.role || '';
@@ -20851,7 +20949,7 @@ app.use('/api', inviteLinkRoutes);
 
 // Public post endpoint — minimal data for OG crawlers and external embeds.
 // Only returns non-deleted, non-exclusive posts.
-app.get('/api/public/social/posts/:postId', asyncHandler(socialController.getPublicPost));
+app.get('/api/public/social/posts/:postId', postGeoBlock, asyncHandler(socialController.getPublicPost));
 
 // ==========================================
 // STAGE TV — 24/7 Video Loop → RTMP → Restreamer

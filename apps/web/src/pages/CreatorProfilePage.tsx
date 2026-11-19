@@ -76,6 +76,7 @@ import {
   type MyCallCredit,
   type CallPackage,
 } from "@/lib/api";
+import { GeoBlockedWall } from "@/components/GeoBlockedWall";
 import { useAuth } from "@/hooks/useAuth";
 import { UserAvatar } from "@/components/UserAvatar";
 import { BadgeRow } from "@/components/badges/UserBadges";
@@ -370,6 +371,7 @@ export default function CreatorProfilePage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [geoBlocked, setGeoBlocked] = useState(false);
 
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [viewerSub, setViewerSub] = useState<ViewerCreatorSubscription | null>(null);
@@ -451,6 +453,7 @@ export default function CreatorProfilePage() {
     if (!username) return;
     setLoading(true);
     setError(null);
+    setGeoBlocked(false);
     getPublicCreatorProfile(username)
       .then((res) => {
         setData(res);
@@ -468,10 +471,14 @@ export default function CreatorProfilePage() {
         }
       })
       .catch((err) => {
-        // 404 from the creator endpoint means this username belongs to a regular
-        // member (not an active creator). Redirect silently to the member profile
-        // so /c/:username works as a universal profile link.
-        if (err instanceof ApiError && err.status === 404 && username) {
+        // 451 = creator-level geo-block. Render the inline wall instead of
+        // redirecting the whole page (platform-wide blocks use /blocked-jurisdiction).
+        if (err instanceof ApiError && err.status === 451) {
+          setGeoBlocked(true);
+        } else if (err instanceof ApiError && err.status === 404 && username) {
+          // 404 from the creator endpoint means this username belongs to a regular
+          // member (not an active creator). Redirect silently to the member profile
+          // so /c/:username works as a universal profile link.
           navigate(`/${username}`, { replace: true });
         } else {
           setError(err instanceof Error ? err.message : "Creator not found");
@@ -999,6 +1006,10 @@ export default function CreatorProfilePage() {
   }
 
   // ─── Render ───────────────────────────────────────────────────────────────
+
+  if (geoBlocked) {
+    return <GeoBlockedWall />;
+  }
 
   if (loading) {
     return (

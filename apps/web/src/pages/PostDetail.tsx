@@ -4,6 +4,7 @@ import { useParams, useNavigate, Link, useSearchParams } from "react-router-dom"
 import { useAuth } from "@/hooks/useAuth";
 import { ApiError, getSocialPost, togglePostLike, updateProfile, type SocialPostItem } from "@/lib/api";
 import SocialPostCard from "@/components/social/SocialPostCard";
+import { GeoBlockedWall } from "@/components/GeoBlockedWall";
 
 // Walk the reply_to_id chain up to 5 hops, returning ancestors in reverse
 // (oldest first) so we can render them as a thread above the focused post.
@@ -53,6 +54,7 @@ export default function PostDetail() {
   const [post, setPost] = useState<SocialPostItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [geoBlocked, setGeoBlocked] = useState(false);
   const [ancestors, setAncestors] = useState<SocialPostItem[]>([]);
   // When the post is gated (403 from the API or scoped resource lock), capture
   // the upsell context so we render the "Upgrade to PRIME" card instead of a
@@ -70,6 +72,7 @@ export default function PostDetail() {
     setLoading(true);
     setError(null);
     setLocked(null);
+    setGeoBlocked(false);
     getSocialPost(postId)
       .then(async (res) => {
         if (!cancelled) {
@@ -85,7 +88,10 @@ export default function PostDetail() {
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 403) {
+        if (err instanceof ApiError && err.status === 451) {
+          // Creator-level geo-block — render inline wall, not a page redirect.
+          setGeoBlocked(true);
+        } else if (err instanceof ApiError && err.status === 403) {
           const code = err.code || "";
           const creatorId = err.details?.creatorId as string | undefined;
           const reason: "prime" | "creator" | "member" | "bts" =
@@ -169,7 +175,9 @@ export default function PostDetail() {
 
       {loading && <PostSkeleton />}
 
-      {!loading && locked && (
+      {!loading && geoBlocked && <GeoBlockedWall />}
+
+      {!loading && !geoBlocked && locked && (
         <div className="glass-card-sm p-8 text-center">
           <svg className="w-12 h-12 mx-auto mb-3" style={{ color: "var(--pnp-text-secondary)" }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
@@ -207,7 +215,7 @@ export default function PostDetail() {
         </div>
       )}
 
-      {!loading && error && !locked && (
+      {!loading && !geoBlocked && error && !locked && (
         <div className="glass-card-sm p-8 text-center">
           <svg className="w-12 h-12 mx-auto mb-3" style={{ color: "var(--pnp-text-secondary)" }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
@@ -224,7 +232,7 @@ export default function PostDetail() {
         </div>
       )}
 
-      {!loading && post && (
+      {!loading && !geoBlocked && post && (
         <>
           {/* Parent chain — shown above focused post when it's a reply */}
           {ancestors.length > 0 && (

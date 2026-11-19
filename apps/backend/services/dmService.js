@@ -317,6 +317,24 @@ class DmService {
     }
     txClient.release();
 
+    // Creator geo-block DM exception: if the sender is a geo-blocked creator (has
+    // non-empty geo_excluded_countries), grant the recipient a permanent exception
+    // so they can always see this creator's content regardless of their IP.
+    // Fire-and-forget — never blocks the DM send path.
+    (async () => {
+      try {
+        const { rows: geoRows } = await query(
+          'SELECT geo_excluded_countries FROM users WHERE id=$1::text',
+          [String(senderId)]
+        );
+        const excluded = geoRows[0]?.geo_excluded_countries || [];
+        if (excluded.length > 0) {
+          const creatorGeoBlockService = require('./creatorGeoBlockService');
+          creatorGeoBlockService.addException(String(senderId), String(resolvedRecipientId)).catch(() => {});
+        }
+      } catch { /* non-fatal */ }
+    })();
+
     (async () => {
       try {
         const senderResult = await query('SELECT username, first_name, role FROM users WHERE id = $1', [senderId]);

@@ -45,6 +45,8 @@ import { UserAvatar } from "@/components/UserAvatar";
 import CreatorSubscribeWizard from "@/components/creators/CreatorSubscribeWizard";
 import { TipButton } from "@/components/payments/PayInWalletChips";
 import { SharePostModal } from "@/components/SharePostModal";
+import { GeoBlockedWall } from "@/components/GeoBlockedWall";
+import { ApiError } from "@/lib/api";
 
 // ── Tier badge colors ────────────────────────────────────────────────────────
 const TIER_COLORS: Record<string, { bg: string; text: string; label: string }> = {
@@ -239,6 +241,7 @@ function ChannelDetailView({
   const [locked, setLocked] = useState(false);
   const [lockReason, setLockReason] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [geoBlocked, setGeoBlocked] = useState(false);
   // requiresPrime: backend returns requires_prime:true when access_type === 'prime'. No hardcoded IDs.
   const channelIsPrime = channel?.requires_prime === true || channel?.accessType === 'prime';
   const showPrimeUpsell = channelIsPrime && !isPrime;
@@ -866,6 +869,7 @@ function ChannelDetailView({
     const refetch = () => {
       setLoading(true);
       setError(null);
+      setGeoBlocked(false);
       getChannelDetail(channelId)
         .then((res) => {
           if (res.success) {
@@ -889,7 +893,13 @@ function ChannelDetailView({
             setLockReason(res.lockReason ?? null);
           }
         })
-        .catch((err) => setError(err.message || "Failed to load channel"))
+        .catch((err) => {
+          if (err instanceof ApiError && err.status === 451) {
+            setGeoBlocked(true);
+          } else {
+            setError(err.message || "Failed to load channel");
+          }
+        })
         .finally(() => setLoading(false));
     };
 
@@ -1580,6 +1590,10 @@ function ChannelDetailView({
       </div>
     );
   };
+
+  if (geoBlocked) {
+    return <GeoBlockedWall />;
+  }
 
   if (loading) {
     return (
