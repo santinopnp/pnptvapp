@@ -32,7 +32,6 @@ import {
   type SocialPostItem,
 } from "@/lib/api";
 import { connectSocket } from "@/lib/socket";
-import { BookCallModal } from "@/components/creators/BookCallModal";
 import { AppShell, RightRail, SuggestedFollowRow, ContextHintCard, useForYou } from "@/components/Layout";
 // Inline SVG icon helpers (no lucide-react dependency)
 const IcoMapPin = ({ className }: { className?: string }) => (
@@ -834,7 +833,6 @@ export default function Nearby() {
     return "realworld";
   });
   const [pageState, setPageState] = useState<PageState>("loading");
-  const [selectedPerformer, setSelectedPerformer] = useState<FeaturedPerformer | null>(null);
   const [callsOnlineOnly, setCallsOnlineOnly] = useState(false);
   const [allPerformers, setAllPerformers] = useState<FeaturedPerformer[]>([]);
   // Creator IDs where the viewer already holds an unused/partial call credit.
@@ -1716,7 +1714,7 @@ export default function Nearby() {
                             : "Book a Call";
                           return (
                             <button
-                              onClick={() => canBook && setSelectedPerformer(p)}
+                              onClick={() => canBook && navigate('/book/' + encodeURIComponent(p.slug || p.displayName || p.name || ''))}
                               disabled={!canBook}
                               title={!canBook ? "Not accepting calls right now" : undefined}
                               className="w-full py-2.5 text-[12px] font-bold transition-all active:scale-[.97] flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
@@ -1909,26 +1907,6 @@ export default function Nearby() {
         />
       )}
 
-      {/* Book a Call Modal */}
-      {selectedPerformer && (() => {
-        const creator = {
-          id: selectedPerformer.userId || selectedPerformer.id || "",
-          username: selectedPerformer.slug || selectedPerformer.displayName || selectedPerformer.name || "",
-          photo_url: selectedPerformer.photoUrl ?? null,
-          bio: selectedPerformer.bio ?? null,
-          creator_type: "full_time" as const,
-          creator_price_usd: selectedPerformer.basePrice,
-        };
-        return (
-          <BookCallModal
-            creator={creator}
-            isOnline={!!selectedPerformer.isOnline}
-            open={true}
-            onClose={() => setSelectedPerformer(null)}
-            performers={allPerformers}
-          />
-        );
-      })()}
     </div>
     </AppShell>
   );

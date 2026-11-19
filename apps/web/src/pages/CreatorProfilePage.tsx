@@ -81,7 +81,6 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { BadgeRow } from "@/components/badges/UserBadges";
 import { CrystalServicesPanel } from "@/components/crystal/CrystalServicesPanel";
 import { WalletPayCard, TIP_PRESETS_RUSH } from "@/components/payments/PayInWalletChips";
-import { BookCallModal } from "@/components/creators/BookCallModal";
 import type { CreatorType } from "@/components/creators/CreatorCard";
 import CreatorSubscribeWizard from "@/components/creators/CreatorSubscribeWizard";
 import { BuyTokensModal } from "@/components/BuyTokensModal";
@@ -382,8 +381,6 @@ export default function CreatorProfilePage() {
   const [showSubInfoModal, setShowSubInfoModal] = useState(false);
 
   const [showSubscribePanel, setShowSubscribePanel] = useState(false);
-  const [showBookCall, setShowBookCall] = useState(false);
-  const [bookCallDuration, setBookCallDuration] = useState<30 | 60>(30);
   const [callCredits, setCallCredits] = useState<MyCallCredit[]>([]);
   const [callPackages, setCallPackages] = useState<CallPackage[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -589,9 +586,7 @@ export default function CreatorProfilePage() {
       setShowIntroCall(true);
       return;
     }
-    const dur: 30 | 60 = durParam === 60 ? 60 : 30;
-    setBookCallDuration(dur);
-    setShowBookCall(true);
+    navigate('/book/' + encodeURIComponent(username ?? ''));
   }, [data?.creator?.id, isAuthenticated, spAction, spDuration]);
 
   const tipActionHandled = useRef(false);
@@ -816,12 +811,6 @@ export default function CreatorProfilePage() {
     // re-derives its blur state on next render. No network re-fetch needed.
     setIsSubscribed(true);
     setShowSubscribePanel(false);
-  }
-
-  function handleBookCall(duration: 30 | 60) {
-    if (!isAuthenticated) { navigate("/login"); return; }
-    setBookCallDuration(duration);
-    setShowBookCall(true);
   }
 
   function handleHangout() {
@@ -2872,25 +2861,6 @@ export default function CreatorProfilePage() {
           setTipError("");
         }}
       />
-
-      {/* ── Book Call Modal ────────────────────────────────────────────── */}
-      {showBookCall && data && (
-        <BookCallModal
-          creator={{
-            id: creator.id,
-            username: creator.username,
-            photo_url: creator.photo_url,
-            creator_type: (["ice","crystal","diamond","occasional","full_time"].includes(creator.creator_type as string) ? creator.creator_type : "diamond") as CreatorType,
-            creator_price_usd: creator.creator_price_usd,
-            bio: creator.bio,
-          }}
-          isOnline={false}
-          open={showBookCall}
-          onClose={() => setShowBookCall(false)}
-          initialDuration={bookCallDuration}
-          skipPackageStep
-        />
-      )}
 
       {/* ── Free 15-min intro-call confirm sheet ────────────────────────── */}
       {showIntroCall && data && (

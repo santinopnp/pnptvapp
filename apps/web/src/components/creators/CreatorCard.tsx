@@ -3,16 +3,16 @@
  *
  * Shows avatar, username, Crystal Creator badge (if applicable), online
  * indicator, and a "Book a Call" gradient button.  Clicking the card or
- * button opens <BookCallModal>.
+ * button navigates to /book/:handle.
  *
  * Legacy ice/crystal/diamond CreatorType union is kept for backward
  * compatibility with imports elsewhere; the display logic has been replaced
  * by the Crystal Creator flag.
  */
 
-import React, { useState } from "react";
+import React from "react";
 import clsx from "clsx";
-import { BookCallModal } from "./BookCallModal";
+import { useNavigate } from "react-router-dom";
 import { CRYSTAL_UI_ENABLED, isCreatorPayLocked } from "@/lib/api";
 import { BadgeRow } from "@/components/badges/UserBadges";
 
@@ -73,7 +73,13 @@ export function CreatorCard({
   crystalCreator,
 }: CreatorCardProps) {
   const isCrystal = CRYSTAL_UI_ENABLED ? (crystalCreator ?? creator.crystalCreator ?? false) : false;
-  const [modalOpen, setModalOpen] = useState(false);
+  const navigate = useNavigate();
+
+  const goToBooking = () => {
+    if (creator.username) {
+      navigate('/book/' + encodeURIComponent(creator.username));
+    }
+  };
 
   return (
     <>
@@ -82,11 +88,11 @@ export function CreatorCard({
         role="button"
         tabIndex={0}
         aria-label={`View ${creator.username}'s booking options`}
-        onClick={() => setModalOpen(true)}
+        onClick={goToBooking}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            setModalOpen(true);
+            goToBooking();
           }
         }}
         className={clsx(
@@ -195,7 +201,7 @@ export function CreatorCard({
               aria-label={`Buy a call with ${creator.username}`}
               onClick={(e) => {
                 e.stopPropagation();
-                setModalOpen(true);
+                goToBooking();
               }}
               className={clsx(
                 "mt-1 w-full min-h-[52px] rounded-xl text-base font-bold text-white",
@@ -226,13 +232,6 @@ export function CreatorCard({
         </div>
       </div>
 
-      {/* Booking modal */}
-      <BookCallModal
-        creator={creator}
-        isOnline={isOnline}
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-      />
     </>
   );
 }

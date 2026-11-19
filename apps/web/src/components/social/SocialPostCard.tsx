@@ -55,7 +55,6 @@ import { MediaLightbox } from "@/components/hangouts/MediaLightbox";
 import { SocialMediaLightbox } from "@/components/social/MediaLightbox";
 // NP inline checkout retired 2026-08-09; PRIME CTAs deep-link to /subscribe.
 import { CryptoOnboardingWizard } from "@/components/payments/CryptoOnboardingWizard";
-import { BookCallModal } from "@/components/creators/BookCallModal";
 import {
   getReplies,
   createReply,
@@ -560,7 +559,6 @@ export default function SocialPostCard({
       });
     return () => { cancelled = true; };
   }, [post.author_id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [showBookCallModal, setShowBookCallModal] = useState(false);
   const [showBuyRushModal, setShowBuyRushModal] = useState(false);
 
   // Follow state — lazy-loaded per unique author, cached for the session
@@ -2220,7 +2218,7 @@ export default function SocialPostCard({
                   {showBookCallCta && hasCallPackages && (
                     <button
                       type="button"
-                      onClick={() => setShowBookCallModal(true)}
+                      onClick={() => { if (post.author_username) navigate('/book/' + encodeURIComponent(post.author_username)); }}
                       className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-[11px] font-bold transition-all active:scale-95"
                       style={{ background: "rgba(94,209,196,0.12)", border: "1px solid rgba(94,209,196,0.4)", color: "#5ED1C4" }}
                     >
@@ -2235,7 +2233,7 @@ export default function SocialPostCard({
                 <div className="mt-2.5 flex gap-2" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    onClick={() => setShowBookCallModal(true)}
+                    onClick={() => { if (post.author_username) navigate('/book/' + encodeURIComponent(post.author_username)); }}
                     className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-[11px] font-bold transition-all active:scale-95"
                     style={{ background: "rgba(94,209,196,0.12)", border: "1px solid rgba(94,209,196,0.4)", color: "#5ED1C4" }}
                   >
@@ -3183,21 +3181,6 @@ export default function SocialPostCard({
           </div>
         );
       })()}
-
-      {showBookCallModal && (
-        <BookCallModal
-          open={showBookCallModal}
-          onClose={() => setShowBookCallModal(false)}
-          creator={{
-            id: String(post.author_id),
-            username: post.author_username || "",
-            photo_url: isValidPhotoUrl(effectiveAuthorPhoto) ? effectiveAuthorPhoto : null,
-            creator_type: "full_time",
-            creator_price_usd: 0,
-          }}
-          isOnline={true}
-        />
-      )}
 
       {showBuyRushModal && (
         <Suspense fallback={null}>

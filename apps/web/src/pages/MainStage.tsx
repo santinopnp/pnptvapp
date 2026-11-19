@@ -36,8 +36,6 @@ import { AdminDrawer, AdminPanelContent, type ModeId } from "@/components/mainst
 
 import { BuyTokensModal } from "@/components/BuyTokensModal";
 import { WalletPayCard, TIP_PRESETS_USD, TIP_PRESETS_RUSH } from "@/components/payments/PayInWalletChips";
-import { BookCallModal } from "@/components/creators/BookCallModal";
-import type { CreatorCardCreator } from "@/components/creators/CreatorCard";
 import CreatorSubscribeWizard from "@/components/creators/CreatorSubscribeWizard";
 import { TipRushRail } from "@/components/payments/TipRushRail";
 import { usePrivy } from "@privy-io/react-auth";
@@ -511,6 +509,7 @@ function PeopleList({ onlineUsers, cammerInfos, selfId, onDm }: {
   selfId: string;
   onDm: (u: OnlineUser) => void;
 }) {
+  const navigate = useNavigate();
   const cammerIdSet = new Set(cammerInfos.map(c => c.identity));
   const onlineIdSet = new Set(onlineUsers.map(u => u.id));
   const cammerExtras = cammerInfos.filter(c => c.identity !== selfId && !onlineIdSet.has(c.identity));
@@ -526,7 +525,6 @@ function PeopleList({ onlineUsers, cammerInfos, selfId, onDm }: {
   const [personCreatorLoading, setPersonCreatorLoading] = useState(false);
   const [personCreatorFetched, setPersonCreatorFetched] = useState(false);
   const [personShowMore, setPersonShowMore] = useState(false);
-  const [personShowBookModal, setPersonShowBookModal] = useState(false);
   const [personShowSubscribeWizard, setPersonShowSubscribeWizard] = useState(false);
 
   const openPersonProfile = (person: PersonEntry) => {
@@ -534,7 +532,6 @@ function PeopleList({ onlineUsers, cammerInfos, selfId, onDm }: {
     setPersonCreatorInfo(null);
     setPersonCreatorFetched(false);
     setPersonShowMore(false);
-    setPersonShowBookModal(false);
     setPersonShowSubscribeWizard(false);
   };
 
@@ -626,7 +623,7 @@ function PeopleList({ onlineUsers, cammerInfos, selfId, onDm }: {
                       </div>
                       <button
                         type="button"
-                        onClick={() => setPersonShowBookModal(true)}
+                        onClick={() => navigate('/book/' + encodeURIComponent(personCreatorInfo.creator.username))}
                         className="w-full py-2 rounded-xl text-xs font-bold text-white"
                         style={{ background: "linear-gradient(135deg,#D4007A,#E69138)" }}
                       >
@@ -664,22 +661,6 @@ function PeopleList({ onlineUsers, cammerInfos, selfId, onDm }: {
             </div>
           )}
         </div>
-
-        {personShowBookModal && personCreatorInfo && (
-          <BookCallModal
-            creator={{
-              id: personCreatorInfo.creator.id,
-              username: personCreatorInfo.creator.username,
-              photo_url: personCreatorInfo.creator.photo_url,
-              creator_type: personCreatorInfo.creator.creator_type as CreatorCardCreator["creator_type"],
-              creator_price_usd: personCreatorInfo.creator.creator_price_usd,
-              bio: personCreatorInfo.creator.bio,
-            }}
-            isOnline={false}
-            open={personShowBookModal}
-            onClose={() => setPersonShowBookModal(false)}
-          />
-        )}
 
         {personShowSubscribeWizard && personCreatorInfo && (
           <div
@@ -853,10 +834,6 @@ export default function MainStage() {
   // Tracks which crystal creator is selected in the multi-cammer tip sheet.
   // null = use the first crystal creator in onStage (or donation account if none).
   const [tipSelectedCreatorId, setTipSelectedCreatorId] = useState<string | null>(null);
-  // Book-a-call target — when non-null, BookCallModal opens over the stage
-  // WITHOUT unmounting the LiveKit viewer. Any redirect away from MainStage
-  // kills the viewer's presence, so book/tip flows must stay inline.
-  const [bookCallCreator, setBookCallCreator] = useState<CreatorCardCreator | null>(null);
   // Persist last-selected tip amount across sessions (localStorage) so a $10
   // repeat-tipper doesn't have to re-click every time. Falls back to the first
   // unified preset ($5) if storage is unreadable or empty.
@@ -2359,7 +2336,7 @@ export default function MainStage() {
                 playNextCooldown={playNextCooldown}
                 onStage={state?.spotlight?.onStage}
                 onTipCreator={isReplayMode ? undefined : (userId, username) => { setTipSelectedCreatorId(userId); setShowTipSheet(true); void username; }}
-                onBookCreator={isReplayMode ? undefined : (c) => setBookCallCreator({ id: c.id, username: c.username, photo_url: null, creator_type: "occasional", creator_price_usd: 0, crystalCreator: c.isCrystal })}
+                onBookCreator={isReplayMode ? undefined : (c) => navigate('/book/' + encodeURIComponent(c.username))}
                 onUpgradeForMic={() => navigate("/subscribe?ref=mainstage-mic&plan=monthly")}
                 joinGraceUntil={joinGraceUntil}
                 camGraceEndsAt={camGraceEndsAt}
@@ -2399,7 +2376,7 @@ export default function MainStage() {
                   showBottomBar={false}
                   onStage={(viewerStateOverride ?? state)?.spotlight?.onStage}
                   onTipCreator={isReplayMode ? undefined : (userId, username) => { setTipSelectedCreatorId(userId); setShowTipSheet(true); void username; }}
-                  onBookCreator={isReplayMode ? undefined : (c) => setBookCallCreator({ id: c.id, username: c.username, photo_url: null, creator_type: "occasional", creator_price_usd: 0, crystalCreator: c.isCrystal })}
+                  onBookCreator={isReplayMode ? undefined : (c) => navigate('/book/' + encodeURIComponent(c.username))}
                 />
               </LiveKitRoom>
 
@@ -2514,7 +2491,7 @@ export default function MainStage() {
                 playNextCooldown={playNextCooldown}
                 onStage={state?.spotlight?.onStage}
                 onTipCreator={isReplayMode ? undefined : (userId, username) => { setTipSelectedCreatorId(userId); setShowTipSheet(true); void username; }}
-                onBookCreator={isReplayMode ? undefined : (c) => setBookCallCreator({ id: c.id, username: c.username, photo_url: null, creator_type: "occasional", creator_price_usd: 0, crystalCreator: c.isCrystal })}
+                onBookCreator={isReplayMode ? undefined : (c) => navigate('/book/' + encodeURIComponent(c.username))}
                 onUpgradeForMic={() => navigate("/subscribe?ref=mainstage-mic&plan=monthly")}
                 joinGraceUntil={joinGraceUntil}
                 camGraceEndsAt={camGraceEndsAt}
@@ -2788,17 +2765,7 @@ export default function MainStage() {
                                 const bookMatch = href.match(/^\/c\/([^/?#]+)\?(?:.*&)?action=book(?:$|&)/);
                                 if (bookMatch) {
                                   const uname = bookMatch[1];
-                                  const onStageEntry = (state?.spotlight?.onStage ?? []).find(
-                                    (x) => x.username === uname,
-                                  );
-                                  setBookCallCreator({
-                                    id: String(msg.cta?.recipientUserId ?? onStageEntry?.userId ?? ""),
-                                    username: uname,
-                                    photo_url: null,
-                                    creator_type: "occasional",
-                                    creator_price_usd: 0,
-                                    crystalCreator: !!onStageEntry?.isCrystal,
-                                  });
+                                  navigate('/book/' + encodeURIComponent(uname));
                                   return;
                                 }
                                 // 2) Any tip-related href → open the inline tip sheet
@@ -2962,18 +2929,6 @@ export default function MainStage() {
         dpnsHandle={null}
       />
 
-      {/* Inline book-a-call modal — mounted here so LiveKit stays connected
-          while the user picks a package and pays. Redirecting to
-          /c/<creator> would unmount the entire MainStage tree. */}
-      {bookCallCreator && (
-        <BookCallModal
-          creator={bookCallCreator}
-          isOnline={true}
-          open={true}
-          onClose={() => setBookCallCreator(null)}
-        />
-      )}
-
       {/* Tip sheet — Crystal Creators on stage receive tips directly.
           Multi-cammer: every Crystal Creator in the queue is tippable.
           When no Crystal Creator is on stage (empty or non-crystal only),
@@ -3049,17 +3004,8 @@ export default function MainStage() {
                                 className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-white/20 text-white/60 hover:text-white/90 hover:border-white/40 transition-colors"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  // Stay on Main Stage — open BookCallModal inline
-                                  // instead of navigating away (which kills LiveKit).
                                   setShowTipSheet(false);
-                                  setBookCallCreator({
-                                    id: String(creator.userId),
-                                    username: creator.username as string,
-                                    photo_url: null,
-                                    creator_type: "occasional",
-                                    creator_price_usd: 0,
-                                    crystalCreator: !!creator.isCrystal,
-                                  });
+                                  navigate('/book/' + encodeURIComponent(creator.username as string));
                                 }}
                               >
                                 Book a call

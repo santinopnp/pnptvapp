@@ -72,9 +72,7 @@ import EditProfileModal from "@/components/profile/EditProfileModal";
 import FollowListModal from "@/components/profile/FollowListModal";
 import CreatorEnrollmentWizard, { TIER_CONFIG, type TierId } from "@/components/profile/CreatorEnrollmentWizard";
 import MonetizeContentCard from "@/components/profile/MonetizeContentCard";
-import { BookCallModal } from "@/components/creators/BookCallModal";
 import CreatorSubscribeWizard from "@/components/creators/CreatorSubscribeWizard";
-import type { CreatorCardCreator } from "@/components/creators/CreatorCard";
 import { NearbyBadge, useNearbyToggle } from "@/components/NearbyBadge";
 import { getDistanceToUser, getMyCallCredits, getCreatorCallPackages, type CallPackage } from "@/lib/api";
 import { useAcceptingCalls } from "@/hooks/useAcceptingCalls";
@@ -259,9 +257,6 @@ export default function Profile() {
   const [detailEvent, setDetailEvent] = useState<EventItem | null>(null);
   const [showCreateEvent, setShowCreateEvent] = useState(false);
 
-  // Book a Call modal state
-  const [showBookCall, setShowBookCall] = useState(false);
-  const [bookCallDuration, setBookCallDuration] = useState<30 | 60>(30);
   const [callPackages, setCallPackages] = useState<CallPackage[]>([]);
   // Viewer already holds an unused/partial call credit for this creator —
   // unlocks the Schedule button even when the creator is offline.
@@ -1886,7 +1881,7 @@ export default function Profile() {
                       {isPerformer && profile.performerData?.isAvailable && !creatorAcceptingCalls && (
                         <button
                           role="menuitem"
-                          onClick={() => { setViewerMenuOpen(false); setShowBookCall(true); }}
+                          onClick={() => { setViewerMenuOpen(false); navigate('/book/' + encodeURIComponent(profile.username || profile.id)); }}
                           className="w-full flex items-center gap-3 px-3 py-2.5 text-sm text-white/80 hover:bg-white/5 transition-colors"
                         >
                           <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -2008,7 +2003,7 @@ export default function Profile() {
                   {callPackages.map((pkg) => (
                     <button
                       key={pkg.id}
-                      onClick={() => { setBookCallDuration(pkg.duration_minutes as 30 | 60); setShowBookCall(true); }}
+                      onClick={() => navigate('/book/' + encodeURIComponent(profile.username || profile.id))}
                       className="flex-1 min-h-[44px] py-2.5 rounded-[10px] text-sm font-bold flex items-center justify-center gap-2 transition-all active:scale-95 relative"
                       style={{ background: "rgba(212,0,122,.12)", border: "1px solid rgba(212,0,122,.5)", color: "#FF4DA6" }}
                     >
@@ -2894,25 +2889,6 @@ export default function Profile() {
             if (userId === String(user?.id)) navigate("/profile");
             else navigate(`/profile/${userId}`);
           }}
-        />
-      )}
-
-      {/* ── Book a Call Modal ── */}
-      {showBookCall && profile && isPerformer && (
-        <BookCallModal
-          creator={{
-            id: profile.id,
-            username: profile.username || profile.firstName || "Creator",
-            photo_url: profile.photoUrl || null,
-            creator_type: "full_time",
-            creator_price_usd: profile.performerData?.basePrice ?? 0,
-            bio: profile.bio || null,
-          } as CreatorCardCreator}
-          isOnline={profile.performerData?.isAvailable ?? false}
-          initialDuration={bookCallDuration}
-          skipPackageStep
-          open={showBookCall}
-          onClose={() => setShowBookCall(false)}
         />
       )}
 

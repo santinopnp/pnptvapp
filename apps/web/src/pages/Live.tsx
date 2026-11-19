@@ -31,8 +31,6 @@ import {
   type ParcheListingItem,
 } from "@/lib/api";
 import { PerformerDrawer } from "@/components/live/PerformerDrawer";
-import { BookCallModal } from "@/components/creators/BookCallModal";
-import type { CreatorCardCreator } from "@/components/creators/CreatorCard";
 import { AppShell, RightRail, SuggestedCreatorRow, SuggestedFollowRow, useForYou } from "@/components/Layout";
 
 const ALLOWED_IMAGE_HOSTS = ["cms.pnptv.app", "app.pnptv.app", "pnptv.app"];
@@ -232,7 +230,6 @@ export default function Live() {
   const [drawerPerformer, setDrawerPerformer] = useState<FeaturedPerformer | null>(null);
   const [drawerStreamId, setDrawerStreamId] = useState<string | null>(null);
   const [drawerOpenInEditMode, setDrawerOpenInEditMode] = useState(false);
-  const [drawerBookCreator, setDrawerBookCreator] = useState<CreatorCardCreator | null>(null);
   // Album thumbnail cache: creatorId → first 2 thumbs
   const [albumThumbs, setAlbumThumbs] = useState<Record<string, CreatorMediaItem[]>>({});
   const thumbLoadedRef = useRef<Set<string>>(new Set());
@@ -240,7 +237,6 @@ export default function Live() {
   // Available Now — Main Stage cammers ∪ Slack-available creators. Poll 20s.
   const [availableCreators, setAvailableCreators] = useState<AvailableCreator[]>([]);
   const [sheetCreator, setSheetCreator] = useState<AvailableCreator | null>(null);
-  const [bookModalCreator, setBookModalCreator] = useState<AvailableCreator | null>(null);
   const [activeParches, setActiveParches] = useState<ParcheListingItem[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -721,8 +717,9 @@ export default function Live() {
             <button
               type="button"
               onClick={() => {
-                setBookModalCreator(sheetCreator);
+                const username = sheetCreator.username ?? '';
                 setSheetCreator(null);
+                navigate('/book/' + encodeURIComponent(username));
               }}
               className="w-full min-h-[52px] rounded-xl font-bold text-white flex items-center justify-center gap-2 transition active:scale-[0.98]"
               style={{ background: "linear-gradient(135deg,#D4007A,#E69138)" }}
@@ -1379,32 +1376,6 @@ export default function Live() {
         />
       )}
 
-      {/* ── Book Call Modal (from Available Now action sheet) ── */}
-      {bookModalCreator && (
-        <BookCallModal
-          creator={{
-            id: bookModalCreator.userId,
-            username: bookModalCreator.username ?? "",
-            photo_url: bookModalCreator.photoUrl,
-            creator_type: "full_time",
-            creator_price_usd: bookModalCreator.creatorPriceUsd ?? 0,
-          }}
-          isOnline={true}
-          open={true}
-          onClose={() => setBookModalCreator(null)}
-        />
-      )}
-
-      {/* ── Book Call Modal (from Performer Drawer — rendered here to avoid iOS stacking context) ── */}
-      {drawerBookCreator && (
-        <BookCallModal
-          creator={drawerBookCreator}
-          isOnline={!!(drawerPerformer && drawerStreamId)}
-          open={true}
-          onClose={() => setDrawerBookCreator(null)}
-        />
-      )}
-
       {/* ── Performer Drawer ── */}
       {drawerPerformer && (
         <PerformerDrawer
@@ -1419,7 +1390,7 @@ export default function Live() {
           onBookCall={(creator) => {
             setDrawerPerformer(null);
             setDrawerStreamId(null);
-            setDrawerBookCreator(creator);
+            navigate('/book/' + encodeURIComponent(creator.username ?? ''));
           }}
         />
       )}

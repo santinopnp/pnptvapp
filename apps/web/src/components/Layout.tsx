@@ -3952,10 +3952,13 @@ function WalletFloater({ avoidRightEdge = false }: { avoidRightEdge?: boolean } 
               });
               return;
             case "book":
-              // Profile page reads ?action=book&duration=<min> and auto-opens
-              // BookCallModal with that duration pre-selected. duration=15
-              // triggers the free intro-call flow; 30 and 60 are paid packages.
-              navigate(`/c/${c.username}?action=book&duration=${btn.duration}`);
+              if (btn.duration === 15) {
+                // Free intro-call — keep the deep-link path so CreatorProfilePage
+                // can trigger IntroCallConfirmSheet.
+                navigate(`/c/${c.username}?action=book&duration=15`);
+              } else {
+                navigate(`/book/${encodeURIComponent(c.username)}`);
+              }
               return;
           }
         }

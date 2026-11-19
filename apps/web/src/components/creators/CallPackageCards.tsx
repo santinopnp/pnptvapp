@@ -2,14 +2,12 @@
  * CallPackageCards — promotional cards for the two fixed call packages.
  *
  * Displayed below the performer grid on the Live page.  Clicking "Book Now"
- * on a card opens BookCallModal with the duration pre-selected, skipping the
- * SELECT_PACKAGE step entirely.  If a specific performer is not yet chosen
- * the modal opens to SELECT_MODEL first.
+ * navigates to /book/:handle when a performer is preselected.
  */
 
-import React, { useState } from "react";
+import React from "react";
 import clsx from "clsx";
-import { BookCallModal } from "./BookCallModal";
+import { useNavigate } from "react-router-dom";
 import type { FeaturedPerformer } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
@@ -199,14 +197,12 @@ function PackageCard({ pkg, onBookNow }: PackageCardProps) {
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export function CallPackageCards({
-  performers,
+  performers: _performers,
   preselectedPerformer = null,
   className,
 }: CallPackageCardsProps) {
   const t = useI18n();
-  const [modalOpen, setModalOpen] = useState(false);
-  const [selectedDuration, setSelectedDuration] = useState<30 | 60>(30);
-  const [selectedPerformer, setSelectedPerformer] = useState<FeaturedPerformer | null>(null);
+  const navigate = useNavigate();
 
   // Translated package data (resolved here where the hook is available)
   const PACKAGES: PackageConfig[] = [
@@ -232,29 +228,11 @@ export function CallPackageCards({
     },
   ];
 
-  const handleBookNow = (duration: 30 | 60) => {
-    setSelectedDuration(duration);
-    // Use the preselected performer if provided, otherwise null = SELECT_MODEL step
-    setSelectedPerformer(preselectedPerformer ?? null);
-    setModalOpen(true);
+  const handleBookNow = () => {
+    if (preselectedPerformer?.displayName) {
+      navigate('/book/' + encodeURIComponent(preselectedPerformer.displayName));
+    }
   };
-
-  const handleClose = () => {
-    setModalOpen(false);
-    setSelectedPerformer(null);
-  };
-
-  // Convert FeaturedPerformer to CreatorCardCreator shape for the modal
-  const creatorForModal = selectedPerformer
-    ? {
-        id: selectedPerformer.userId ?? selectedPerformer.id,
-        username: selectedPerformer.displayName,
-        photo_url: selectedPerformer.photoUrl,
-        creator_type: "full_time" as const,
-        creator_price_usd: selectedPerformer.basePrice ?? 60,
-        bio: selectedPerformer.bio,
-      }
-    : null;
 
   return (
     <div className={clsx("", className)}>
@@ -296,41 +274,10 @@ export function CallPackageCards({
           <PackageCard
             key={pkg.duration}
             pkg={pkg}
-            onBookNow={() => handleBookNow(pkg.duration)}
+            onBookNow={handleBookNow}
           />
         ))}
       </div>
-
-      {/* Modal — only render when a performer has been selected */}
-      {modalOpen && creatorForModal && (
-        <BookCallModal
-          creator={creatorForModal}
-          isOnline={selectedPerformer?.isLive === true}
-          open={modalOpen}
-          onClose={handleClose}
-          initialDuration={selectedDuration}
-          skipPackageStep
-        />
-      )}
-
-      {/* Modal — SELECT_MODEL step when no performer preselected */}
-      {modalOpen && !creatorForModal && (
-        <BookCallModal
-          creator={{
-            id: "",
-            username: "",
-            photo_url: null,
-            creator_type: "full_time",
-            creator_price_usd: selectedDuration === 30 ? 60 : 100,
-          }}
-          isOnline={false}
-          open={modalOpen}
-          onClose={handleClose}
-          initialDuration={selectedDuration}
-          skipPackageStep
-          performers={performers}
-        />
-      )}
     </div>
   );
 }

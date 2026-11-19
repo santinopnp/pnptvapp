@@ -21,9 +21,7 @@ import {
   type CreatorPublicProfile,
 } from "@/lib/api";
 import type { UserProfile } from "@/lib/api";
-import { BookCallModal } from "@/components/creators/BookCallModal";
 import CreatorSubscribeWizard from "@/components/creators/CreatorSubscribeWizard";
-import type { CreatorCardCreator } from "@/components/creators/CreatorCard";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 function timeAgo(dateStr: string): string {
@@ -232,7 +230,6 @@ export function NearbyPanel({ onClose }: { onClose: () => void }) {
   const [creatorInfo, setCreatorInfo] = useState<CreatorPublicProfile | null>(null);
   const [creatorInfoLoading, setCreatorInfoLoading] = useState(false);
   const [creatorInfoFetched, setCreatorInfoFetched] = useState(false);
-  const [showBookModal, setShowBookModal] = useState(false);
   const [showSubscribeWizard, setShowSubscribeWizard] = useState(false);
 
   useEffect(() => {
@@ -264,7 +261,6 @@ export function NearbyPanel({ onClose }: { onClose: () => void }) {
     setShowMore(false);
     setCreatorInfo(null);
     setCreatorInfoFetched(false);
-    setShowBookModal(false);
     setShowSubscribeWizard(false);
     try {
       const res = await getPublicProfile(String(member.user_id));
@@ -364,7 +360,7 @@ export function NearbyPanel({ onClose }: { onClose: () => void }) {
                             ))}
                           </div>
                           <button
-                            onClick={() => setShowBookModal(true)}
+                            onClick={() => { onClose(); navigate('/book/' + encodeURIComponent(creatorInfo.creator.username)); }}
                             className="w-full py-2 rounded-xl text-xs font-bold text-white"
                             style={{ background: "linear-gradient(135deg,#D4007A,#E69138)" }}
                           >
@@ -408,22 +404,6 @@ export function NearbyPanel({ onClose }: { onClose: () => void }) {
       </div>
 
       {view === "grid" && <PaginationRow page={page} totalPages={totalPages} onPrev={() => setPage(p => Math.max(0, p - 1))} onNext={() => setPage(p => Math.min(totalPages - 1, p + 1))} />}
-
-      {showBookModal && creatorInfo && (
-        <BookCallModal
-          creator={{
-            id: creatorInfo.creator.id,
-            username: creatorInfo.creator.username,
-            photo_url: creatorInfo.creator.photo_url,
-            creator_type: creatorInfo.creator.creator_type as CreatorCardCreator["creator_type"],
-            creator_price_usd: creatorInfo.creator.creator_price_usd,
-            bio: creatorInfo.creator.bio,
-          }}
-          isOnline={false}
-          open={showBookModal}
-          onClose={() => setShowBookModal(false)}
-        />
-      )}
 
       {showSubscribeWizard && creatorInfo && (
         <div

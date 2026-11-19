@@ -39,7 +39,6 @@ import { SharePostModal } from "@/components/SharePostModal";
 // into /subscribe (which uses the wallet). Local shim below preserves the
 // JSX call sites without pulling in the NP hook.
 import { CryptoOnboardingWizard } from "@/components/payments/CryptoOnboardingWizard";
-import { BookCallModal } from "@/components/creators/BookCallModal";
 // NearbyBadge removed — PostCard shows city name inline instead
 import { MentionText } from "@/components/MentionText";
 import { MentionInput } from "@/components/MentionInput";
@@ -351,7 +350,6 @@ export default function PostCard({
       });
     return () => { cancelled = true; };
   }, [post.author_id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [showBookCallModal, setShowBookCallModal] = useState(false);
   const [promoModalPlanId, setPromoModalPlanId] = useState<string | null>(null);
   // Creator subscribe upsell — on FREE posts of active creators.
   const showCreatorSubscribeUpsell =
@@ -1564,7 +1562,7 @@ export default function PostCard({
                       {showBookCallCta && hasCallPackages && (
                         <button
                           type="button"
-                          onClick={() => setShowBookCallModal(true)}
+                          onClick={() => { if (post.author_username) navigate('/book/' + encodeURIComponent(post.author_username)); }}
                           className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-[11px] font-bold transition-all active:scale-95"
                           style={{ background: "rgba(94,209,196,0.12)", border: "1px solid rgba(94,209,196,0.4)", color: "#5ED1C4" }}
                         >
@@ -1579,7 +1577,7 @@ export default function PostCard({
                     <div className="mt-2.5 flex gap-2" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
-                        onClick={() => setShowBookCallModal(true)}
+                        onClick={() => { if (post.author_username) navigate('/book/' + encodeURIComponent(post.author_username)); }}
                         className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-[11px] font-bold transition-all active:scale-95"
                         style={{ background: "rgba(94,209,196,0.12)", border: "1px solid rgba(94,209,196,0.4)", color: "#5ED1C4" }}
                       >
@@ -2413,20 +2411,6 @@ export default function PostCard({
         );
       })()}
 
-      {showBookCallModal && (
-        <BookCallModal
-          open={showBookCallModal}
-          onClose={() => setShowBookCallModal(false)}
-          creator={{
-            id: String(post.author_id),
-            username: post.author_username || "",
-            photo_url: resolvePhotoUrl(post.author_photo),
-            creator_type: "full_time",
-            creator_price_usd: 0,
-          }}
-          isOnline={true}
-        />
-      )}
     </div>
   );
 }

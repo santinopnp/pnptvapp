@@ -44,7 +44,7 @@ export interface PerformerDrawerProps {
   currentUserId?: string;
   openInEditMode?: boolean;
   onAlbumUpdate?: (creatorId: string, items: CreatorMediaItem[]) => void;
-  /** Called when the user taps "Buy Call" — parent renders BookCallModal at page level to avoid stacking-context issues on iOS */
+  /** Optional legacy callback — no longer invoked; drawer navigates to /book/:handle directly */
   onBookCall?: (creator: CreatorCardCreator) => void;
 }
 
@@ -337,15 +337,6 @@ export function PerformerDrawer({ performer, liveStreamId, onClose, currentUserI
   const avatar = performer.photoUrl;
   const displayName = performer.displayName;
 
-  // Build creator object for BookCallModal
-  const creatorForModal: CreatorCardCreator = {
-    id: creatorId || "",
-    username: performer.slug || performer.displayName,
-    photo_url: performer.photoUrl || null,
-    creator_type: "full_time",
-    creator_price_usd: performer.basePrice || 0,
-    bio: performer.bio || null,
-  };
 
   // First video in album for background teaser
   const posterMedia = media.find((m) => m.type === "photo" && m.canView && m.url);
@@ -723,7 +714,7 @@ export function PerformerDrawer({ performer, liveStreamId, onClose, currentUserI
               </button>
             ) : (
               <button
-                onClick={() => onBookCall?.(creatorForModal)}
+                onClick={() => navigate('/book/' + encodeURIComponent(performer.slug || performer.displayName))}
                 className="col-span-1 py-2.5 rounded-xl text-xs font-bold text-pnp-textPrimary bg-pnp-surface border border-pnp-border hover:border-pnp-accent/40 active:scale-95 transition-all"
               >
                 Buy Call
