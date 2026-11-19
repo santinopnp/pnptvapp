@@ -590,6 +590,8 @@ function HangoutChatPanel({
   // Only use dbId (Telegram numeric ID) — user.id is the Authentik UUID and will
   // never match msg.user_id which is always a Telegram ID.
   const myId = user?.dbId ?? "";
+  // UUID for self-exclusion in readReceipts (keys are UUIDs, not Telegram IDs)
+  const myUUID = user?.id ?? "";
   const groupId = activeGroup.id;
   const [messages, setMessages] = useState<GroupMessage[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -1987,20 +1989,21 @@ function HangoutChatPanel({
                                 edited{msg.edit_count && msg.edit_count > 1 ? ` ·${msg.edit_count}×` : ""}
                               </span>
                             )}
-                            {isMe && !msg.is_deleted && (() => {
-                              let readByOther = false;
-                              for (const uid in readReceipts) {
-                                if (String(uid) === String(myId)) continue;
-                                if (readReceipts[uid] >= Number(msg.id)) { readByOther = true; break; }
-                              }
+                            {!msg.is_deleted && (() => {
+                              const msgId = Number(msg.id);
+                              const readerCount = Object.entries(readReceipts).filter(
+                                ([uid, lastId]) => uid !== myUUID && lastId >= msgId
+                              ).length;
+                              if (readerCount === 0 && !isMe) return null;
                               return (
                                 <span
-                                  className="text-[11px] leading-none ml-0.5"
-                                  style={{ color: readByOther ? "#4FC3F7" : "rgba(255,255,255,0.5)" }}
-                                  title={readByOther ? "Read" : "Sent"}
-                                  aria-label={readByOther ? "Read" : "Sent"}
+                                  className="text-[10px] leading-none ml-0.5 flex items-center gap-0.5 tabular-nums"
+                                  style={{ color: readerCount > 0 ? "#4FC3F7" : "rgba(255,255,255,0.4)" }}
+                                  title={readerCount > 0 ? `Read by ${readerCount}` : "Sent"}
+                                  aria-label={readerCount > 0 ? `Read by ${readerCount}` : "Sent"}
                                 >
-                                  {readByOther ? "✓✓" : "✓"}
+                                  {isMe && (readerCount > 0 ? "✓✓" : "✓")}
+                                  {readerCount > 0 && <span>{readerCount}</span>}
                                 </span>
                               );
                             })()}

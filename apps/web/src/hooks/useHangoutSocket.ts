@@ -196,6 +196,16 @@ export function useHangoutSocket(
       setReadReceipts((prev) => ({ ...prev, [String(data.userId)]: data.lastReadMessageId! }));
     };
 
+    // Seed: server sends all members' read state on join
+    const onInitialReads = (data: { reads: Array<{ userId: string; lastReadMessageId: number }> }) => {
+      if (!Array.isArray(data.reads)) return;
+      const map: Record<string, number> = {};
+      for (const r of data.reads) {
+        if (r.userId && r.lastReadMessageId) map[String(r.userId)] = r.lastReadMessageId;
+      }
+      setReadReceipts(map);
+    };
+
     // Register ALL listeners BEFORE emitting join
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
@@ -207,6 +217,7 @@ export function useHangoutSocket(
     socket.on("hangout:call:screenshare", onScreenShare);
     socket.on("hangout:read:update", onReadUpdate);
     socket.on("hangout:read", onGroupRead);
+    socket.on("hangout:initial:reads", onInitialReads);
 
     // Now emit join — if already connected, emit directly; otherwise onConnect handles it
     // Guard behind userId: an unauthenticated socket must not join a private room
@@ -229,6 +240,7 @@ export function useHangoutSocket(
       socket.off("hangout:call:screenshare", onScreenShare);
       socket.off("hangout:read:update", onReadUpdate);
       socket.off("hangout:read", onGroupRead);
+      socket.off("hangout:initial:reads", onInitialReads);
 
       // Clear typing timers and map
       typingTimers.current.forEach((t) => clearTimeout(t));
