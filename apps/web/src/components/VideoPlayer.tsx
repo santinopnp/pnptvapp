@@ -135,6 +135,15 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
       };
       img.src = normalizedPoster;
     }, [normalizedPoster]);
+    // ── Settings panel state ───────────────────────────────────────────────
+    const [showSettings, setShowSettings] = useState(false);
+    const settingsRef = useRef<HTMLDivElement>(null);
+    const [hlsLevels, setHlsLevels] = useState<{ height: number; bitrate: number }[]>([]);
+    const [selectedLevel, setSelectedLevel] = useState(-1);
+    const [playbackRate, setPlaybackRate] = useState(1);
+    const [captionTracks, setCaptionTracks] = useState<{ label: string; language: string; index: number }[]>([]);
+    const [captionTrack, setCaptionTrack] = useState(-1);
+
     const [orientationLocked, setOrientationLocked] = useState(false);
     const orientationSupported = typeof window !== "undefined" &&
       typeof (screen.orientation as ScreenOrientation & { lock?(o: string): Promise<void> }).lock === "function";
@@ -160,6 +169,38 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
         } catch { /* not supported */ }
       };
     }, []);
+
+    // Apply selected HLS quality level
+    useEffect(() => {
+      if (hlsRef.current) hlsRef.current.currentLevel = selectedLevel;
+    }, [selectedLevel]);
+
+    // Apply playback rate
+    useEffect(() => {
+      if (localRef.current) localRef.current.playbackRate = playbackRate;
+    }, [playbackRate]);
+
+    // Apply caption track selection
+    useEffect(() => {
+      const video = localRef.current;
+      if (!video) return;
+      const tracks = Array.from(video.textTracks);
+      tracks.forEach((t, i) => {
+        t.mode = i === captionTrack ? "showing" : "disabled";
+      });
+    }, [captionTrack]);
+
+    // Close settings panel on outside click
+    useEffect(() => {
+      if (!showSettings) return;
+      const handler = (e: MouseEvent) => {
+        if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+          setShowSettings(false);
+        }
+      };
+      document.addEventListener("mousedown", handler);
+      return () => document.removeEventListener("mousedown", handler);
+    }, [showSettings]);
 
     // Tear down Mux Data monitor on unmount regardless of which playback path
     // attached it (hls.js cleanup only covers the Hls.isSupported() branch).
@@ -268,6 +309,10 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
       if (!video || !activeSrc) return;
 
       setPlaybackError(null);
+      setHlsLevels([]);
+      setSelectedLevel(-1);
+      setCaptionTracks([]);
+      setCaptionTrack(-1);
       hlsRef.current?.destroy();
       hlsRef.current = null;
       if (muxMonitoredRef.current) {
@@ -354,6 +399,18 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
         hls.loadSource(activeSrc);
         hls.attachMedia(video);
         attachMuxMonitor(hls);
+        hls.on(Hls.Events.MANIFEST_PARSED, (_e, data) => {
+          setHlsLevels(data.levels.map((l: { height: number; bitrate: number }) => ({ height: l.height, bitrate: l.bitrate })));
+          setSelectedLevel(-1);
+          // Capture subtitle tracks from the HLS manifest
+          const subs = hls.subtitleTracks.map((t, i) => ({
+            label: t.name || t.lang || `Track ${i + 1}`,
+            language: t.lang || "",
+            index: i,
+          }));
+          setCaptionTracks(subs);
+          setCaptionTrack(-1);
+        });
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
           console.warn("[VideoPlayer] HLS fatal:", data.type, data.details, "src:", activeSrc);
@@ -613,7 +670,7 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
           </div>
         )}
 
-        {/* Cast / PiP controls — top-right, only when video is active.
+        {/* Cast / PiP / Settings controls — top-right, only when video is active.
             Suppressed via hideOverlayControls when the parent renders them
             outside the video element (avoids iOS native-controls z-conflict). */}
         {!hideOverlayControls && showOverlayControls && (castSupported || pipSupported || orientationSupported) && (
@@ -669,6 +726,105 @@ export const VideoPlayer = React.forwardRef<HTMLVideoElement, VideoPlayerProps>(
                 </svg>
               </button>
             )}
+            {/* Settings button + popup */}
+            <div ref={settingsRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setShowSettings((s) => !s)}
+                title="Settings"
+                aria-label="Settings"
+                className={`w-8 h-8 flex items-center justify-center rounded-full transition-colors ${showSettings ? "text-white" : "text-white/70 hover:text-white"}`}
+                style={{ background: showSettings ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.52)", backdropFilter: "blur(6px)" }}
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 010 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.992l-1.004-.827a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+              </button>
+              {showSettings && (
+                <div
+                  className="absolute top-9 right-0 z-[20] w-48 rounded-xl overflow-hidden py-1"
+                  style={{
+                    background: "rgba(10,10,20,0.95)",
+                    border: "1px solid rgba(255,255,255,0.1)",
+                    backdropFilter: "blur(12px)",
+                  }}
+                >
+                  {/* Quality section — only when multiple levels */}
+                  {hlsLevels.length > 1 && (() => {
+                    // Deduplicate by height, keep highest bitrate per height, sort descending
+                    const seen = new Map<number, number>();
+                    for (const l of hlsLevels) {
+                      if (!seen.has(l.height) || (seen.get(l.height)! < l.bitrate)) {
+                        seen.set(l.height, l.bitrate);
+                      }
+                    }
+                    const uniqueHeights = Array.from(seen.keys()).sort((a, b) => b - a);
+                    return (
+                      <>
+                        <p className="text-[10px] uppercase tracking-wider text-white/40 px-3 pt-2 pb-1">Quality</p>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLevel(-1)}
+                          className={`text-xs px-3 py-1.5 w-full text-left transition-colors hover:bg-white/8 ${selectedLevel === -1 ? "text-white font-semibold" : "text-white/80 hover:text-white"}`}
+                        >
+                          Auto
+                        </button>
+                        {uniqueHeights.map((h) => {
+                          // Find the first hls level index matching this height
+                          const levelIdx = hlsLevels.findIndex((l) => l.height === h);
+                          return (
+                            <button
+                              key={h}
+                              type="button"
+                              onClick={() => setSelectedLevel(levelIdx)}
+                              className={`text-xs px-3 py-1.5 w-full text-left transition-colors hover:bg-white/8 ${selectedLevel === levelIdx ? "text-white font-semibold" : "text-white/80 hover:text-white"}`}
+                            >
+                              {h}p
+                            </button>
+                          );
+                        })}
+                      </>
+                    );
+                  })()}
+                  {/* Speed section — always shown */}
+                  <p className="text-[10px] uppercase tracking-wider text-white/40 px-3 pt-2 pb-1">Speed</p>
+                  {([0.5, 0.75, 1, 1.25, 1.5, 2] as const).map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      onClick={() => setPlaybackRate(rate)}
+                      className={`text-xs px-3 py-1.5 w-full text-left transition-colors hover:bg-white/8 ${playbackRate === rate ? "text-white font-semibold" : "text-white/80 hover:text-white"}`}
+                    >
+                      {rate === 1 ? "1× Normal" : `${rate}×`}
+                    </button>
+                  ))}
+                  {/* CC section — only when tracks available */}
+                  {captionTracks.length > 0 && (
+                    <>
+                      <p className="text-[10px] uppercase tracking-wider text-white/40 px-3 pt-2 pb-1">Subtitles</p>
+                      <button
+                        type="button"
+                        onClick={() => setCaptionTrack(-1)}
+                        className={`text-xs px-3 py-1.5 w-full text-left transition-colors hover:bg-white/8 ${captionTrack === -1 ? "text-white font-semibold" : "text-white/80 hover:text-white"}`}
+                      >
+                        Off
+                      </button>
+                      {captionTracks.map((t) => (
+                        <button
+                          key={t.index}
+                          type="button"
+                          onClick={() => setCaptionTrack(t.index)}
+                          className={`text-xs px-3 py-1.5 w-full text-left transition-colors hover:bg-white/8 ${captionTrack === t.index ? "text-white font-semibold" : "text-white/80 hover:text-white"}`}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 

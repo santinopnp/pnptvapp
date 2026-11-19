@@ -47,6 +47,7 @@ import { TipButton } from "@/components/payments/PayInWalletChips";
 import { SharePostModal } from "@/components/SharePostModal";
 import { GeoBlockedWall } from "@/components/GeoBlockedWall";
 import { ApiError } from "@/lib/api";
+import { useMiniPlayer } from "@/context/MiniPlayerContext";
 
 // ── Tier badge colors ────────────────────────────────────────────────────────
 const TIER_COLORS: Record<string, { bg: string; text: string; label: string }> = {
@@ -234,6 +235,7 @@ function ChannelDetailView({
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const { isPrime } = useTier();
+  const { openMiniPlayer } = useMiniPlayer();
   const [loading, setLoading] = useState(true);
   const [channel, setChannel] = useState<CreatorChannel | null>(null);
   const [videos, setVideos] = useState<ChannelVideo[]>([]);
@@ -993,7 +995,25 @@ function ChannelDetailView({
       <div className="space-y-3">
         {/* Back */}
         <button
-          onClick={() => { setSelectedVideo(null); setPlayingVideo(null); setVideoPlayerError(false); setModalHypeOpen(false); }}
+          onClick={() => {
+            // If video is playing, hand it off to the mini-player before clearing
+            const video = channelVideoRef.current;
+            if (playingVideo && playingVideo.url && video && !video.paused) {
+              openMiniPlayer({
+                src: playingVideo.url,
+                poster: undefined,
+                title: playingVideo.title,
+                channelHandle: channel?.creatorUsername ?? undefined,
+                channelId: playingVideo.channelId,
+                videoId: playingVideo.videoId,
+                currentTime: channelVideoRef.current?.currentTime,
+              });
+            }
+            setSelectedVideo(null);
+            setPlayingVideo(null);
+            setVideoPlayerError(false);
+            setModalHypeOpen(false);
+          }}
           className="flex items-center gap-1.5 text-sm text-pnp-textSecondary hover:text-pnp-textPrimary transition-colors"
         >
           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
