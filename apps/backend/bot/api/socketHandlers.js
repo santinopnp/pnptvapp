@@ -1018,6 +1018,21 @@ function initSocketIO(io) {
           await redis.del(`hangout:unread:${gid}:${user.id}`);
         } catch (_) { /* non-fatal */ }
 
+        // Seed read receipts for the joining user so readReceipts starts populated
+        try {
+          const { rows: readRows } = await query(
+            'SELECT user_id, last_read_message_id FROM hangout_group_members WHERE group_id=$1 AND last_read_message_id IS NOT NULL',
+            [gid]
+          );
+          if (readRows.length > 0) {
+            socket.emit('hangout:initial:reads', {
+              reads: readRows.map(r => ({ userId: r.user_id, lastReadMessageId: r.last_read_message_id })),
+            });
+          }
+        } catch (readErr) {
+          logger.warn('hangout:join initial-reads failed', { gid, error: readErr.message });
+        }
+
         // Emit active call if one exists so the joining client can show the call UI
         try {
           const { rows: activeCallRows } = await query(
