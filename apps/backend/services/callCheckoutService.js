@@ -828,6 +828,7 @@ async function createCallCheckoutBtc({ userId, packageId, startTimeUtc, endTimeU
     await new Promise((r) => setTimeout(r, 1200));
   }
 
+  try {
   // 1b. Dedup: return existing pending checkout when still valid.
   const reusableDsoBtc = await _findReusableCallDso(userId, pkg.creator_id, packageId);
   if (reusableDsoBtc) {
@@ -975,9 +976,6 @@ async function createCallCheckoutBtc({ userId, packageId, startTimeUtc, endTimeU
     paymentId: payment.id, bookingId: booking?.id ?? null, orderId, packageId: pkg.id, amountUsd,
   });
 
-  // CALL-L-02: release the per-user+package mutex now that the invoice is committed.
-  await _releaseCheckoutMutex(userId, packageId);
-
   return {
     invoiceId: invoice.invoiceId,
     checkoutUrl: invoice.checkoutLink,
@@ -986,6 +984,9 @@ async function createCallCheckoutBtc({ userId, packageId, startTimeUtc, endTimeU
     usdAmount: amountUsd,
     orderId,
   };
+  } finally {
+    await _releaseCheckoutMutex(userId, packageId);
+  }
 }
 
 /**

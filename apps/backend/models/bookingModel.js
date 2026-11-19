@@ -271,10 +271,6 @@ class BookingModel {
         setField('slot_id', updates.slotId);
       }
 
-      if (updates.status) {
-        setField('status', updates.status);
-      }
-
       if (updates.startTimeUtc) {
         setField('start_time_utc', updates.startTimeUtc);
       }
