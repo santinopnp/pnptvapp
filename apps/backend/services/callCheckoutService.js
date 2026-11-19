@@ -61,6 +61,16 @@ function escapeHtml(str) {
  * @returns {{ paymentId: string, checkoutUrl: string, amount: number, currency: string, sku: string }}
  */
 async function createCallCheckout(memberId, packageId, provider, email, slotTimes = null, clientNotes = null) {
+  // CALL-H-07: Mutex guard — prevent parallel double-checkouts for the same
+  // member+package (e.g. two rapid taps on the Pay button).
+  const gotMutex = await _acquireCheckoutMutex(memberId, packageId);
+  if (!gotMutex) {
+    // A checkout for this member+package is already in flight
+    await new Promise((r) => setTimeout(r, 1200));
+    // Fail rather than double-charge
+    throw Object.assign(new Error('A checkout for this package is already in progress. Please try again.'), { code: 'CHECKOUT_IN_PROGRESS', status: 429 });
+  }
+  try {
   // 1. Load and validate the package
   const pkgResult = await query(
     'SELECT * FROM call_packages WHERE id = $1 AND is_active = true',
@@ -176,6 +186,9 @@ async function createCallCheckout(memberId, packageId, provider, email, slotTime
     currency: 'USD',
     sku: pkg.sku,
   };
+  } finally {
+    await _releaseCheckoutMutex(memberId, packageId);
+  }
 }
 
 /**
@@ -374,9 +387,27 @@ async function onCallPaymentSuccess(paymentId) {
     }
 
     // ── Post-payment notifications (fire-and-forget) ─────────────────────
+    // CALL-H-03: NX lock prevents duplicate notification dispatch when both
+    // onCallPaymentSuccess and handlePaymentComplete fire for the same booking.
     // Notify buyer + creator that credits have been granted.
     (async () => {
       try {
+        // Acquire notification dedup lock — whichever service fires first sets it;
+        // the second one finds the key already set and returns without sending.
+        try {
+          const { getRedis: _getRedis } = require('../config/redis');
+          const _redis = _getRedis();
+          const _notifKey = `booking:notif:sent:${resultBookingId || paymentId}`;
+          const _lockAcquired = await _redis.set(_notifKey, '1', 'EX', 300, 'NX');
+          if (!_lockAcquired) {
+            logger.info('[callCheckoutService] notification already dispatched for booking, skipping', { paymentId, bookingId: resultBookingId });
+            return;
+          }
+        } catch (_lockErr) {
+          // Redis down — proceed rather than silently drop all notifications
+          logger.warn('[callCheckoutService] notification dedup lock failed, proceeding', { paymentId, error: _lockErr.message });
+        }
+
         const pkg = pkgResult.rows[0];
         const buyerEmail = meta.email;
 
@@ -943,6 +974,9 @@ async function createCallCheckoutBtc({ userId, packageId, startTimeUtc, endTimeU
   logger.info('[callCheckoutService] BTC call checkout created', {
     paymentId: payment.id, bookingId: booking?.id ?? null, orderId, packageId: pkg.id, amountUsd,
   });
+
+  // CALL-L-02: release the per-user+package mutex now that the invoice is committed.
+  await _releaseCheckoutMutex(userId, packageId);
 
   return {
     invoiceId: invoice.invoiceId,

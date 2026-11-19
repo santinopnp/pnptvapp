@@ -160,6 +160,25 @@ async function createCheckout(req, res) {
       if (s <= new Date()) {
         return res.status(400).json({ success: false, error: 'startTimeUtc must be in the future' });
       }
+
+      // CALL-M-02: Enforce that the requested duration matches the package duration.
+      // Fetch the package here so we can validate before the service layer.
+      const pkgCheckResult = await query(
+        'SELECT duration_minutes FROM call_packages WHERE id = $1 AND is_active = true',
+        [Number(packageId)]
+      );
+      const pkgCheck = pkgCheckResult.rows[0];
+      if (pkgCheck) {
+        const requestedMinutes = (e - s) / 60000;
+        if (Math.abs(requestedMinutes - pkgCheck.duration_minutes) > 5) {
+          return res.status(400).json({
+            success: false,
+            error: `Booking duration must match the package duration of ${pkgCheck.duration_minutes} minutes.`,
+            code: 'DURATION_MISMATCH',
+          });
+        }
+      }
+
       slotTimes = { startTimeUtc, endTimeUtc };
     }
 
@@ -191,6 +210,9 @@ async function createCheckout(req, res) {
     }
     if (err.code === 'PERFORMER_NOT_FOUND') {
       return res.status(404).json({ success: false, error: 'Creator has no performer profile configured.' });
+    }
+    if (err.code === 'CHECKOUT_IN_PROGRESS') {
+      return res.status(429).json({ success: false, error: err.message, code: 'CHECKOUT_IN_PROGRESS' });
     }
     return res.status(500).json({ success: false, error: 'Failed to create checkout' });
   }

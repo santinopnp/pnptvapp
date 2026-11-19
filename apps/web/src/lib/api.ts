@@ -8687,7 +8687,7 @@ export function getMyCallCredits(
 export function bookCallWithCredit(data: {
   creatorId: string;
   startAt: string;
-  creditId: number;
+  creditId: number | string;
   durationMinutes: number;
 }): Promise<{ success: boolean; booking?: { id: string; startAt: string }; error?: string }> {
   return request("/api/webapp/book-call", { method: "POST", body: data });
@@ -8841,6 +8841,7 @@ export interface CallBooking {
   status: "pending" | "confirmed" | "active" | "completed" | "cancelled" | "no_show";
   payment_status: "pending" | "paid" | "refunded" | "failed";
   creator_username: string;
+  creator_display_name?: string;
   creator_photo: string | null;
   member_username: string;
   created_at: string;
@@ -10636,6 +10637,12 @@ export async function updateChannelVideo(
   return request<{ success: boolean; video: ChannelVideo }>(
     `/api/webapp/channels/${channelId}/videos/${videoId}`,
     { method: "PATCH", body: fields },
+  );
+}
+export async function removeChannelVideo(channelId: number, videoId: number) {
+  return request<{ success: boolean }>(
+    `/api/webapp/channels/${channelId}/videos/${videoId}`,
+    { method: "PATCH", body: { status: "removed" } },
   );
 }
 export async function publishChannelVideo(channelId: number, videoId: number) {

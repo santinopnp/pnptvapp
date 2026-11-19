@@ -15153,14 +15153,18 @@ app.post('/api/wallet/pay-call', walletSpendLimiter, requireSessionAuth, asyncHa
     return res.status(400).json({ success: false, error: 'invalid_packageId' });
   }
   const { query: dbQuery } = require('../../config/postgres');
-  // Project only the fields we consume — was SELECT * which returned internal
-  // columns (creator_id, notes, etc.) that this handler never reads.
+  // Fetch creator_id so we can block self-booking below.
   const pkgResult = await dbQuery(
-    'SELECT id, sku, price_usd, is_active FROM call_packages WHERE id = $1 AND is_active = true',
+    'SELECT id, sku, price_usd, is_active, creator_id FROM call_packages WHERE id = $1 AND is_active = true',
     [packageId]
   );
   const pkg = pkgResult.rows[0];
   if (!pkg) return res.status(404).json({ success: false, error: 'Call package not found or inactive' });
+
+  // Self-booking guard: a creator must not be able to purchase their own package.
+  if (String(pkg.creator_id) === String(memberId)) {
+    return res.status(400).json({ success: false, error: 'You cannot purchase your own call package.' });
+  }
   const priceUsd = parseFloat(pkg.price_usd);
   // 6 Tokens = $1 USD (see memory feedback_token_rate.md)
   const tokenCost = Math.round(priceUsd * 6);
@@ -20295,9 +20299,15 @@ app.post('/api/booking/hold', slotHoldLimiter, asyncHandler(async (req, res) => 
 
   const heldByUserId = req.session?.user?.id ? String(req.session.user.id) : null;
 
-  // Validate package ownership + slot-is-open BEFORE flipping status.
-  // Single JOIN avoids the "flip then rollback" window that would briefly
-  // show a 409 to a concurrent legit booker.
+  // Validate package ownership + acquire a transactional row lock on the slot
+  // to eliminate the TOCTOU race between the availability check and the UPDATE.
+  //
+  // Flow:
+  //   1. Pre-flight: verify the package is active and belongs to the slot's creator
+  //      (non-locking read — cheap, early exit before we open a txn).
+  //   2. BEGIN → SELECT … FOR UPDATE on the slot row (blocks concurrent holds).
+  //   3. Anon-hold cap check inside the txn (snapshot-consistent).
+  //   4. UPDATE slot to 'held' → COMMIT.
   const guardResult = await query(
     `SELECT cts.creator_id, cp.id AS pkg_id, cp.title, cp.sku, cp.price_usd, cp.duration_minutes
      FROM creator_time_slots cts
@@ -20319,43 +20329,77 @@ app.post('/api/booking/hold', slotHoldLimiter, asyncHandler(async (req, res) => 
     return res.status(400).json({ success: false, error: 'package_not_valid_for_slot' });
   }
 
-  const creatorIdForSlot = guardResult.rows[0].creator_id;
-
-  if (heldByUserId === null) {
-    const anonHolds = await query(
-      `SELECT COUNT(*)::int AS n FROM creator_time_slots
-       WHERE creator_id = $1 AND status = 'held' AND held_by_user_id IS NULL
-         AND hold_expires_at > NOW()`,
-      [creatorIdForSlot]
-    );
-    if (anonHolds.rows[0].n >= MAX_ANON_HOLDS_PER_CREATOR) {
-      return res.status(429).json({ success: false, error: 'too_many_anon_holds' });
-    }
-  }
-
-  const holdResult = await query(
-    `UPDATE creator_time_slots
-     SET status = 'held',
-         hold_expires_at = NOW() + INTERVAL '10 minutes',
-         held_by_user_id = $1,
-         updated_at = NOW()
-     WHERE id = $2 AND status = 'open'
-     RETURNING id, creator_id, start_utc, end_utc, duration_minutes, package_id, hold_expires_at`,
-    [heldByUserId, slotId]
-  );
-
-  if (holdResult.rowCount === 0) {
-    return res.status(409).json({ success: false, error: 'slot_taken' });
-  }
-
-  const slot = holdResult.rows[0];
-  const pkg  = {
+  const pkgMeta = {
     id: guardResult.rows[0].pkg_id,
     title: guardResult.rows[0].title,
     sku: guardResult.rows[0].sku,
     price_usd: guardResult.rows[0].price_usd,
     duration_minutes: guardResult.rows[0].duration_minutes,
   };
+
+  // Transactional hold: lock slot row, check anon cap, flip to 'held'.
+  const holdClient = await getPool().connect();
+  let slot;
+  try {
+    await holdClient.query('BEGIN');
+
+    // Lock the slot row exclusively — concurrent holds will block here.
+    const lockRes = await holdClient.query(
+      `SELECT id, creator_id, package_id FROM creator_time_slots
+       WHERE id = $1 AND status = 'open' FOR UPDATE`,
+      [slotId]
+    );
+    if (lockRes.rowCount === 0) {
+      await holdClient.query('ROLLBACK');
+      holdClient.release();
+      return res.status(409).json({ success: false, error: 'slot_taken', message: 'This slot is no longer available.' });
+    }
+    const slotRow = lockRes.rows[0];
+
+    // Package-slot consistency check (defensive; guardResult above already verified this).
+    if (String(slotRow.package_id) !== String(packageId)) {
+      await holdClient.query('ROLLBACK');
+      holdClient.release();
+      return res.status(409).json({ success: false, error: 'slot_package_mismatch' });
+    }
+
+    // Anon-hold cap — evaluated inside the txn so the count is consistent
+    // with concurrent transactions that are also inside their own FOR UPDATE.
+    if (heldByUserId === null) {
+      const anonHolds = await holdClient.query(
+        `SELECT COUNT(*)::int AS n FROM creator_time_slots
+         WHERE creator_id = $1 AND status = 'held' AND held_by_user_id IS NULL
+           AND hold_expires_at > NOW()`,
+        [slotRow.creator_id]
+      );
+      if (anonHolds.rows[0].n >= MAX_ANON_HOLDS_PER_CREATOR) {
+        await holdClient.query('ROLLBACK');
+        holdClient.release();
+        return res.status(429).json({ success: false, error: 'too_many_anon_holds' });
+      }
+    }
+
+    const holdResult = await holdClient.query(
+      `UPDATE creator_time_slots
+          SET status = 'held',
+              hold_expires_at = NOW() + INTERVAL '10 minutes',
+              held_by_user_id = $1,
+              updated_at = NOW()
+        WHERE id = $2
+        RETURNING id, creator_id, start_utc, end_utc, duration_minutes, package_id, hold_expires_at`,
+      [heldByUserId || null, slotId]
+    );
+
+    await holdClient.query('COMMIT');
+    slot = holdResult.rows[0];
+  } catch (holdTxnErr) {
+    await holdClient.query('ROLLBACK').catch(() => {});
+    holdClient.release();
+    throw holdTxnErr;
+  }
+  holdClient.release();
+
+  const pkg  = pkgMeta;
   const holdExpiresAt = slot.hold_expires_at;
 
   // HMAC so the checkout step can verify the hold without an extra DB read.
@@ -21007,12 +21051,13 @@ app.get('/api/webapp/stage-tv/status', requireSessionAuth, (req, res) => {
       `SELECT cv.*
          FROM channel_videos cv
         WHERE cv.channel_id = 209
+          AND cv.status != 'removed'
         ORDER BY cv.created_at DESC
         LIMIT $1 OFFSET $2`,
       [limit, offset]
     );
     const { rows: countRows } = await getPool().query(
-      `SELECT COUNT(*) AS total FROM channel_videos WHERE channel_id = 209`
+      `SELECT COUNT(*) AS total FROM channel_videos WHERE channel_id = 209 AND status != 'removed'`
     );
     const total = parseInt(countRows[0]?.total || '0', 10);
 

@@ -60,15 +60,16 @@ class PrivateCallBookingService {
       }
 
       // Check membership (require prime for private calls).
-      // M-10: Use entitlement system as source of truth; fall back to users.tier on error.
+      // Fail-closed: if the entitlement service errors, deny access rather than
+      // falling back to the potentially stale users.tier column.
       let hasPrime = false;
       try {
         const EntitlementAccessService = require('./entitlementAccessService');
         hasPrime = await EntitlementAccessService.hasEntitlement(userId, 'prime')
           || (user.tier || '').toLowerCase() === 'admin';
       } catch (entErr) {
-        logger.warn('[privateCallBookingService] entitlement check failed, falling back to users.tier', { userId, error: entErr.message });
-        hasPrime = (user.tier || '').toLowerCase() === 'prime' || (user.tier || '').toLowerCase() === 'admin';
+        logger.error('[privateCallBookingService] entitlement check failed — denying (fail-closed)', { userId, error: entErr.message });
+        reasons.push('entitlement_check_failed');
       }
 
       if (!hasPrime) {
@@ -318,6 +319,26 @@ class PrivateCallBookingService {
         if (session) {
           await CallSessionModel.destroy(session.id);
         }
+
+        // CALL-M-06: Post-cancel cleanup — mark associated payment refunded and
+        // void creator earnings so a cancelled booking is never paid out.
+        try {
+          await query(
+            `UPDATE booking_payments
+                SET status = 'refunded', updated_at = NOW()
+              WHERE booking_id = $1 AND status NOT IN ('refunded', 'cancelled')`,
+            [bookingId]
+          );
+
+          await query(
+            `UPDATE creator_earnings
+                SET status = 'cancelled', updated_at = NOW()
+              WHERE source_booking_id = $1 AND status NOT IN ('paid', 'cancelled')`,
+            [bookingId]
+          );
+        } catch (cleanupErr) {
+          logger.warn('[privateCallBookingService] cancelBooking cleanup failed', { bookingId, error: cleanupErr.message });
+        }
       }
 
       return result;
@@ -334,7 +355,15 @@ class PrivateCallBookingService {
   /**
    * Create payment link for booking
    */
-  static async createPaymentLink(bookingId, provider = 'epayco', expiresMinutes = 10) {
+  static async createPaymentLink(bookingId, provider = 'wallet_usdc', expiresMinutes = 10) {
+    // ePayco was removed as an active payment rail. Only wallet_usdc is supported.
+    if (provider !== 'wallet_usdc') {
+      throw Object.assign(
+        new Error(`Payment provider '${provider}' is no longer supported. Use wallet_usdc.`),
+        { code: 'UNSUPPORTED_PROVIDER', status: 400 }
+      );
+    }
+
     try {
       const booking = await BookingModel.getById(bookingId);
       if (!booking) {
@@ -361,40 +390,9 @@ class PrivateCallBookingService {
         },
       });
 
-      // Generate payment link based on provider
-      let paymentLink = '';
       const paymentId = payment.id;
       const domain = process.env.BOT_WEBHOOK_DOMAIN || 'https://pnptv.app';
-
-      switch (provider) {
-        case 'epayco': {
-          // Bridge booking_payments → payments so the existing /payment/:id
-          // ePayco checkout page (which reads from PaymentModel) can serve the
-          // booking payment. ePayco webhook routes back to this booking via
-          // metadata.type === 'private_call_booking'.
-          const PaymentModel = require('../models/paymentModel');
-          const usdAmount = Number(booking.priceCents) / 100;
-          const paymentsRow = await PaymentModel.create({
-            userId: String(booking.userId),
-            planId: 'private_call_booking',
-            provider: 'epayco',
-            amount: usdAmount,
-            currency: 'USD',
-            metadata: {
-              type: 'private_call_booking',
-              bookingPaymentId: paymentId,
-              bookingId,
-              performerName: booking.performerName,
-              durationMinutes: booking.durationMinutes,
-            },
-          });
-          paymentLink = `${domain}/payment/${paymentsRow.id}`;
-          break;
-        }
-
-        default:
-          paymentLink = `${domain}/checkout/${paymentId}`;
-      }
+      const paymentLink = `${domain}/checkout/${paymentId}`;
 
       // Update payment with link
       await BookingModel.updatePaymentLink(paymentId, paymentLink);
@@ -470,6 +468,23 @@ class PrivateCallBookingService {
       const _booking = booking;
       ;(async () => {
         try {
+          // CALL-H-03: NX lock prevents duplicate notification dispatch when both
+          // handlePaymentComplete (here) and onCallPaymentSuccess (callCheckoutService)
+          // fire for the same booking on the wallet path. Whichever fires first wins.
+          try {
+            const { getRedis: _gr } = require('../config/redis');
+            const _rr = _gr();
+            const _nk = `booking:notif:sent:${_bookingId}`;
+            const _la = await _rr.set(_nk, '1', 'EX', 300, 'NX');
+            if (!_la) {
+              logger.info('[privateCallBookingService] notification already dispatched for booking, skipping', { bookingId: _bookingId });
+              return;
+            }
+          } catch (_le) {
+            // Redis down — proceed rather than silently drop all notifications
+            logger.warn('[privateCallBookingService] notification dedup lock failed, proceeding', { bookingId: _bookingId, error: _le.message });
+          }
+
           const sendSystemDM = require('./sendSystemDM');
           const SYSTEM_ID = process.env.SYSTEM_DM_SENDER_ID || '8552451957'; // PNPTVADMIN
 
@@ -516,8 +531,11 @@ class PrivateCallBookingService {
           const creatorTimeLabel = timeLabel(_booking.startTimeUtc, creatorInfo.timezone);
           const memberTimeLabel  = timeLabel(_booking.startTimeUtc, memberInfo.timezone);
 
+          // Escape Markdown special characters in user-supplied content to prevent
+          // injection into Telegram Markdown-formatted messages.
+          const escapeMd = (s) => String(s ?? '').replace(/[_*`[\]()]/g, '\\$&');
           const clientNotesBlock = _booking.clientNotes
-            ? `\n📝 Client notes:\n${_booking.clientNotes}\n`
+            ? `\n📝 Client notes:\n${escapeMd(_booking.clientNotes)}\n`
             : '';
 
           const dmForCreator =
@@ -803,30 +821,36 @@ You can visit the link 15 minutes before the call. You will see a waiting room a
   static formatNotificationMessage(notification) {
     const { type, payload, startTimeUtc, performerName, durationMinutes } = notification;
 
+    // CALL-L-01: Escape Markdown special characters in user-supplied performerName
+    // to prevent injection into Telegram Markdown-formatted messages.
+    const escapeMd = (s) => String(s ?? '').replace(/[_*`[\]()]/g, '\\$&');
+    const safeName = escapeMd(performerName);
+    const safePayloadName = escapeMd(payload?.performerName);
+
     switch (type) {
       case 'reminder_60':
         return `🔔 *Reminder: Private Call in 60 minutes*\n\n` +
-          `🎭 With: ${performerName}\n` +
+          `🎭 With: ${safeName}\n` +
           `⏱ Duration: ${durationMinutes} minutes\n\n` +
           `Get ready for your call!`;
 
       case 'reminder_15':
         return `🔔 *Reminder: Private Call in 15 minutes*\n\n` +
-          `🎭 With: ${performerName}\n` +
+          `🎭 With: ${safeName}\n` +
           `⏱ Duration: ${durationMinutes} minutes\n\n` +
           `Make sure you're in a quiet place with good internet.`;
 
       case 'reminder_5':
         return `⚡ *Your call starts in 5 minutes!*\n\n` +
-          `🎭 With: ${performerName}\n\n` +
+          `🎭 With: ${safeName}\n\n` +
           `Tap the button below to join when ready.`;
 
       case 'followup':
-        return `✅ *Hope you enjoyed your call with ${payload?.performerName}!*\n\n` +
+        return `✅ *Hope you enjoyed your call with ${safePayloadName}!*\n\n` +
           `If you have any feedback, we'd love to hear it.`;
 
       case 'feedback_request':
-        return `⭐ *How was your call with ${payload?.performerName}?*\n\n` +
+        return `⭐ *How was your call with ${safePayloadName}?*\n\n` +
           `Your feedback helps us improve. Would you like to rate your experience?`;
 
       default:
@@ -894,7 +918,7 @@ You can visit the link 15 minutes before the call. You will see a waiting room a
             `INSERT INTO creator_earnings
                (creator_id, amount_gross, amount_creator, amount_platform, status, available_at, source_payment_id, period_month)
              VALUES ($1, $2, $3, $4, 'holding', NOW() + ($5 || ' hours')::interval, $6, date_trunc('month', CURRENT_DATE))
-             ON CONFLICT DO NOTHING`,
+             ON CONFLICT (source_payment_id, creator_id) WHERE source_payment_id IS NOT NULL DO NOTHING`,
             [performer.userId, grossAmount, amountCreator, amountPlatform, String(EARNINGS_HOLD_HOURS), sourcePaymentId]
           );
           logger.info('[privateCallBookingService] creator earnings recorded on completion', {

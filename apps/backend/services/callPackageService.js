@@ -21,6 +21,21 @@ const MAX_PACKAGES_PER_CREATOR = 10;
 
 /** Create a call package for a creator. Handles duplicate SKU by appending a counter. */
 async function createPackage(creatorId, { durationMinutes, quantity, priceUsd, title, description }) {
+  // CALL-M-05: Input validation — catch invalid values before hitting the DB.
+  const VALID_DURATIONS = [15, 30, 45, 60, 90, 120];
+  if (!VALID_DURATIONS.includes(Number(durationMinutes))) {
+    throw Object.assign(new Error(`Invalid duration. Must be one of: ${VALID_DURATIONS.join(', ')} minutes.`), { code: 'INVALID_INPUT', status: 400 });
+  }
+  if (Number(priceUsd) < 1 || Number(priceUsd) > 999) {
+    throw Object.assign(new Error('Price must be between $1 and $999.'), { code: 'INVALID_INPUT', status: 400 });
+  }
+  if (!Number.isInteger(Number(quantity)) || Number(quantity) < 1 || Number(quantity) > 10) {
+    throw Object.assign(new Error('Quantity must be an integer between 1 and 10.'), { code: 'INVALID_INPUT', status: 400 });
+  }
+  if (!title || String(title).trim().length < 2 || String(title).trim().length > 100) {
+    throw Object.assign(new Error('Title must be between 2 and 100 characters.'), { code: 'INVALID_INPUT', status: 400 });
+  }
+
   // Prevent unlimited package creation that could abuse storage/indexing.
   const countRes = await query(
     'SELECT COUNT(*)::int AS n FROM call_packages WHERE creator_id = $1 AND is_active = true',
@@ -101,7 +116,9 @@ async function deactivatePackage(packageId, creatorId) {
 
 /**
  * Grant call credits to a member after purchase.
- * Called by payment webhook after successful payment.
+ * Internal utility — do NOT call from webhook handlers. Webhook path uses
+ * callCheckoutService.onCallPaymentSuccess which has its own inline idempotent
+ * credit INSERT.
  */
 async function grantCallCredits(memberId, packageId, paymentId = null) {
   const pkgResult = await query('SELECT * FROM call_packages WHERE id = $1', [packageId]);
@@ -112,11 +129,23 @@ async function grantCallCredits(memberId, packageId, paymentId = null) {
     `INSERT INTO call_credits
        (member_id, creator_id, package_id, quantity_total, payment_id)
      VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (payment_id) WHERE payment_id IS NOT NULL DO NOTHING
      RETURNING *`,
     [memberId, creator_id, packageId, quantity, paymentId]
   );
+
+  // ON CONFLICT path: row already exists for this payment_id — fetch and return it.
+  if (!result.rows[0] && paymentId) {
+    const existing = await query(
+      `SELECT * FROM call_credits WHERE payment_id = $1 LIMIT 1`,
+      [paymentId]
+    );
+    logger.info('call_credits already granted (idempotent)', { memberId, packageId, paymentId });
+    return existing.rows[0] || null;
+  }
+
   logger.info('call_credits granted', { memberId, packageId, quantity });
-  return result.rows[0];
+  return result.rows[0] || null;
 }
 
 /** Get a member's available (unused/partial) credits for a specific creator. */

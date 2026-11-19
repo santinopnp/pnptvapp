@@ -3,6 +3,7 @@ import {
   ChannelVideo,
   listAdminPrimeVideos,
   updateChannelVideo,
+  removeChannelVideo,
   generatePrimeVideoDescription,
   generatePrimeVideoTitle,
   suggestPrimeVideoTags,
@@ -226,6 +227,20 @@ export default function PrimeChannel() {
       setToast({ kind: "ok", msg: `Saved "${updated.title}"` });
     } catch (err) {
       setToast({ kind: "err", msg: err instanceof Error ? err.message : "Save failed" });
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function removeVideo(item: ChannelVideo) {
+    if (!window.confirm(`Remove "${item.title}"? It won't be visible to users.`)) return;
+    setSavingId(item.id);
+    try {
+      await removeChannelVideo(209, item.id);
+      setItems((prev) => prev.filter((p) => p.id !== item.id));
+      setToast({ kind: "ok", msg: `Removed "${item.title}"` });
+    } catch (err) {
+      setToast({ kind: "err", msg: err instanceof Error ? err.message : "Remove failed" });
     } finally {
       setSavingId(null);
     }
@@ -749,6 +764,13 @@ export default function PrimeChannel() {
                     Featured
                   </label>
                   <div className="flex-1" />
+                  <button
+                    onClick={() => removeVideo(item)}
+                    disabled={isSaving}
+                    className="px-3 py-1.5 text-xs rounded-md font-medium bg-red-500/15 text-red-400 hover:bg-red-500/25 disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
                   <button
                     onClick={() => save(item)}
                     disabled={!dirty || isSaving}

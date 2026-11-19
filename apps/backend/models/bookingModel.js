@@ -232,6 +232,10 @@ class BookingModel {
    * Update booking fields (partial update)
    */
   static async update(bookingId, updates = {}) {
+    if ('status' in updates) {
+      throw new Error('Direct status updates are forbidden. Use BookingModel.confirm/cancel/complete/markNoShow.');
+    }
+
     try {
       const current = await this.getById(bookingId);
       if (!current) {

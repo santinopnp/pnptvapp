@@ -72,7 +72,13 @@ class BookingNotificationModel {
    */
   static async createBatch(notifications) {
     try {
-      if (!notifications || notifications.length === 0) return [];
+      if (!Array.isArray(notifications) || notifications.length === 0) return [];
+      if (notifications.length > 500) {
+        throw Object.assign(
+          new Error(`createBatch: batch too large (${notifications.length} items, max 500)`),
+          { code: 'BATCH_TOO_LARGE', status: 400 }
+        );
+      }
 
       const values = [];
       const placeholders = [];
@@ -95,6 +101,7 @@ class BookingNotificationModel {
       const sql = `
         INSERT INTO ${TABLE} (id, user_id, booking_id, type, recipient_type, scheduled_for, payload)
         VALUES ${placeholders.join(', ')}
+        ON CONFLICT (booking_id, type, recipient_type) DO NOTHING
         RETURNING *
       `;
 
@@ -161,6 +168,7 @@ class BookingNotificationModel {
           AND n.scheduled_for <= NOW()
         ORDER BY n.scheduled_for ASC
         LIMIT 100
+        FOR UPDATE SKIP LOCKED
       `;
       const result = await query(sql);
       return result.rows.map(row => ({
