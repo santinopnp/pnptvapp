@@ -483,11 +483,8 @@ function PackageCard({ pkg, selected, onSelect }: PackageCardProps) {
   const title = pkg.title ?? `${pkg.durationMinutes}-min call`;
 
   return (
-    <div
-      role="radio"
-      aria-checked={selected}
-      tabIndex={0}
-      className="rounded-2xl overflow-hidden transition-all duration-150 cursor-pointer active:scale-[0.98]"
+    <label
+      className="rounded-2xl overflow-hidden transition-all duration-150 cursor-pointer active:scale-[0.98] block"
       style={{
         background: selected
           ? "linear-gradient(135deg, rgba(212,0,122,0.12) 0%, rgba(123,97,255,0.09) 100%)"
@@ -498,14 +495,15 @@ function PackageCard({ pkg, selected, onSelect }: PackageCardProps) {
         WebkitTapHighlightColor: "transparent",
         touchAction: "manipulation",
       }}
-      onClick={onSelect}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onSelect();
-        }
-      }}
     >
+      <input
+        type="radio"
+        name="booking-package"
+        value={pkg.id}
+        checked={selected}
+        onChange={() => onSelect()}
+        className="sr-only"
+      />
       <div className="p-4 flex items-start gap-3">
         {/* Radio indicator */}
         <div
@@ -561,7 +559,7 @@ function PackageCard({ pkg, selected, onSelect }: PackageCardProps) {
           )}
         </div>
       </div>
-    </div>
+    </label>
   );
 }
 
