@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@capacitor/camera": "^8.2.6",
+    "@capacitor/camera": "^9.0.1",
     "@capacitor/haptics": "^8.0.2",
     "@directus/sdk": "^25.0.1",
     "@emoji-mart/data": "^1.2.1",
