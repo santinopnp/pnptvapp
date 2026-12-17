@@ -50,7 +50,7 @@
     "geolib": "^3.3.4",
     "helmet": "^8.3.0",
     "i18next": "^23.7.16",
-    "imapflow": "^2.0.0",
+    "imapflow": "^2.12.4",
     "ioredis": "^6.0.0",
     "ip-address": "^10.7.4",
     "jsonwebtoken": "^9.0.3",
